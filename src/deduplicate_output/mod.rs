@@ -10,5 +10,7 @@ mod threading;
 pub use output_files::{
     ACCESSIONS_FILE, METADATA_FILE, OUTPUT_GZIP_LEVEL, PEPTIDES_FILE, output_path, write_accessions,
 };
+#[cfg(test)]
+pub(crate) use output_sink::push_decimal;
 pub use output_sink::{OutputSink, OutputStats};
 pub use shard_dedup::dedup_spilled;

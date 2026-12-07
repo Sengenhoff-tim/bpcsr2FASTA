@@ -1,5 +1,6 @@
 //! Record formats: accession ids, worker batches, shard records, output batches.
 
+use crate::deduplicate_output::push_decimal;
 use crate::process_graphs::utilities::{encode_residue, pack_codes_into};
 use crate::shared::{
     ACC_BYTES, DiskBuffer, DiskRecord, MemBuffer, MemRecord, OutputBatch, decode_accs, dedup_accs,
@@ -122,4 +123,29 @@ fn output_batch_holds_wrapped_fasta_lines() {
         ]
     );
     assert_eq!(out.len(), 3);
+}
+
+#[test]
+fn decimal_matches_format() {
+    let mut values = vec![
+        0,
+        1,
+        9,
+        10,
+        11,
+        99,
+        100,
+        101,
+        999,
+        1000,
+        u64::MAX,
+        u64::MAX - 1,
+    ];
+    values.extend((0..20).map(|e| 10u64.pow(e)));
+    values.extend((1..20).map(|e| 10u64.pow(e) - 1));
+    for v in values {
+        let mut buf = b"x".to_vec();
+        push_decimal(&mut buf, v);
+        assert_eq!(buf, format!("x{v}").into_bytes(), "{v}");
+    }
 }

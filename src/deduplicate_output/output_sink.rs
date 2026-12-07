@@ -2,7 +2,6 @@
 
 use std::{
     fs::{File, create_dir_all},
-    io::Write,
     path::Path,
     thread::{self, JoinHandle},
 };
@@ -77,8 +76,13 @@ fn sink_loop(
                 n > 0 && accs.len().is_multiple_of(ACC_BYTES),
                 "peptide without accessions"
             );
+            // `>pg|{id}:{n - 1}`; `write!` would take most of this thread's time
             let fasta = peptides.buf();
-            writeln!(fasta, ">pg|{id}:{}", n - 1)?;
+            fasta.extend_from_slice(b">pg|");
+            push_decimal(fasta, id);
+            fasta.push(b':');
+            push_decimal(fasta, n - 1);
+            fasta.push(b'\n');
             fasta.extend_from_slice(lines);
             metadata.buf().extend_from_slice(accs);
             id += n;
@@ -92,4 +96,33 @@ fn sink_loop(
     peptides.finish()?;
     metadata.finish()?;
     Ok(stats)
+}
+
+/// Two decimal digits per value 0..100.
+const DIGIT_PAIRS: &[u8; 200] = b"\
+    0001020304050607080910111213141516171819\
+    2021222324252627282930313233343536373839\
+    4041424344454647484950515253545556575859\
+    6061626364656667686970717273747576777879\
+    8081828384858687888990919293949596979899";
+
+/// Appends `n` in decimal, two digits per step (~3x faster than `write!`).
+pub(crate) fn push_decimal(buf: &mut Vec<u8>, mut n: u64) {
+    let mut tmp = [0u8; 20];
+    let mut i = tmp.len();
+    while n >= 100 {
+        let d = (n % 100) as usize * 2;
+        n /= 100;
+        i -= 2;
+        tmp[i..i + 2].copy_from_slice(&DIGIT_PAIRS[d..d + 2]);
+    }
+    if n >= 10 {
+        let d = n as usize * 2;
+        i -= 2;
+        tmp[i..i + 2].copy_from_slice(&DIGIT_PAIRS[d..d + 2]);
+    } else {
+        i -= 1;
+        tmp[i] = b'0' + n as u8;
+    }
+    buf.extend_from_slice(&tmp[i..]);
 }
