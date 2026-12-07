@@ -22,8 +22,6 @@ use super::Edge;
 pub(super) const HDR_WORDS: usize = 2;
 /// Bytes of the sequence length prefix.
 const SEQ_LEN_BYTES: usize = 4;
-/// Up to this many pdb intervals, the overlap check binary-searches the queries.
-const BINARY_SEARCH_MAX_PDBS: usize = 16;
 
 /// Largest edge count of a node (the root links to every peptide start).
 pub const MAX_NODE_EDGES: usize = u32::MAX as usize;
@@ -124,29 +122,25 @@ impl<'a> Node<'a> {
     /// are ordered by their upper bounds as well.
     #[inline]
     pub fn has_overlapping_interval(self, intervals: &[Interval], offset: i64) -> bool {
-        // few node intervals (the normal case): binary search per node interval, which
-        // stays cheap with thousands of queries
-        if self.n_pdbs <= BINARY_SEARCH_MAX_PDBS {
-            return (0..self.n_pdbs).any(|i| {
-                let pdb = self.pdb(i);
-                // first query not ending before the node interval starts
-                let first = intervals.partition_point(|q| q.upper - offset < pdb.lower);
-                intervals
-                    .get(first)
-                    .is_some_and(|q| q.lower - offset <= pdb.upper)
-            });
-        }
-        // many node intervals: one merge-like sweep over both sorted lists
-        let mut start = 0;
-        for q in intervals {
-            let lower = q.lower - offset;
-            let upper = q.upper - offset;
-            // Node intervals ending before `lower` can't match this or any later query.
-            while start < self.n_pdbs && self.pdb(start).upper < lower {
-                start += 1;
-            }
-            if start < self.n_pdbs && self.pdb(start).lower <= upper {
-                return true;
+        // Node intervals are sorted by `lower`, so the first candidate query never moves
+        // backwards: each binary search only has to cover the queries still left.
+        let mut rest = intervals;
+        for i in 0..self.n_pdbs {
+            let pdb = self.pdb(i);
+            // first query not ending before the node interval starts; usually that is
+            // still `rest[0]` (narrow pdbs below the next query), so check it before
+            // searching
+            let first = if rest.first().is_some_and(|q| q.upper - offset >= pdb.lower) {
+                0
+            } else {
+                rest.partition_point(|q| q.upper - offset < pdb.lower)
+            };
+            rest = &rest[first..];
+            match rest.first() {
+                // every query ends before this pdb, so it misses every later pdb too
+                None => return false,
+                Some(q) if q.lower - offset <= pdb.upper => return true,
+                Some(_) => {}
             }
         }
         false

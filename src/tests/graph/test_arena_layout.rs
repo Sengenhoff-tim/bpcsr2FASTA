@@ -260,3 +260,99 @@ fn pack_codes_roundtrip() {
     assert_eq!(encode_residue(b'_'), None);
     assert_eq!(encode_residue(b'a'), None);
 }
+
+/// Builds a root -> node -> terminal graph and checks the node's overlap test.
+fn overlap_node(pdbs: &[Interval], check: impl Fn(crate::process_graphs::graph::Node<'_>)) {
+    let nodes = [
+        RawNode {
+            mono_weight: 0,
+            pdbs: &[],
+            edges: &[edge(1, 0, false)],
+            seq: &[],
+        },
+        RawNode {
+            mono_weight: 0,
+            pdbs,
+            edges: &[edge(2, 0, false)],
+            seq: &[],
+        },
+        RawNode {
+            mono_weight: 0,
+            pdbs: &[],
+            edges: &[],
+            seq: &[],
+        },
+    ];
+    let g = ProteinGraph::build(0, &nodes).unwrap();
+    check(g.node(g.node(0).edges().next().unwrap().target()));
+}
+
+fn iv(lower: i64, upper: i64) -> Interval {
+    Interval { lower, upper }
+}
+
+#[test]
+fn overlap_check_edge_cases() {
+    // overlapping pdbs, sorted by lower only: the first one reaches past the second
+    let pdbs = [iv(10, 100), iv(20, 30), iv(200, 210)];
+    overlap_node(&pdbs, |n| {
+        // every query ends before the first pdb (early exit at the first pdb)
+        assert!(!n.has_overlapping_interval(&[iv(0, 5), iv(6, 9)], 0));
+        // queries run out between pdbs (early exit at a later pdb)
+        assert!(!n.has_overlapping_interval(&[iv(101, 150)], 0));
+        // every query starts after the last pdb ends
+        assert!(!n.has_overlapping_interval(&[iv(300, 400)], 0));
+        // query in the gap between pdbs
+        assert!(!n.has_overlapping_interval(&[iv(0, 5), iv(150, 160), iv(300, 400)], 0));
+        // hit only through the long first pdb, past the end of the second one
+        assert!(n.has_overlapping_interval(&[iv(50, 60)], 0));
+        // touching bounds count as overlap
+        assert!(n.has_overlapping_interval(&[iv(210, 220)], 0));
+        assert!(n.has_overlapping_interval(&[iv(0, 10)], 0));
+        // the offset shifts the queries down: 150..160 - 100 = 50..60 hits
+        assert!(n.has_overlapping_interval(&[iv(150, 160)], 100));
+        // no queries
+        assert!(!n.has_overlapping_interval(&[], 0));
+    });
+    overlap_node(&[], |n| {
+        assert!(!n.has_overlapping_interval(&[iv(0, 100)], 0));
+    });
+}
+
+#[test]
+fn overlap_check_matches_brute_force() {
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
+    let mut rng = StdRng::seed_from_u64(7);
+    for _ in 0..2_000 {
+        // pdbs sorted by lower, possibly overlapping and nested
+        let mut pdbs: Vec<Interval> = (0..rng.random_range(0..60))
+            .map(|_| {
+                let lower = rng.random_range(0..1_000);
+                iv(lower, lower + rng.random_range(0..80))
+            })
+            .collect();
+        pdbs.sort_by_key(|p| p.lower);
+        // queries sorted and disjoint, as produced by `merge_and_sort`
+        let mut queries = Vec::new();
+        let mut pos = rng.random_range(-200..200);
+        for _ in 0..rng.random_range(0..40) {
+            pos += rng.random_range(1..60);
+            let upper = pos + rng.random_range(0..20);
+            queries.push(iv(pos, upper));
+            pos = upper;
+        }
+        let offset = rng.random_range(-300..300);
+        let expected = pdbs.iter().any(|p| {
+            queries
+                .iter()
+                .any(|q| q.lower - offset <= p.upper && q.upper - offset >= p.lower)
+        });
+        overlap_node(&pdbs, |n| {
+            assert_eq!(
+                n.has_overlapping_interval(&queries, offset),
+                expected,
+                "pdbs {pdbs:?} queries {queries:?} offset {offset}"
+            );
+        });
+    }
+}
