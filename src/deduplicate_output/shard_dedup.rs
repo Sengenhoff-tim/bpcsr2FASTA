@@ -3,10 +3,10 @@
 use std::{fs::read_dir, path::PathBuf, thread};
 
 use anyhow::{Result, anyhow, bail};
-use crossbeam_channel::{Sender, bounded};
+use crossbeam_channel::bounded;
 use tracing::{debug, warn};
 
-use crate::{deduplicate_output::threading::shard_worker, shared::OutputBatch};
+use crate::deduplicate_output::{OutputSender, threading::shard_worker};
 
 /// Rough ratio of decompressed shard plus grouping overhead to compressed file size.
 const EXPANSION_ESTIMATE: u64 = 4;
@@ -37,7 +37,7 @@ pub fn dedup_spilled(
     dirs: &[PathBuf],
     threads: usize,
     memory_budget: u64,
-    tx_out: Sender<OutputBatch>,
+    tx_out: OutputSender,
 ) -> Result<()> {
     let mut files = shard_files(dirs)?;
     if files.is_empty() {

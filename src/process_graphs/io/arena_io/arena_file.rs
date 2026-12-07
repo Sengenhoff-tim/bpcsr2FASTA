@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{BufReader, Read, Seek, SeekFrom, Take},
+    io::{BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -12,9 +12,12 @@ use super::{
     arena_format::{HEADER_LEN, VERSION},
     read_graph,
 };
-use crate::process_graphs::{
-    graph::ProteinGraph,
-    io::{AccessionNames, GraphSource, GraphStream},
+use crate::{
+    process_graphs::{
+        graph::ProteinGraph,
+        io::{AccessionNames, GraphSource, GraphStream},
+    },
+    shared::ReadAhead,
 };
 
 /// An opened arena file: accession table in memory, graphs streamed per pass.
@@ -70,7 +73,7 @@ impl ArenaFile {
         let mut file = File::open(&self.path)?;
         file.seek(SeekFrom::Start(HEADER_LEN))?;
         Ok(GraphReader {
-            reader: BufReader::new(file.take(self.table_offset - HEADER_LEN)),
+            reader: ReadAhead::new(file.take(self.table_offset - HEADER_LEN))?,
         })
     }
 }
@@ -86,7 +89,7 @@ impl GraphSource for ArenaFile {
 }
 
 pub struct GraphReader {
-    reader: BufReader<Take<File>>,
+    reader: ReadAhead,
 }
 
 impl GraphStream for GraphReader {

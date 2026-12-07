@@ -13,10 +13,12 @@ T = 32, single pass, 47,715 graphs, 911.8M peptides), 4:36 in total:
 
 ## 1. Reading the `.bpcsr` (largest phase)
 
-- [ ] Find out whether the disk is the limit: `cat database.bpcsr > /dev/null` (cold cache) and
-  a `dd` write/read test. The profile says it is not the parser's CPU.
-- [ ] Cheap tries: larger `BufReader` (default 8 KiB; `read` calls are 16% of the reader's CPU),
-  `posix_fadvise(SEQUENTIAL)` / read-ahead.
+- [x] Disk on this machine (`dd`, direct I/O): reads 61 MB/s, writes 441 MB/s. The run already
+  reads faster (~106 MB/s, kernel read-ahead), so here reading is disk-bound.
+- [x] `ReadAhead` (`shared/read_ahead.rs`): a thread reads the input in 4 MiB blocks (4 ahead)
+  while the parser works, for `.bpcsr` and `.pgarena`. Replaces the 8 KiB `BufReader`.
+- [ ] Measure the effect on a fast disk / hot page cache (`cat database.bpcsr > /dev/null`
+  first): that shows the program's own read limit.
 - If the disk is the limit, the input must get smaller: see 5 (gzipped input).
 
 ## 2. Output drain
@@ -27,11 +29,15 @@ T = 32, single pass, 47,715 graphs, 911.8M peptides), 4:36 in total:
   thread (~95 ns per header); benchmark 10–19 ns vs 36–51 ns.
 - [ ] Verify on production (`--log_level debug`): `PASS timing` (traversal done → writers done)
   and per writer `… s of it waiting for the output`.
-- [ ] Only if writers still mostly wait: parallel output. Writers reserve id ranges (atomic
-  counter + batch number) and format everything; the output thread writes batches in batch
-  order (reorder buffer). Cons: ordering bugs would silently mismatch headers and metadata;
-  a descheduled writer stalls the output and the reorder buffer must not deadlock against the
-  bounded queue. Pointless if the drain is bounded by disk write speed.
+- [x] Measured on production (13:11 run): drain 102 s → 81 s, writers still waited 78 of 80 s;
+  the output thread was then 92% `memcpy` (~42 GB through one core, ~520 MB/s).
+- [x] Parallel output (`OutputSender`): each batch reserves its id range from a shared
+  counter, the sender formats fasta and metadata itself, and the output thread only puts
+  batches back in id order (`BTreeMap` of early batches; the queue keeps draining, so no
+  deadlock) and hands the buffers to the file threads without copying. Both files stay in
+  id order. Test: `formatted_batches_keep_headers_and_metadata_in_step` (sent out of order).
+- [ ] Measure on production. On this machine the disk writes ~441 MB/s, so the drain may now
+  be disk-bound (~95 s for 42 GB if nothing stays in the page cache).
 
 ## 3. Variable modifications (most important feature)
 

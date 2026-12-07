@@ -6,7 +6,6 @@ use std::{
 };
 
 use anyhow::{Result, anyhow, ensure};
-use crossbeam_channel::Sender;
 use tracing::debug;
 
 use super::{
@@ -15,13 +14,13 @@ use super::{
     stages::{self, join_all},
 };
 use crate::{
+    deduplicate_output::OutputSender,
     process_graphs::{
         graph::MAX_VARIANTS,
         io::GraphSource,
         threading::{Spiller, Writer, read_graphs},
         utilities::{Interval, TraversalContext},
     },
-    shared::OutputBatch,
 };
 
 /// Runs traversal passes. The threads of a pass live only for that pass; the writers'
@@ -33,7 +32,7 @@ pub struct ProcessPipeline {
     jobs_per_graph: usize,
     sizing: Sizing,
     source: Arc<dyn GraphSource>,
-    tx_out: Sender<OutputBatch>,
+    tx_out: OutputSender,
     writers: Vec<Writer>,
 }
 
@@ -44,7 +43,7 @@ impl ProcessPipeline {
         params: &ProcessParams,
         source: Arc<dyn GraphSource>,
         tmp_dir: &Path,
-        tx_out: Sender<OutputBatch>,
+        tx_out: OutputSender,
     ) -> Result<Self> {
         ensure!(
             params.max_vars <= MAX_VARIANTS,

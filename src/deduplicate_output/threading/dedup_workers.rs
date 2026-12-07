@@ -1,9 +1,12 @@
 use std::{collections::HashMap, fs, mem, path::PathBuf};
 
 use anyhow::{Context, Result};
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Receiver;
 
-use crate::shared::{DiskBuffer, OutputBatch, dedup_accs};
+use crate::{
+    deduplicate_output::OutputSender,
+    shared::{DiskBuffer, OutputBatch, dedup_accs},
+};
 
 const OUTPUT_BATCH_BYTES: usize = 1 << 20;
 
@@ -11,7 +14,7 @@ const OUTPUT_BATCH_BYTES: usize = 1 << 20;
 /// same shard, so merging the accession lists per sequence (without repeats) gives the
 /// final result.
 /// Processed shard files are deleted.
-pub fn shard_worker(rx_paths: Receiver<PathBuf>, tx_out: Sender<OutputBatch>) -> Result<()> {
+pub fn shard_worker(rx_paths: Receiver<PathBuf>, tx_out: OutputSender) -> Result<()> {
     let mut buffer = DiskBuffer::default();
     for path in rx_paths {
         let file = fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
@@ -35,11 +38,11 @@ pub fn shard_worker(rx_paths: Receiver<PathBuf>, tx_out: Sender<OutputBatch>) ->
             dedup_accs(&mut accs);
             out.push(seq, &accs);
             if out.byte_len() >= OUTPUT_BATCH_BYTES {
-                tx_out.send(mem::take(&mut out)).context("output closed")?;
+                tx_out.send(mem::take(&mut out))?;
             }
         }
         if !out.is_empty() {
-            tx_out.send(out).context("output closed")?;
+            tx_out.send(out)?;
         }
         fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
     }

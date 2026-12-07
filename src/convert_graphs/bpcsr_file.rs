@@ -3,16 +3,18 @@
 
 use std::{
     fs::File,
-    io::BufReader,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result};
 
 use super::bpcsr_reader::BpcsrGraphs;
-use crate::process_graphs::{
-    graph::ProteinGraph,
-    io::{AccessionNames, GraphSource, GraphStream},
+use crate::{
+    process_graphs::{
+        graph::ProteinGraph,
+        io::{AccessionNames, GraphSource, GraphStream},
+    },
+    shared::ReadAhead,
 };
 
 #[derive(Debug)]
@@ -41,14 +43,14 @@ impl GraphSource for BpcsrFile {
         let file =
             File::open(&self.path).with_context(|| format!("opening {}", self.path.display()))?;
         Ok(Box::new(BpcsrStream {
-            graphs: BpcsrGraphs::new(BufReader::new(file)),
+            graphs: BpcsrGraphs::new(ReadAhead::new(file)?),
             accessions: &self.accessions,
         }))
     }
 }
 
 struct BpcsrStream<'a> {
-    graphs: BpcsrGraphs<BufReader<File>>,
+    graphs: BpcsrGraphs<ReadAhead>,
     accessions: &'a AccessionNames,
 }
 

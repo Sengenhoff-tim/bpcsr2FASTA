@@ -1,5 +1,4 @@
 //! Output stage: the output files and the final dedup of spilled shard files.
-mod chunk_buffer;
 mod compressed_stream;
 mod io;
 mod output_files;
@@ -12,5 +11,5 @@ pub use output_files::{
 };
 #[cfg(test)]
 pub(crate) use output_sink::push_decimal;
-pub use output_sink::{OutputSink, OutputStats};
+pub use output_sink::{FASTA_LINE_LEN, FormattedBatch, OutputSender, OutputSink, OutputStats};
 pub use shard_dedup::dedup_spilled;

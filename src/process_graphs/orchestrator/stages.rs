@@ -17,13 +17,14 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
 use super::sizing::Sizing;
 use crate::{
+    deduplicate_output::OutputSender,
     process_graphs::{
         graph::ProteinGraph,
         io::AccessionNames,
         threading::{Writer, WriterReport, dispatcher_loop, worker_loop},
         utilities::{TraversalContext, TraversalJob},
     },
-    shared::{MemBuffer, OutputBatch},
+    shared::MemBuffer,
 };
 
 pub(super) type Handle<'s, T> = ScopedJoinHandle<'s, T>;
@@ -81,7 +82,7 @@ pub(super) fn spawn_writers<'s>(
     s: &'s Scope<'s, '_>,
     writers: &'s mut [Writer],
     tx_reuse: Sender<MemBuffer>,
-    tx_out: &'s Sender<OutputBatch>,
+    tx_out: &'s OutputSender,
 ) -> Result<Stage<'s, Vec<Sender<MemBuffer>>, WriterReport>> {
     let mut txs = Vec::with_capacity(writers.len());
     let mut handles = Vec::with_capacity(writers.len());

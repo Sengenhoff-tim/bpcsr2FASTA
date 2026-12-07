@@ -1,7 +1,6 @@
-use crate::deduplicate_output::chunk_buffer::ChunkBuffer;
 use crate::deduplicate_output::{OUTPUT_GZIP_LEVEL, io::WriterWrapper};
 use anyhow::Result;
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Receiver;
 use flate2::{Compression, write::GzEncoder};
 use std::{
     fs::File,
@@ -10,8 +9,7 @@ use std::{
 };
 
 pub fn spawn_compressor(
-    rx_chunk: Receiver<ChunkBuffer>,
-    tx_chunk_empty: Sender<ChunkBuffer>,
+    rx_chunk: Receiver<Vec<u8>>,
     file: File,
     zip: bool,
 ) -> thread::JoinHandle<Result<()>> {
@@ -22,12 +20,9 @@ pub fn spawn_compressor(
             WriterWrapper::Uncompressed(file)
         };
         let mut writer = BufWriter::new(encoder);
-        for mut chunk in rx_chunk {
-            writer.write_all(&chunk.data)?;
-            chunk.clear();
-            if tx_chunk_empty.send(chunk).is_err() {
-                continue;
-            }
+        // chunks larger than the BufWriter's buffer are written straight through
+        for chunk in rx_chunk {
+            writer.write_all(&chunk)?;
         }
         writer.flush()?;
         let inner: WriterWrapper<File> = writer.into_inner().unwrap();

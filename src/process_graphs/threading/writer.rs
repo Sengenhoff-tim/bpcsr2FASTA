@@ -11,12 +11,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender};
 use tracing::debug;
 
 use super::Spiller;
-use crate::shared::{DedupTable, MemBuffer, OutputBatch, TableConfig, TableStats};
+use crate::{
+    deduplicate_output::OutputSender,
+    shared::{DedupTable, MemBuffer, OutputBatch, TableConfig, TableStats},
+};
 
 /// Size of the output batches sent at the end of a pass.
 const OUTPUT_BATCH_BYTES: usize = 1 << 20;
@@ -55,7 +58,7 @@ impl Writer {
         &mut self,
         rx: Receiver<MemBuffer>,
         tx_reuse: Sender<MemBuffer>,
-        tx_out: &Sender<OutputBatch>,
+        tx_out: &OutputSender,
     ) -> Result<WriterReport> {
         for batch in rx {
             self.insert(batch, &tx_reuse)?;
@@ -78,13 +81,15 @@ impl Writer {
     }
 
     /// Drains the table: complete entries to the output, the rest to the spill files.
-    fn finish_pass(&mut self, tx_out: &Sender<OutputBatch>) -> Result<WriterReport> {
+    fn finish_pass(&mut self, tx_out: &OutputSender) -> Result<WriterReport> {
         let start = Instant::now();
         // time blocked on a full output queue: high means the output thread is the limit
         let mut waited = Duration::ZERO;
         let mut send = |batch: OutputBatch| -> Result<()> {
+            // formatting is this writer's own work; only the queue wait counts
+            let formatted = tx_out.format(batch)?;
             let t = Instant::now();
-            tx_out.send(batch).context("output closed")?;
+            tx_out.send_formatted(formatted)?;
             waited += t.elapsed();
             Ok(())
         };
