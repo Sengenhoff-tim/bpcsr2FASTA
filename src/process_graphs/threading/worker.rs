@@ -3,7 +3,7 @@ use crossbeam_channel::{Receiver, Sender};
 use xxhash_rust::xxh64::xxh64;
 
 use crate::{
-    process_graphs::utilities::{TraversalContext, TraversalJob},
+    process_graphs::utilities::{TraversalContext, TraversalJob, pack_codes_into},
     shared::MemBuffer,
 };
 
@@ -29,12 +29,13 @@ pub fn worker_loop(
         .map(|_| take_empty(&rx_reuse))
         .collect::<Result<_>>()?;
     let mut sequence_buffer: Vec<u8> = Vec::new();
+    let mut codes: Vec<u8> = Vec::new();
 
     for mut job in rx_jobs {
         let graph = &job.graph;
         let acc = graph.acc_id();
-        graph.traverse_depth_first(ctx, &mut job.path, &mut |path| {
-            graph.build_sequence(path, &mut sequence_buffer);
+        graph.traverse_depth_first(ctx, &mut job.path, &mut codes, &mut |_, codes| {
+            pack_codes_into(&mut sequence_buffer, codes.iter().copied());
             let hash = xxh64(&sequence_buffer, SEED);
             let idx = writer_of(hash, n_writers);
             batches[idx].push(hash, acc, &sequence_buffer);

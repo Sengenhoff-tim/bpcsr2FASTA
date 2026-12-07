@@ -36,25 +36,48 @@ impl ProteinGraph {
             })
     }
 
+    /// Continues `path` (the root or a frontier path) depth first and calls `on_complete`
+    /// with every completed path and its residue codes (unpacked, one per residue).
+    ///
+    /// The codes are kept in step with the path: a node's residues are appended when the
+    /// search steps onto it and cut off when it backtracks, so each node is read once per
+    /// visit instead of once per completed path through it. `codes` is scratch space.
     pub fn traverse_depth_first(
         &self,
         ctx: &TraversalContext,
-        traversal_state: &mut Vec<PathState>,
-        on_complete: &mut impl FnMut(&[PathState]) -> Result<()>,
+        path: &mut Vec<PathState>,
+        codes: &mut Vec<u8>,
+        on_complete: &mut impl FnMut(&[PathState], &[u8]) -> Result<()>,
     ) -> Result<()> {
-        let current = *traversal_state
-            .last()
-            .expect("path must contain at least the root");
+        // root and terminal have no residues, so every node of the path can be appended
+        codes.clear();
+        for state in path.iter() {
+            codes.extend(self.node(state.node).seq());
+        }
+        self.dfs(ctx, path, codes, on_complete)
+    }
+
+    fn dfs(
+        &self,
+        ctx: &TraversalContext,
+        path: &mut Vec<PathState>,
+        codes: &mut Vec<u8>,
+        on_complete: &mut impl FnMut(&[PathState], &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let current = *path.last().expect("path must contain at least the root");
 
         if current.node == self.terminal() {
-            return on_complete(traversal_state);
+            return on_complete(path, codes);
         }
 
         for edge in self.node(current.node).edges() {
             if let Some(next) = self.process_edge(edge, ctx, &current) {
-                traversal_state.push(next);
-                self.traverse_depth_first(ctx, traversal_state, on_complete)?;
-                traversal_state.pop();
+                let len = codes.len();
+                codes.extend(self.node(next.node).seq());
+                path.push(next);
+                self.dfs(ctx, path, codes, on_complete)?;
+                path.pop();
+                codes.truncate(len);
             }
         }
         Ok(())

@@ -10,7 +10,8 @@ use crate::{
     process_graphs::{
         graph::{MAX_VARIANTS, ProteinGraph},
         utilities::{
-            Interval, IntervalVecExt, PathState, TraversalContext, WEIGHT_FACTOR, unpack_into,
+            Interval, IntervalVecExt, PathState, TraversalContext, WEIGHT_FACTOR, pack_codes_into,
+            unpack_into,
         },
     },
 };
@@ -33,18 +34,21 @@ fn ctx(queries: Vec<Interval>, max_vars: u16, max_cleavages: u16) -> TraversalCo
     }
 }
 
-/// Collects the sequence of every completed path, decoded back to letters.
+/// Collects the sequence of every completed path, decoded back to letters. Checks the
+/// incrementally kept codes against the sequence rebuilt from the path.
 fn collect(
     graph: &ProteinGraph,
     ctx: &TraversalContext,
     path: &mut Vec<PathState>,
     out: &mut Vec<String>,
 ) {
-    let mut packed = Vec::new();
+    let (mut packed, mut rebuilt) = (Vec::new(), Vec::new());
     let mut letters = Vec::new();
     graph
-        .traverse_depth_first(ctx, path, &mut |trace| {
-            graph.build_sequence(trace, &mut packed);
+        .traverse_depth_first(ctx, path, &mut Vec::new(), &mut |trace, codes| {
+            pack_codes_into(&mut packed, codes.iter().copied());
+            graph.build_sequence(trace, &mut rebuilt);
+            assert_eq!(packed, rebuilt, "incremental codes differ from the path");
             unpack_into(&mut letters, packed.iter().copied());
             out.push(String::from_utf8(letters.clone()).unwrap());
             Ok(())

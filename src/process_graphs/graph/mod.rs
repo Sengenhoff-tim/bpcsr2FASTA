@@ -3,6 +3,7 @@ mod builder;
 mod edge;
 mod frontier;
 mod node;
+#[cfg(test)]
 mod output;
 mod protein_graph;
 mod traversal;
