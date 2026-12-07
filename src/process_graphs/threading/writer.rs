@@ -39,7 +39,7 @@ impl Writer {
     pub fn new(idx: usize, table: TableConfig, tmp_dir: &Path, n_shards: usize) -> Self {
         Self {
             idx,
-            spiller: Spiller::new(tmp_dir, idx, n_shards, table.acc_width),
+            spiller: Spiller::new(tmp_dir, idx, n_shards),
             table: DedupTable::new(table),
             stats_before: TableStats::default(),
         }

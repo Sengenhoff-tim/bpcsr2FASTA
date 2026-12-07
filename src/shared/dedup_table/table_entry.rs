@@ -4,7 +4,7 @@ use smallvec::SmallVec;
 
 /// Inline up to 24 packed bytes (38 residues).
 pub type SeqBytes = SmallVec<[u8; 24]>;
-/// Inline up to 16 bytes of accession ids (4..16 ids depending on the id width).
+/// Inline up to 16 bytes of accession ids (4 ids).
 pub type AccBytes = SmallVec<[u8; 16]>;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

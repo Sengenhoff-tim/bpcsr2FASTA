@@ -13,7 +13,7 @@ use super::{
     METADATA_FILE, PEPTIDES_FILE, compressed_stream::CompressedStream, io::write_sequences,
     output_path,
 };
-use crate::shared::OutputBatch;
+use crate::shared::{ACC_BYTES, OutputBatch};
 
 const QUEUE_DEPTH: usize = 64;
 
@@ -30,11 +30,7 @@ pub struct OutputSink {
 }
 
 impl OutputSink {
-    pub fn spawn(outdir: &Path, zip: bool, acc_width: usize) -> Result<Self> {
-        ensure!(
-            (1..=4).contains(&acc_width),
-            "invalid accession width {acc_width}"
-        );
+    pub fn spawn(outdir: &Path, zip: bool) -> Result<Self> {
         create_dir_all(outdir)?;
         let create = |name| {
             let path = output_path(outdir, name, zip);
@@ -46,7 +42,7 @@ impl OutputSink {
         let (tx, rx) = bounded::<OutputBatch>(QUEUE_DEPTH);
         let handle = thread::Builder::new()
             .name("output".into())
-            .spawn(move || sink_loop(rx, peptides, metadata, acc_width))?;
+            .spawn(move || sink_loop(rx, peptides, metadata))?;
         Ok(Self { tx, handle })
     }
 
@@ -67,9 +63,9 @@ fn sink_loop(
     rx: Receiver<OutputBatch>,
     mut peptides: CompressedStream,
     mut metadata: CompressedStream,
-    w: usize,
 ) -> Result<OutputStats> {
-    metadata.buf().push(w as u8);
+    // bytes per id, kept for readers of the variable-width format
+    metadata.buf().push(ACC_BYTES as u8);
 
     let mut stats = OutputStats::default();
     let mut id: u128 = 0;
@@ -77,9 +73,9 @@ fn sink_loop(
 
     for batch in rx {
         for (seq, accs) in batch.iter() {
-            let n = (accs.len() / w) as u128;
+            let n = (accs.len() / ACC_BYTES) as u128;
             ensure!(
-                n > 0 && accs.len().is_multiple_of(w),
+                n > 0 && accs.len().is_multiple_of(ACC_BYTES),
                 "peptide without accessions"
             );
             write_sequences(peptides.buf(), id, n - 1, seq, &mut scratch)?;

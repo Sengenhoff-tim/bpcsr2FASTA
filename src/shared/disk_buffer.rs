@@ -1,24 +1,26 @@
 //! Shard file records, one after another:
 //!
 //! ```text
-//! seq_len: u32 | n_acc: u32 | packed sequence | n_acc accession ids (w bytes each)
+//! seq_len: u32 | n_acc: u32 | packed sequence | n_acc accession ids (u32 each)
 //! ```
-//! All integers little endian. The id width `w` is fixed per run and not stored.
+//! All integers little endian.
 
 use std::io::Write;
 
 use anyhow::{Context, Result, ensure};
 
+use super::ACC_BYTES;
+
 const HEADER_LEN: usize = 8;
 
-/// Writes one shard record to `out`. `accs` holds whole `w`-byte ids.
-pub fn write_record<W: Write>(out: &mut W, seq: &[u8], accs: &[u8], w: usize) -> Result<()> {
+/// Writes one shard record to `out`. `accs` holds whole stored ids.
+pub fn write_record<W: Write>(out: &mut W, seq: &[u8], accs: &[u8]) -> Result<()> {
     ensure!(
-        accs.len().is_multiple_of(w),
-        "accession bytes not a multiple of {w}"
+        accs.len().is_multiple_of(ACC_BYTES),
+        "accession bytes not a multiple of {ACC_BYTES}"
     );
     let seq_len = u32::try_from(seq.len()).context("sequence too long")?;
-    let n_acc = u32::try_from(accs.len() / w).context("too many accessions")?;
+    let n_acc = u32::try_from(accs.len() / ACC_BYTES).context("too many accessions")?;
     out.write_all(&seq_len.to_le_bytes())?;
     out.write_all(&n_acc.to_le_bytes())?;
     out.write_all(seq)?;
@@ -67,14 +69,14 @@ impl DiskBuffer {
         reader.read_to_end(&mut self.data)
     }
 
-    /// Appends one record. `accs` holds whole `w`-byte ids.
-    pub fn push(&mut self, seq: &[u8], accs: &[u8], w: usize) -> Result<()> {
+    /// Appends one record. `accs` holds whole stored ids.
+    pub fn push(&mut self, seq: &[u8], accs: &[u8]) -> Result<()> {
         // on error nothing is written: the checks run before the first byte
-        write_record(&mut self.data, seq, accs, w)
+        write_record(&mut self.data, seq, accs)
     }
 
     /// Iterates the records; a truncated trailing record ends the iteration with an error.
-    pub fn iter(&self, w: usize) -> impl Iterator<Item = Result<DiskRecord<'_>>> {
+    pub fn iter(&self) -> impl Iterator<Item = Result<DiskRecord<'_>>> {
         let data = &self.data[..];
         let mut offset = 0usize;
         std::iter::from_fn(move || {
@@ -88,7 +90,7 @@ impl DiskBuffer {
             }
             let seq_len = u32::from_le_bytes(rest[0..4].try_into().unwrap()) as usize;
             let n_acc = u32::from_le_bytes(rest[4..8].try_into().unwrap()) as usize;
-            let total = HEADER_LEN + seq_len + n_acc * w;
+            let total = HEADER_LEN + seq_len + n_acc * ACC_BYTES;
             if rest.len() < total {
                 offset = data.len();
                 return Some(Err(anyhow::anyhow!("truncated shard record")));

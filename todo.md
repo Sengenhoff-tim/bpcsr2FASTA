@@ -98,6 +98,15 @@ compressors); 4T + 4 threads (132 at T = 32), batch pool 2T² + 2T buffers.
 
 ## Conversion stage
 
+- [x] Accession ids are fixed u32 (4 bytes) everywhere, so a single-pass `.bpcsr` run no
+  longer scans the file for its accessions first (5:16 of the 11:24 production run on
+  7 Dec). Names are learned while reading (`AccessionNames`) and `accessions.csv` is
+  written after the traversal. `metadata.bin` keeps its width byte (now always 4); with
+  gzip -3 it grows ~25% vs 2-byte ids (test6: 3.82 → 4.79 MB).
+- [ ] The production pass (5:37) reads the `.bpcsr` at ~50 MB/s, like the scan: check whether
+  that is the disk (`cat database.bpcsr > /dev/null`) or the single-threaded parser before
+  parallelizing the reader.
+
 - [ ] Parallelize conversion (reader thread → converter workers → ordered writer); currently serial.
 - [ ] Optional full arena validation on load (block headers and edge targets point at block starts),
   so a corrupt `.pgarena` errors instead of panicking.

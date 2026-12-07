@@ -12,7 +12,6 @@ pub struct TableConfig {
     pub n_buckets: usize,
     pub bucket_size: usize,
     pub heap_budget: usize,
-    pub acc_width: usize,
 }
 
 impl TableConfig {
@@ -21,14 +20,13 @@ impl TableConfig {
 
     /// Derives the bucket count from a memory budget: [`FIXED_SHARE_PERCENT`] for the slot
     /// array, the remainder for heap overflow.
-    pub fn from_budget(budget: usize, bucket_size: usize, acc_width: usize) -> Self {
+    pub fn from_budget(budget: usize, bucket_size: usize) -> Self {
         let bucket_size = bucket_size.clamp(1, u8::MAX as usize);
         let fixed = budget / 100 * FIXED_SHARE_PERCENT;
         Self {
             n_buckets: (fixed / (bucket_size * Self::SLOT_BYTES)).max(1),
             bucket_size,
             heap_budget: budget - fixed,
-            acc_width,
         }
     }
 

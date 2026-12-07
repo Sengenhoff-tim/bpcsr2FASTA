@@ -26,7 +26,7 @@ pub(super) struct Sizing {
 }
 
 impl Sizing {
-    pub fn new(params: &ProcessParams, acc_width: usize) -> Self {
+    pub fn new(params: &ProcessParams) -> Self {
         let threads = params.threads.max(1);
         let n_writers = 2 * threads;
         let pool_size = threads * n_writers + n_writers;
@@ -39,11 +39,7 @@ impl Sizing {
             pool_size,
             // the pool grows with threads², so the budget only caps it
             batch_bytes: (params.batch_budget / pool_size).clamp(MIN_BATCH_BYTES, MAX_BATCH_BYTES),
-            table: TableConfig::from_budget(
-                params.table_budget / n_writers,
-                params.bucket_size,
-                acc_width,
-            ),
+            table: TableConfig::from_budget(params.table_budget / n_writers, params.bucket_size),
             n_shards,
         }
     }

@@ -24,7 +24,6 @@ pub struct DedupTable {
 impl DedupTable {
     pub fn new(cfg: TableConfig) -> Self {
         assert!(cfg.bucket_size >= 1 && cfg.bucket_size <= u8::MAX as usize);
-        assert!((1..=4).contains(&cfg.acc_width));
         assert!(cfg.n_buckets >= 1);
         let slots = cfg.n_buckets * cfg.bucket_size;
         Self {
@@ -78,8 +77,7 @@ impl DedupTable {
     where
         F: FnMut(usize, Entry) -> Result<()>,
     {
-        let acc = encode_acc(acc);
-        let acc = &acc[..self.cfg.acc_width];
+        let acc = &encode_acc(acc);
         let b = self.bucket(hash);
         let tag = Self::tag(hash);
 

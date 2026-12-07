@@ -5,16 +5,13 @@ use std::collections::HashMap;
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use xxhash_rust::xxh64::xxh64;
 
-use crate::shared::{DedupTable, Entry, TableConfig, decode_accs};
-
-const W: usize = 2;
+use crate::shared::{ACC_BYTES, DedupTable, Entry, TableConfig, decode_accs};
 
 fn cfg(n_buckets: usize, bucket_size: usize, heap_budget: usize) -> TableConfig {
     TableConfig {
         n_buckets,
         bucket_size,
         heap_budget,
-        acc_width: W,
     }
 }
 
@@ -86,8 +83,8 @@ fn random_records(
 fn accs_by_seq<'a>(entries: impl Iterator<Item = &'a Entry>) -> HashMap<Vec<u8>, Vec<u32>> {
     let mut map: HashMap<Vec<u8>, Vec<u32>> = HashMap::new();
     for e in entries {
-        assert!(!e.accs.is_empty() && e.accs.len() % W == 0);
-        let mut own: Vec<u32> = decode_accs(&e.accs, W).collect();
+        assert!(!e.accs.is_empty() && e.accs.len() % ACC_BYTES == 0);
+        let mut own: Vec<u32> = decode_accs(&e.accs).collect();
         own.sort();
         let n = own.len();
         own.dedup();
@@ -182,7 +179,7 @@ fn repeated_mappings_are_stored_once() {
     let mut drained = Vec::new();
     table
         .drain(|_, e, _| {
-            drained.push(decode_accs(&e.accs, W).collect::<Vec<_>>());
+            drained.push(decode_accs(&e.accs).collect::<Vec<_>>());
             Ok(())
         })
         .unwrap();
@@ -257,14 +254,14 @@ fn heap_budget_evicts_spilled_entries() {
 fn config_from_budget() {
     let budget = 100 << 20;
     let share = budget / 100 * 95;
-    let c = TableConfig::from_budget(budget, 8, 3);
+    let c = TableConfig::from_budget(budget, 8);
     // the fixed share is used up to less than one bucket
     assert!(c.fixed_bytes() <= share);
     assert!(share - c.fixed_bytes() < 8 * TableConfig::SLOT_BYTES);
     assert_eq!(c.heap_budget, budget - share);
     assert_eq!(TableConfig::SLOT_BYTES, 58, "slot layout changed");
 
-    let tiny = TableConfig::from_budget(10, 8, 1);
+    let tiny = TableConfig::from_budget(10, 8);
     assert_eq!(tiny.n_buckets, 1);
 }
 

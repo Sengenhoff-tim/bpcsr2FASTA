@@ -14,15 +14,15 @@ use super::{
 };
 use crate::process_graphs::{
     graph::ProteinGraph,
-    io::{GraphSource, GraphStream},
+    io::{AccessionNames, GraphSource, GraphStream},
 };
 
 /// An opened arena file: accession table in memory, graphs streamed per pass.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ArenaFile {
     path: PathBuf,
     table_offset: u64,
-    accessions: Vec<String>,
+    accessions: AccessionNames,
 }
 
 impl ArenaFile {
@@ -61,7 +61,7 @@ impl ArenaFile {
         Ok(Self {
             path: path.to_path_buf(),
             table_offset,
-            accessions,
+            accessions: AccessionNames::complete(accessions),
         })
     }
 
@@ -76,11 +76,11 @@ impl ArenaFile {
 }
 
 impl GraphSource for ArenaFile {
-    fn accessions(&self) -> &[String] {
+    fn accessions(&self) -> &AccessionNames {
         &self.accessions
     }
 
-    fn graphs(&self) -> Result<Box<dyn GraphStream>> {
+    fn graphs(&self) -> Result<Box<dyn GraphStream + '_>> {
         Ok(Box::new(ArenaFile::graphs(self)?))
     }
 }

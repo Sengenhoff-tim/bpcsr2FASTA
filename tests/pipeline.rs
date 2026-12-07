@@ -18,7 +18,7 @@ use bpcsr_to_fasta::{
         ProcessParams,
         utilities::{Interval, IntervalVecExt},
     },
-    shared::decode_accs,
+    shared::{ACC_BYTES, decode_accs},
 };
 use common::fixture::{TestGraph, make_consistent, random_graph, reference_peptides, write_bpcsr};
 
@@ -81,9 +81,9 @@ fn read_output(outdir: &Path, zip: bool) -> Peptides {
             })
             .collect();
 
-    let w = meta[0] as usize;
-    let ids: Vec<u32> = decode_accs(&meta[1..], w).collect();
-    assert_eq!((meta.len() - 1) % w, 0);
+    assert_eq!(meta[0] as usize, ACC_BYTES, "id width byte");
+    let ids: Vec<u32> = decode_accs(&meta[1..]).collect();
+    assert_eq!((meta.len() - 1) % ACC_BYTES, 0);
 
     let mut next_start = 0usize;
     let mut out = Vec::new();

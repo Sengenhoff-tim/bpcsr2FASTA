@@ -11,11 +11,7 @@ const OUTPUT_BATCH_BYTES: usize = 1 << 20;
 /// same shard, so merging the accession lists per sequence (without repeats) gives the
 /// final result.
 /// Processed shard files are deleted.
-pub fn shard_worker(
-    rx_paths: Receiver<PathBuf>,
-    tx_out: Sender<OutputBatch>,
-    acc_width: usize,
-) -> Result<()> {
+pub fn shard_worker(rx_paths: Receiver<PathBuf>, tx_out: Sender<OutputBatch>) -> Result<()> {
     let mut buffer = DiskBuffer::default();
     for path in rx_paths {
         let file = fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
@@ -25,7 +21,7 @@ pub fn shard_worker(
             .with_context(|| format!("reading {}", path.display()))?;
 
         let mut groups: HashMap<&[u8], Vec<u8>> = HashMap::new();
-        for record in buffer.iter(acc_width) {
+        for record in buffer.iter() {
             let record = record.with_context(|| format!("parsing {}", path.display()))?;
             groups
                 .entry(record.seq)
@@ -36,7 +32,7 @@ pub fn shard_worker(
         let mut out = OutputBatch::default();
         for (seq, mut accs) in groups {
             // an evicted entry and a later copy of the sequence can share accessions
-            dedup_accs(&mut accs, acc_width);
+            dedup_accs(&mut accs);
             out.push(seq, &accs);
             if out.byte_len() >= OUTPUT_BATCH_BYTES {
                 tx_out.send(mem::take(&mut out)).context("output closed")?;

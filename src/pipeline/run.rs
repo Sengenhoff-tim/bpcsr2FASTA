@@ -11,7 +11,6 @@ use crate::{
         io::GraphSource,
         utilities::{Interval, split_intervals},
     },
-    shared::acc_width,
 };
 
 /// Traverses `graphs` against all `intervals` (sorted and merged) and writes the
@@ -25,19 +24,11 @@ pub fn run(
     intervals: &[Interval],
     graphs: Arc<dyn GraphSource>,
 ) -> Result<RunReport> {
-    let w = acc_width(graphs.accessions().len());
-    info!(
-        "{} accessions, ids stored with {} bytes",
-        graphs.accessions().len(),
-        w
-    );
-    write_accessions(&params.outdir, graphs.accessions(), params.zip)?;
-
     let tmp = params.outdir.join("tmp");
     remove_dir_if_exists(&tmp)?;
 
-    let sink = OutputSink::spawn(&params.outdir, params.zip, w)?;
-    let mut pipeline = ProcessPipeline::new(&params.process, graphs, &tmp, sink.sender(), w)?;
+    let sink = OutputSink::spawn(&params.outdir, params.zip)?;
+    let mut pipeline = ProcessPipeline::new(&params.process, graphs.clone(), &tmp, sink.sender())?;
 
     let groups = split_intervals(intervals, params.passes);
     let mut spilled = Vec::new();
@@ -50,6 +41,10 @@ pub fn run(
     }
     // frees the dedup tables before the shard dedup and releases the output sender
     drop(pipeline);
+    // after the traversal: a streamed .bpcsr learns the names while it is read
+    let accessions = graphs.accessions().known();
+    info!("{} accessions seen", accessions.len());
+    write_accessions(&params.outdir, &accessions, params.zip)?;
 
     if !spilled.is_empty() {
         info!("DEDUP of {} spilled passes", spilled.len());
@@ -57,7 +52,6 @@ pub fn run(
             &spilled,
             params.process.threads,
             params.dedup_budget,
-            w,
             sink.sender(),
         )?;
     }

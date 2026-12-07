@@ -26,19 +26,17 @@ pub struct Spiller {
     tmp_dir: PathBuf,
     writer_idx: usize,
     n_shards: usize,
-    acc_width: usize,
     /// index of the current pass
     pass: usize,
     shards: Option<Vec<Shard>>,
 }
 
 impl Spiller {
-    pub fn new(tmp_dir: &Path, writer_idx: usize, n_shards: usize, acc_width: usize) -> Self {
+    pub fn new(tmp_dir: &Path, writer_idx: usize, n_shards: usize) -> Self {
         Self {
             tmp_dir: tmp_dir.to_path_buf(),
             writer_idx,
             n_shards: n_shards.max(1),
-            acc_width,
             pass: 0,
             shards: None,
         }
@@ -68,9 +66,9 @@ impl Spiller {
     /// Writes an entry of dedup table bucket `bucket` to that bucket's shard. All copies
     /// of a sequence share a bucket, so they end up in the same shard file.
     pub fn write(&mut self, bucket: usize, entry: &Entry) -> Result<()> {
-        let (w, n_shards) = (self.acc_width, self.n_shards);
+        let n_shards = self.n_shards;
         let shard = &mut self.open()?[bucket % n_shards];
-        write_record(shard, &entry.seq, &entry.accs, w)
+        write_record(shard, &entry.seq, &entry.accs)
     }
 
     /// Closes the shard files of the current pass. Returns whether any were written.

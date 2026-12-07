@@ -19,6 +19,7 @@ use super::sizing::Sizing;
 use crate::{
     process_graphs::{
         graph::ProteinGraph,
+        io::AccessionNames,
         threading::{Writer, WriterReport, dispatcher_loop, worker_loop},
         utilities::{TraversalContext, TraversalJob},
     },
@@ -123,6 +124,7 @@ pub(super) fn spawn_dispatchers<'s>(
     sizing: &Sizing,
     ctx: &'s TraversalContext,
     jobs_per_graph: usize,
+    accessions: &'s AccessionNames,
     tx_jobs: Sender<TraversalJob>,
 ) -> Result<Stage<'s, Sender<ProteinGraph>, ()>> {
     let (tx_graphs, rx_graphs) = bounded::<ProteinGraph>(sizing.queue_depth);
@@ -130,7 +132,7 @@ pub(super) fn spawn_dispatchers<'s>(
         .map(|idx| {
             let (rx_graphs, tx_jobs) = (rx_graphs.clone(), tx_jobs.clone());
             spawn(s, format!("dispatcher {idx}"), move || {
-                dispatcher_loop(rx_graphs, tx_jobs, ctx, jobs_per_graph)
+                dispatcher_loop(rx_graphs, tx_jobs, ctx, jobs_per_graph, accessions)
             })
         })
         .collect::<Result<_>>()?;

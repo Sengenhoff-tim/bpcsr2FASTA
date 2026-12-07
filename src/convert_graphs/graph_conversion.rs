@@ -16,7 +16,7 @@ use crate::process_graphs::io::{
 
 /// Opens the graphs of `input` for traversal. An arena file is used as-is. A `.bpcsr`
 /// is converted into an arena file in `outdir` if `manifest` is set (worth it when the
-/// graphs are read in several passes), otherwise it is parsed on the fly in every pass.
+/// graphs are read in several passes), otherwise it is parsed on the fly.
 pub fn open_graphs(input: &Path, outdir: &Path, manifest: bool) -> Result<Arc<dyn GraphSource>> {
     if manifest || is_arena_file(input)? {
         let path = prepare_graphs(input, outdir)?;

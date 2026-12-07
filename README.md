@@ -57,7 +57,7 @@ Queue depths and buffer sizes are derived from `--avail_processors` and `--avail
 | File | Content |
 |------|---------|
 | `peptides.fasta` | `>pg|{start}:{count - 1}` and the sequence, 60 residues per line |
-| `metadata.bin` | first byte: id width `w` (1–4); then the accession ids of all peptides in fasta order, `w` bytes little endian each. Peptide ids `start .. start + count` belong to the header |
+| `metadata.bin` | first byte: id width, always 4; then the accession ids of all peptides in fasta order, u32 little endian each. Peptide ids `start .. start + count` belong to the header |
 | `accessions.csv` | `id,accession` |
 
 With `-z`, all three are gzip compressed. Each accession is listed at most once per peptide.

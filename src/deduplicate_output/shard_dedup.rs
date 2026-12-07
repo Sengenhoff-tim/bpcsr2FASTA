@@ -37,7 +37,6 @@ pub fn dedup_spilled(
     dirs: &[PathBuf],
     threads: usize,
     memory_budget: u64,
-    acc_width: usize,
     tx_out: Sender<OutputBatch>,
 ) -> Result<()> {
     let mut files = shard_files(dirs)?;
@@ -65,7 +64,7 @@ pub fn dedup_spilled(
     let handles: Vec<_> = (0..workers)
         .map(|_| {
             let (rx, tx) = (rx_paths.clone(), tx_out.clone());
-            thread::spawn(move || shard_worker(rx, tx, acc_width))
+            thread::spawn(move || shard_worker(rx, tx))
         })
         .collect();
     drop((rx_paths, tx_out));

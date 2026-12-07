@@ -44,54 +44,14 @@ impl<R: BufRead> BpcsrGraphs<R> {
         self.n
     }
 
+    /// Accession names interned so far, by id.
+    pub fn accession_names(&self) -> &[String] {
+        self.accessions.names()
+    }
+
     pub fn into_accessions(self) -> AccessionTable {
         self.accessions
     }
-}
-
-/// Collects the accession table of a .bpcsr stream without building any graph: the
-/// accessions are interned in file order, so ids match those of [`BpcsrGraphs`].
-pub fn scan_accessions<R: BufRead>(reader: &mut R) -> Result<AccessionTable> {
-    let mut accessions = AccessionTable::default();
-    let mut scratch = Vec::new();
-    let mut n = 0usize;
-    while let Some(num_acc) = read_accession_count(reader)? {
-        scan_graph(num_acc, reader, &mut accessions, &mut scratch)
-            .with_context(|| format!("scanning graph {n}"))?;
-        n += 1;
-    }
-    Ok(accessions)
-}
-
-/// Interns the accession of one graph and skips its body.
-fn scan_graph<R: BufRead>(
-    num_acc: u32,
-    reader: &mut R,
-    accessions: &mut AccessionTable,
-    scratch: &mut Vec<u8>,
-) -> Result<()> {
-    let header = read_header(num_acc, reader, scratch)?;
-    accessions.intern(header.accession)?;
-    let (nodes, edges, pdbs) = (header.n_nodes, header.n_edges, header.n_pdbs);
-    let bytes = |count: usize, size: usize| {
-        count
-            .checked_mul(size)
-            .context("section size overflows usize")
-    };
-
-    // NO (u32 per node) and ED (u32 per edge)
-    skip_bytes(reader, bytes(nodes + edges, 4)?).context("skipping nodes and edges")?;
-    for _ in 0..nodes {
-        read_cstring_into(reader, scratch).context("skipping sequences")?;
-    }
-    // PO/IS/IP (5 bytes per node), mono weights (i64 per node), cleaved (u8 per edge)
-    skip_bytes(reader, bytes(nodes, 5 + 8)? + edges).context("skipping node data")?;
-    for _ in 0..edges {
-        read_cstring_into(reader, scratch).context("skipping qualifiers")?;
-    }
-    // variant counts (u8 per edge), pdbs (2 × i64 per slot)
-    skip_bytes(reader, edges + bytes(bytes(nodes, pdbs)?, 16)?).context("skipping pdbs")?;
-    Ok(())
 }
 
 /// The accession count that starts every graph, `None` at the end of the input.

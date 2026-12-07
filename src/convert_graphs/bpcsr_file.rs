@@ -7,66 +7,61 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 
-use super::bpcsr_reader::{BpcsrGraphs, scan_accessions};
+use super::bpcsr_reader::BpcsrGraphs;
 use crate::process_graphs::{
     graph::ProteinGraph,
-    io::{GraphSource, GraphStream},
+    io::{AccessionNames, GraphSource, GraphStream},
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct BpcsrFile {
     path: PathBuf,
-    accessions: Vec<String>,
+    accessions: AccessionNames,
 }
 
 impl BpcsrFile {
-    /// Opens `path` and collects its accession table (one read over the file that skips
-    /// the graph bodies), since the run needs the number of accessions up front.
+    /// Opens `path`; the accession names are learned while the graphs are read.
     pub fn open(path: &Path) -> Result<Self> {
-        let mut reader = BufReader::new(
-            File::open(path).with_context(|| format!("opening {}", path.display()))?,
-        );
-        let accessions = scan_accessions(&mut reader)
-            .with_context(|| format!("scanning accessions of {}", path.display()))?;
+        File::open(path).with_context(|| format!("opening {}", path.display()))?;
         Ok(Self {
             path: path.to_path_buf(),
-            accessions: accessions.names().to_vec(),
+            accessions: AccessionNames::default(),
         })
     }
 }
 
 impl GraphSource for BpcsrFile {
-    fn accessions(&self) -> &[String] {
+    fn accessions(&self) -> &AccessionNames {
         &self.accessions
     }
 
-    fn graphs(&self) -> Result<Box<dyn GraphStream>> {
+    fn graphs(&self) -> Result<Box<dyn GraphStream + '_>> {
         let file =
             File::open(&self.path).with_context(|| format!("opening {}", self.path.display()))?;
         Ok(Box::new(BpcsrStream {
             graphs: BpcsrGraphs::new(BufReader::new(file)),
-            n_accessions: self.accessions.len(),
+            accessions: &self.accessions,
         }))
     }
 }
 
-struct BpcsrStream {
+struct BpcsrStream<'a> {
     graphs: BpcsrGraphs<BufReader<File>>,
-    n_accessions: usize,
+    accessions: &'a AccessionNames,
 }
 
-impl GraphStream for BpcsrStream {
+impl GraphStream for BpcsrStream<'_> {
     fn next_graph(&mut self) -> Result<Option<ProteinGraph>> {
         let graph = self.graphs.next_graph()?;
         if let Some(g) = &graph {
-            // ids follow the order of first appearance, as in the scan
-            ensure!(
-                (g.acc_id() as usize) < self.n_accessions,
-                "graph {} has an accession the scan did not see (file changed?)",
-                self.graphs.count() - 1
-            );
+            // ids follow the order of first appearance, the same in every pass; a known
+            // name stays as it is
+            let id = g.acc_id();
+            self.accessions
+                .learn(id, &self.graphs.accession_names()[id as usize])
+                .with_context(|| format!("graph {}", self.graphs.count() - 1))?;
         }
         Ok(graph)
     }

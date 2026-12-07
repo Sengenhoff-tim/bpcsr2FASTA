@@ -45,14 +45,13 @@ impl ProcessPipeline {
         source: Arc<dyn GraphSource>,
         tmp_dir: &Path,
         tx_out: Sender<OutputBatch>,
-        acc_width: usize,
     ) -> Result<Self> {
         ensure!(
             params.max_vars <= MAX_VARIANTS,
             "max_vars {} exceeds the supported maximum of {MAX_VARIANTS}",
             params.max_vars
         );
-        let sizing = Sizing::new(params, acc_width);
+        let sizing = Sizing::new(params);
         sizing.log();
         // every table is written in full up front (no allocation or first touch during
         // the traversal); one thread per table, since this is bound by page faults
@@ -110,8 +109,14 @@ impl ProcessPipeline {
             let (txs_writer, writer_handles) = stages::spawn_writers(s, writers, tx_reuse, tx_out)?;
             let (tx_jobs, worker_handles) =
                 stages::spawn_workers(s, sizing, &ctx, txs_writer, rx_reuse)?;
-            let (tx_graphs, dispatcher_handles) =
-                stages::spawn_dispatchers(s, sizing, &ctx, jobs_per_graph, tx_jobs)?;
+            let (tx_graphs, dispatcher_handles) = stages::spawn_dispatchers(
+                s,
+                sizing,
+                &ctx,
+                jobs_per_graph,
+                source.accessions(),
+                tx_jobs,
+            )?;
 
             // a read error closes the graph channel as well, so the pass runs dry first
             let read = read_graphs(source, tx_graphs);

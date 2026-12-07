@@ -9,10 +9,7 @@ use super::fixture::{random_graph, write_bpcsr};
 use crate::{
     convert_graphs::{
         BpcsrFile, convert_graphs, open_graphs, prepare_graphs,
-        {
-            AccessionTable,
-            bpcsr_reader::{read_single_graph, scan_accessions},
-        },
+        {AccessionTable, bpcsr_reader::read_single_graph},
     },
     process_graphs::{
         graph::ProteinGraph,
@@ -170,7 +167,7 @@ fn arena_file_roundtrip() {
     writer.finish(table.names()).unwrap();
 
     let arena = ArenaFile::open(&path).unwrap();
-    assert_eq!(arena.accessions(), table.names());
+    assert_eq!(arena.accessions().known(), table.names());
     // every pass reads all graphs again, and stops before the accession table
     for _pass in 0..2 {
         let mut reader = arena.graphs().unwrap();
@@ -214,7 +211,7 @@ fn convert_stage_end_to_end() {
 
     let (expected, table) = read_all(&bytes).unwrap();
     let arena = ArenaFile::open(&converted).unwrap();
-    assert_eq!(arena.accessions(), table.names());
+    assert_eq!(arena.accessions().known(), table.names());
     let mut reader = arena.graphs().unwrap();
     for g in &expected {
         assert!(same(g, &reader.next_graph().unwrap().unwrap()));
@@ -237,7 +234,13 @@ fn convert_stage_end_to_end() {
     let empty_out = dir.path().join("empty.pgarena");
     fs::write(&empty, b"").unwrap();
     assert_eq!(convert_graphs(&empty, &empty_out).unwrap(), (0, 0));
-    assert!(ArenaFile::open(&empty_out).unwrap().accessions().is_empty());
+    assert!(
+        ArenaFile::open(&empty_out)
+            .unwrap()
+            .accessions()
+            .known()
+            .is_empty()
+    );
 }
 
 /// Graphs with repeated accessions, so interning order matters.
@@ -253,24 +256,6 @@ fn shared_accession_graphs(seed: u64) -> Vec<super::fixture::TestGraph> {
 }
 
 #[test]
-fn accession_scan_matches_full_read() {
-    let bytes = write_bpcsr(&shared_accession_graphs(5));
-    let (_, table) = read_all(&bytes).unwrap();
-    let scanned = scan_accessions(&mut Cursor::new(&bytes)).unwrap();
-    assert_eq!(scanned.names(), table.names());
-    assert_eq!(table.names().len(), 3);
-
-    assert!(
-        scan_accessions(&mut Cursor::new(&[] as &[u8]))
-            .unwrap()
-            .names()
-            .is_empty()
-    );
-    // a truncated body is an error, not a silent end
-    assert!(scan_accessions(&mut Cursor::new(&bytes[..bytes.len() - 3])).is_err());
-}
-
-#[test]
 fn bpcsr_source_streams_the_same_graphs_in_every_pass() {
     let dir = tempdir().unwrap();
     let bytes = write_bpcsr(&shared_accession_graphs(6));
@@ -279,13 +264,15 @@ fn bpcsr_source_streams_the_same_graphs_in_every_pass() {
     let (expected, table) = read_all(&bytes).unwrap();
 
     let source = BpcsrFile::open(&input).unwrap();
-    assert_eq!(source.accessions(), table.names());
+    assert!(source.accessions().known().is_empty());
     for _pass in 0..2 {
         let mut graphs = source.graphs().unwrap();
         for g in &expected {
             assert!(same(g, &graphs.next_graph().unwrap().unwrap()));
         }
         assert!(graphs.next_graph().unwrap().is_none());
+        // names are learned while reading, the same ids in every pass
+        assert_eq!(source.accessions().known(), table.names());
     }
 }
 
@@ -300,13 +287,16 @@ fn open_graphs_writes_an_arena_only_when_asked() {
     // single pass: no conversion, nothing written
     let streamed = dir.path().join("streamed");
     let source = open_graphs(&input, &streamed, false).unwrap();
-    assert_eq!(source.accessions(), table.names());
+    assert!(
+        source.accessions().known().is_empty(),
+        "learned while reading"
+    );
     assert!(!streamed.exists());
 
     // several passes: converted once into the outdir
     let manifested = dir.path().join("manifested");
     let source = open_graphs(&input, &manifested, true).unwrap();
-    assert_eq!(source.accessions(), table.names());
+    assert_eq!(source.accessions().known(), table.names());
     let arena = manifested.join("graphs.pgarena");
     assert!(is_arena_file(&arena).unwrap());
 
@@ -314,7 +304,7 @@ fn open_graphs_writes_an_arena_only_when_asked() {
     let again = dir.path().join("again");
     for manifest in [false, true] {
         let source = open_graphs(&arena, &again, manifest).unwrap();
-        assert_eq!(source.accessions(), table.names());
+        assert_eq!(source.accessions().known(), table.names());
     }
     assert!(!again.exists());
 }
