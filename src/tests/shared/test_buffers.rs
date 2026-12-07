@@ -1,10 +1,13 @@
 //! Record formats: accession ids, worker batches, shard records, output batches.
 
-use std::fs;
+use std::{fs, io::Read};
 
+use flate2::{bufread::GzDecoder, read::MultiGzDecoder};
 use tempfile::tempdir;
 
-use crate::deduplicate_output::{FormattedBatch, OutputSink, push_decimal};
+use crate::deduplicate_output::{
+    FormattedBatch, METADATA_FILE, OutputSink, PEPTIDES_FILE, output_path, push_decimal,
+};
 use crate::process_graphs::utilities::{encode_residue, pack_codes_into};
 use crate::shared::{
     ACC_BYTES, DiskBuffer, DiskRecord, MemBuffer, MemRecord, OutputBatch, decode_accs, dedup_accs,
@@ -123,8 +126,18 @@ fn output_batch_roundtrip() {
 /// Sends batches to a real output sink, in an order other than their id reservation,
 /// and returns (peptides.fasta, metadata.bin).
 fn write_out_of_order(batches: Vec<OutputBatch>, send_order: &[usize]) -> (String, Vec<u8>) {
+    let (fasta, meta) = write_out_of_order_to(batches, send_order, false);
+    (String::from_utf8(fasta).unwrap(), meta)
+}
+
+/// Like `write_out_of_order`; returns the raw file bytes (gzip with `zip`).
+fn write_out_of_order_to(
+    batches: Vec<OutputBatch>,
+    send_order: &[usize],
+    zip: bool,
+) -> (Vec<u8>, Vec<u8>) {
     let dir = tempdir().unwrap();
-    let sink = OutputSink::spawn(dir.path(), false).unwrap();
+    let sink = OutputSink::spawn(dir.path(), zip).unwrap();
     let sender = sink.sender();
     // ids are reserved in batch order...
     let mut formatted: Vec<Option<FormattedBatch>> = batches
@@ -137,10 +150,82 @@ fn write_out_of_order(batches: Vec<OutputBatch>, send_order: &[usize]) -> (Strin
     }
     drop(sender);
     sink.finish().unwrap();
-    (
-        fs::read_to_string(dir.path().join("peptides.fasta")).unwrap(),
-        fs::read(dir.path().join("metadata.bin")).unwrap(),
-    )
+    let read = |name| fs::read(output_path(dir.path(), name, zip)).unwrap();
+    (read(PEPTIDES_FILE), read(METADATA_FILE))
+}
+
+fn gunzip_all(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    MultiGzDecoder::new(bytes).read_to_end(&mut out).unwrap();
+    out
+}
+
+/// Number of gzip members in `bytes`.
+fn gzip_members(mut bytes: &[u8]) -> usize {
+    let mut n = 0;
+    while !bytes.is_empty() {
+        let mut dec = GzDecoder::new(bytes);
+        std::io::copy(&mut dec, &mut std::io::sink()).unwrap();
+        bytes = dec.into_inner();
+        n += 1;
+    }
+    n
+}
+
+fn batches_for_zip() -> Vec<OutputBatch> {
+    (0..5u32)
+        .map(|b| {
+            let mut batch = OutputBatch::default();
+            for p in 0..50u32 {
+                let seq: Vec<u8> = b"ACDEFGHIKLMNPQRSTVWY"
+                    .iter()
+                    .cycle()
+                    .skip((b * 7 + p) as usize)
+                    .take(5 + p as usize * 3)
+                    .copied()
+                    .collect();
+                batch.push(&packed(&seq), &ids(&[b * 100 + p, 7]));
+            }
+            batch
+        })
+        .collect()
+}
+
+#[test]
+fn zip_output_is_the_plain_output_in_one_gzip_member_per_batch() {
+    let order = [3, 0, 4, 2, 1];
+    let (fasta, meta) = write_out_of_order_to(batches_for_zip(), &order, false);
+    let (fasta_gz, meta_gz) = write_out_of_order_to(batches_for_zip(), &order, true);
+
+    assert_eq!(gunzip_all(&fasta_gz), fasta);
+    assert_eq!(gunzip_all(&meta_gz), meta);
+    // compressed by the senders, one member each; metadata has the width byte in front
+    assert_eq!(gzip_members(&fasta_gz), 5);
+    assert_eq!(gzip_members(&meta_gz), 6);
+    assert!(fasta_gz.len() < fasta.len() / 2);
+}
+
+#[test]
+fn empty_zip_output_is_valid_gzip() {
+    let (fasta_gz, meta_gz) = write_out_of_order_to(Vec::new(), &[], true);
+    assert!(!fasta_gz.is_empty());
+    assert!(gunzip_all(&fasta_gz).is_empty());
+    assert_eq!(gunzip_all(&meta_gz), [ACC_BYTES as u8]);
+    // the system tool agrees, if there is one
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("peptides.fasta.gz");
+    fs::write(&file, &fasta_gz).unwrap();
+    if let Ok(out) = std::process::Command::new("gzip")
+        .arg("-t")
+        .arg(&file)
+        .output()
+    {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 #[test]

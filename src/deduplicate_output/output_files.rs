@@ -1,4 +1,4 @@
-//! Output files, written by one long-lived thread:
+//! Output files:
 //!
 //! - `peptides.fasta`: `>pg|{start}:{count - 1}` + sequence (60 residues per line)
 //! - `metadata.bin`: one byte with the accession id width (always 4), then the accession
@@ -6,7 +6,10 @@
 //!   `start..start + count` of its header.
 //! - `accessions.csv`: `id,accession`
 //!
-//! With `zip`, every file is gzip compressed (`.gz` appended).
+//! With `zip`, every file is gzip compressed (`.gz` appended). `peptides.fasta.gz` and
+//! `metadata.bin.gz` consist of one gzip member per output batch (see `output_sink`);
+//! gzip readers that stop after the first member (Python's `gzip` reads all) would see
+//! only a part.
 
 use std::{
     fs::{File, create_dir_all},

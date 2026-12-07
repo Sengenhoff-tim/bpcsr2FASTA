@@ -17,11 +17,8 @@ phases; on faster storage the program's own limits show (see the measurements in
 
 ## 1. Output size (drain is disk-bound on this VM)
 
-- [ ] **Parallel `--zip`:** let each sender gzip its own formatted batch as a separate gzip
-  member; concatenated members are a valid gzip file (`gunzip`, `MultiGzDecoder` read them).
-  Compression then runs on all writers instead of one file thread (today `--zip` is slower
-  than the disk), and the disk gets ~3–4× fewer bytes. Fits the current design: the output
-  thread already only forwards buffers in id order.
+- [ ] Measure parallel `--zip` (see Done) on production: the drain should no longer be
+  disk-bound with ~3–4× fewer bytes.
 - Without `--zip` nothing is left on this VM: 42 GB at the disk's write speed.
 
 ## 2. Reading the input
@@ -62,11 +59,6 @@ phases; on faster storage the program's own limits show (see the measurements in
     (rounding per residue vs. total, H₂O on start/end node, masses of B/Z/X/U/O/J,
     fixed mods already included in the stored weight?).
 
-## 5. Skip freeing the tables at the end
-
-- [ ] ~7 s (4%) drop of ~88 GB of tables after the pass. Skip the drop when nothing spilled
-  (the shard dedup needs the memory otherwise).
-
 ## 6. Gzipped `.bpcsr` input (only where reading is disk-bound, as on this VM)
 
 - [ ] Less to read; one decompression thread delivers several hundred MB/s.
@@ -103,6 +95,13 @@ phases; on faster storage the program's own limits show (see the measurements in
 
 ## Done
 
+- [x] Parallel `--zip`: each sender gzips its formatted batch (fasta and metadata) as a gzip
+  member of its own (`OutputSender::format`); the file threads only write. test6 with `-z`
+  (32 threads, 20 GB): 3.6–3.7 s → 2.4–2.7 s, decompressed output identical, `gzip -t` ok,
+  size about the same. An empty `peptides.fasta.gz` gets one empty member.
+- [x] Tables are not freed at the end when nothing spilled (`ProcessPipeline::finish`,
+  `RunParams::exit_after_run`, set by the binary only): test6 with `--avail_memory 100`
+  (no `-z`): 16.7–18.7 s → 10.1–10.6 s.
 - [x] Parallel output (`OutputSender`): each batch reserves its id range from a shared
   counter, the sender formats headers, sequence lines and metadata itself, and the output
   thread only puts batches back in id order (`BTreeMap` of early batches; the queue keeps

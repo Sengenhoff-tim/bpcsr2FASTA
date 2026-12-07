@@ -39,8 +39,8 @@ pub fn run(
             spilled.push(pipeline.pass_dir(idx));
         }
     }
-    // frees the dedup tables before the shard dedup and releases the output sender
-    drop(pipeline);
+    // the shard dedup needs the tables' memory; without it they may be left to the exit
+    pipeline.finish(!spilled.is_empty() || !params.exit_after_run);
     // after the traversal: a streamed .bpcsr learns the names while it is read
     let accessions = graphs.accessions().known();
     info!("{} accessions", accessions.len());

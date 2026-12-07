@@ -1,5 +1,5 @@
 //! Output stage: the output files and the final dedup of spilled shard files.
-mod compressed_stream;
+mod file_stream;
 mod io;
 mod output_files;
 mod output_sink;

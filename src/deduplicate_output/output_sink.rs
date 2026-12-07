@@ -5,10 +5,15 @@
 //! of ids (positions in `metadata.bin`) from a shared counter. The output thread only
 //! puts the batches back in id order and forwards their bytes, so both files keep the
 //! peptides in id order.
+//!
+//! With `zip`, every sender also compresses its batch, as a gzip member of its own per
+//! file. Concatenated gzip members are one valid gzip file (`gunzip`, `zcat` and
+//! `MultiGzDecoder` read all of them), so compression runs on all senders in parallel.
 
 use std::{
     collections::BTreeMap,
     fs::{File, create_dir_all},
+    io::Write,
     path::Path,
     sync::{
         Arc,
@@ -19,8 +24,11 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, ensure};
 use crossbeam_channel::{Receiver, Sender, bounded};
+use flate2::{Compression, write::GzEncoder};
 
-use super::{METADATA_FILE, PEPTIDES_FILE, compressed_stream::CompressedStream, output_path};
+use super::{
+    METADATA_FILE, OUTPUT_GZIP_LEVEL, PEPTIDES_FILE, file_stream::FileStream, output_path,
+};
 use crate::{
     process_graphs::utilities::unpack_into,
     shared::{ACC_BYTES, OutputBatch},
@@ -37,10 +45,12 @@ pub struct OutputStats {
     pub accessions: u64,
 }
 
-/// A batch in its final form: `fasta` holds the records of the ids `first_id..`, and
-/// `metadata` their accession ids.
+/// A batch in its final form: `fasta` holds the records of the ids
+/// `first_id..first_id + ids`, and `metadata` their accession ids; both gzip members
+/// with `zip`.
 pub struct FormattedBatch {
     first_id: u64,
+    ids: u64,
     peptides: u64,
     fasta: Vec<u8>,
     metadata: Vec<u8>,
@@ -51,6 +61,7 @@ pub struct FormattedBatch {
 pub struct OutputSender {
     tx: Sender<FormattedBatch>,
     next_id: Arc<AtomicU64>,
+    zip: bool,
 }
 
 impl OutputSender {
@@ -92,12 +103,24 @@ impl OutputSender {
             }
             id += n;
         }
+        let peptides = batch.len() as u64;
+        let metadata = batch.into_accs();
         Ok(FormattedBatch {
             first_id,
-            peptides: batch.len() as u64,
-            fasta,
-            metadata: batch.into_accs(),
+            ids,
+            peptides,
+            fasta: self.encode(fasta)?,
+            metadata: self.encode(metadata)?,
         })
+    }
+
+    /// `bytes` as they go into the file: a gzip member of their own with `zip`.
+    fn encode(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
+        if self.zip {
+            gzip_member(&bytes)
+        } else {
+            Ok(bytes)
+        }
     }
 
     /// Sends a batch from [`Self::format`]; blocks while the output queue is full.
@@ -119,17 +142,19 @@ impl OutputSink {
             let path = output_path(outdir, name, zip);
             File::create(&path).with_context(|| format!("creating {}", path.display()))
         };
-        let peptides = CompressedStream::open(create(PEPTIDES_FILE)?, zip)?;
-        let metadata = CompressedStream::open(create(METADATA_FILE)?, zip)?;
+        // batches arrive compressed already; the file threads only write
+        let peptides = FileStream::open(create(PEPTIDES_FILE)?)?;
+        let metadata = FileStream::open(create(METADATA_FILE)?)?;
 
         let (tx, rx) = bounded::<FormattedBatch>(QUEUE_DEPTH);
         let handle = thread::Builder::new()
             .name("output".into())
-            .spawn(move || sink_loop(rx, peptides, metadata))?;
+            .spawn(move || sink_loop(rx, peptides, metadata, zip))?;
         Ok(Self {
             sender: OutputSender {
                 tx,
                 next_id: Arc::default(),
+                zip,
             },
             handle,
         })
@@ -150,11 +175,13 @@ impl OutputSink {
 
 fn sink_loop(
     rx: Receiver<FormattedBatch>,
-    peptides: CompressedStream,
-    metadata: CompressedStream,
+    peptides: FileStream,
+    metadata: FileStream,
+    zip: bool,
 ) -> Result<OutputStats> {
+    let encode = |bytes: Vec<u8>| if zip { gzip_member(&bytes) } else { Ok(bytes) };
     // bytes per id, kept for readers of the variable-width format
-    metadata.write(vec![ACC_BYTES as u8])?;
+    metadata.write(encode(vec![ACC_BYTES as u8])?)?;
 
     let mut peptide_count = 0u64;
     // batches that arrived before one with lower ids (a sender between reserving and
@@ -165,7 +192,7 @@ fn sink_loop(
     for batch in rx {
         early.insert(batch.first_id, batch);
         while let Some(batch) = early.remove(&next_id) {
-            next_id += (batch.metadata.len() / ACC_BYTES) as u64;
+            next_id += batch.ids;
             peptide_count += batch.peptides;
             peptides.write(batch.fasta)?;
             metadata.write(batch.metadata)?;
@@ -176,12 +203,27 @@ fn sink_loop(
         "metadata.bin incomplete: ids from {next_id} were reserved but never sent"
     );
 
+    if peptide_count == 0 {
+        // an empty file is no valid gzip file, an empty member is
+        peptides.write(encode(Vec::new())?)?;
+    }
     peptides.finish()?;
     metadata.finish()?;
     Ok(OutputStats {
         peptides: peptide_count,
         accessions: next_id,
     })
+}
+
+/// `bytes` as one complete gzip member.
+fn gzip_member(bytes: &[u8]) -> Result<Vec<u8>> {
+    // level 3 shrinks the formatted output ~3-4x
+    let mut enc = GzEncoder::new(
+        Vec::with_capacity(bytes.len() / 3 + 64),
+        Compression::new(OUTPUT_GZIP_LEVEL),
+    );
+    enc.write_all(bytes)?;
+    Ok(enc.finish()?)
 }
 
 /// Two decimal digits per value 0..100.

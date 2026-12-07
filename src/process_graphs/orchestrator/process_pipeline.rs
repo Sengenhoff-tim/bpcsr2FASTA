@@ -37,8 +37,8 @@ pub struct ProcessPipeline {
 }
 
 impl ProcessPipeline {
-    /// Allocates the dedup tables. Dropping the pipeline frees them and releases its
-    /// output sender.
+    /// Allocates the dedup tables. [`Self::finish`] (or dropping the pipeline) releases
+    /// its output sender.
     pub fn new(
         params: &ProcessParams,
         source: Arc<dyn GraphSource>,
@@ -80,6 +80,19 @@ impl ProcessPipeline {
             tx_out,
             writers,
         })
+    }
+
+    /// Ends the traversal and releases the output sender. With `free_tables` the dedup
+    /// tables are dropped (the shard dedup needs their memory). Without, they are leaked:
+    /// dropping visits every entry (~7 s for ~88 GB), while the process ends soon after
+    /// and the kernel reclaims the pages without touching them.
+    pub fn finish(self, free_tables: bool) {
+        let Self { writers, .. } = self;
+        if free_tables {
+            drop(writers);
+        } else {
+            std::mem::forget(writers);
+        }
     }
 
     /// Directory of the shard files of pass `idx` (exists only if the report says spilled).

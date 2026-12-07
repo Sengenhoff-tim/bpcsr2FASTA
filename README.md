@@ -61,7 +61,9 @@ Queue depths and buffer sizes are derived from `--avail_processors` and `--avail
 | `metadata.bin` | first byte: id width, always 4; then the accession ids of all peptides in fasta order, u32 little endian each. Peptide ids `start .. start + count` belong to the header |
 | `accessions.csv` | `id,accession` |
 
-With `-z`, all three are gzip compressed. Each accession is listed at most once per peptide.
+With `-z`, all three are gzip compressed. `peptides.fasta.gz` and `metadata.bin.gz` are
+compressed in parallel as one gzip member per output batch; `gunzip`, `zcat` and
+multi-member decoders (Python's `gzip`, Rust's `MultiGzDecoder`) read them whole. Each accession is listed at most once per peptide.
 
 ### Minimal Example
 ```

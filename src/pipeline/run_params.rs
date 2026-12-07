@@ -13,6 +13,10 @@ pub struct RunParams {
     pub process: ProcessParams,
     /// memory for the final shard dedup
     pub dedup_budget: u64,
+    /// the process ends right after the run: if nothing spilled, the dedup tables are left
+    /// to the process exit instead of being dropped (saves visiting every entry). Off for
+    /// callers that run several times in one process (tests).
+    pub exit_after_run: bool,
 }
 
 impl RunParams {
@@ -37,6 +41,7 @@ impl RunParams {
                 jobs_per_graph: 10 * cli.avail_processors,
             },
             dedup_budget: memory / 100 * 70,
+            exit_after_run: true,
         }
     }
 }

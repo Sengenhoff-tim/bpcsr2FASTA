@@ -39,6 +39,7 @@ fn params(
         outdir: outdir.to_path_buf(),
         zip,
         passes: 1,
+        exit_after_run: false,
         process: ProcessParams {
             threads,
             max_vars: MAX_VARS,
