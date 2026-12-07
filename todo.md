@@ -48,8 +48,21 @@ Follow-ups to the arena graph layout (`src/process_graphs/graph/protein_graph.rs
 
 ## Dedup
 
-- [ ] Measure the hit rate per interval (logged per writer) on real data and tune the default
-  `--bucket_size` and the 80/20 split between slots and heap in `TableConfig::from_budget`.
+- [x] Buckets keep no order: a hit appends, a new sequence takes the next free slot, and only
+  a full bucket replaces an entry (slot picked by hash bits 8..16, no state). No shifting;
+  default `--bucket_size` 16 (cheap without shifting; evicted share at half load: k=4
+  3.8%, k=16 0.08%). Slots stay initialized up front (fail early, no allocs at runtime);
+  the init time is logged.
+- [x] Slot/heap split 80/20 → 95/5: on test6 only 1.3% of the sequences outgrow their slot
+  (> 38 residues) and there are ~1.05 accessions per peptide.
+- [ ] Check the production logs: per writer `evicted (… for the heap budget)`. If heap
+  evictions show up, the 5% is too small; if tables run past ~half load, consider two
+  candidate buckets per sequence (needs shard/evicted mark from the primary bucket).
+- [x] Writers' tables are built in parallel (one thread each): init 2.1–4.5 s → 0.26–0.46 s,
+  test6 wall 5.6 s → 3.7–4.0 s, identical output. Irrelevant for production (~3 s of ~25 min).
+- [ ] Remaining cost of oversized tables: test6 takes 2.4 s with 1 GB of tables vs ~3.9 s
+  with 40 GB (sys time, freeing 33 GB at exit). Only sizing the tables to the expected data
+  would remove it; not worth it unless small runs matter.
 - [x] Each `sequence → accession` mapping is stored once (table and shard dedup).
 - Backpressure from writers to workers comes from the bounded batch buffer pool: a worker
   needs an empty buffer to send a full one, so it blocks while the writers are behind.

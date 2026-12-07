@@ -29,7 +29,7 @@ This tool processes protein graphs against mass range queries to identify matchi
 |----------|---------|-------------|
 | `--avail_processors` | 1 | CPU cores for parallel processing |
 | `--avail_memory` | Required | Available RAM in GB; 80% is used for the in-memory dedup tables |
-| `--bucket_size` | 8 | Entries per bucket of the in-memory dedup tables |
+| `--bucket_size` | 16 | Entries per bucket of the in-memory dedup tables |
 | `--max_file_handles` | 80% of RLIMIT_NOFILE, clamped 64–8192 (Windows: 2048) | Spill files open at once during traversal, over all writers |
 
 Queue depths and buffer sizes are derived from `--avail_processors` and `--avail_memory`.

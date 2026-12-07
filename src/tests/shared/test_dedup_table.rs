@@ -189,23 +189,45 @@ fn repeated_mappings_are_stored_once() {
     assert_eq!(drained, [vec![5, 7, 9]]);
 }
 
-#[test]
-fn bucket_evicts_least_recently_used() {
-    let mut table = DedupTable::new(cfg(1, 2, usize::MAX));
+/// Evicted sequences when inserting `(hash, seq, acc)` in order.
+fn evictions(table: &mut DedupTable, records: &[(u64, &[u8], u32)]) -> Vec<Vec<u8>> {
     let mut evicted = Vec::new();
-    let mut put = |t: &mut DedupTable, seq: &[u8], acc| {
-        t.insert(1, seq, acc, &mut |_, e| {
-            evicted.push(e.seq.to_vec());
-            Ok(())
-        })
-        .unwrap()
-    };
-    put(&mut table, b"A", 0);
-    put(&mut table, b"B", 1);
-    put(&mut table, b"A", 2); // hit moves A to the front
-    put(&mut table, b"C", 3); // evicts B, the least recently used
-    drop(put);
-    assert_eq!(evicted, [b"B".to_vec()]);
+    for &(hash, seq, acc) in records {
+        table
+            .insert(hash, seq, acc, &mut |_, e| {
+                evicted.push(e.seq.to_vec());
+                Ok(())
+            })
+            .unwrap();
+    }
+    evicted
+}
+
+#[test]
+fn full_bucket_replaces_the_slot_picked_by_the_hash() {
+    // one bucket of 2: A and B fill slots 0 and 1; bits 8..16 of the new hash pick the slot
+    for (hash, victim) in [(0x000, b"A"), (0x100, b"B"), (0x200, b"A"), (0x300, b"B")] {
+        let mut table = DedupTable::new(cfg(1, 2, usize::MAX));
+        let evicted = evictions(
+            &mut table,
+            &[(0, b"A", 0), (0, b"B", 1), (0, b"A", 2), (hash, b"C", 3)],
+        );
+        assert_eq!(evicted, [victim.to_vec()], "hash {hash:#x}");
+        let stats = table.stats();
+        assert_eq!((stats.inserted, stats.hits), (3, 1));
+        assert_eq!((stats.evicted, stats.evicted_heap), (1, 0));
+    }
+}
+
+#[test]
+fn nothing_is_evicted_before_the_bucket_is_full() {
+    let mut table = DedupTable::new(cfg(1, 4, usize::MAX));
+    let seqs: [&[u8]; 4] = [b"A", b"B", b"C", b"D"];
+    let records: Vec<_> = (0..20u32)
+        .map(|i| (u64::from(i) << 8, seqs[i as usize % 4], i))
+        .collect();
+    assert!(evictions(&mut table, &records).is_empty());
+    assert_eq!(table.stats().inserted, 4);
 }
 
 #[test]
@@ -228,12 +250,13 @@ fn heap_budget_evicts_spilled_entries() {
     assert_eq!(evicted.len(), 1);
     assert_eq!(evicted[0].seq.as_slice(), &long[..]);
     assert_eq!(table.heap_bytes(), 0);
+    assert_eq!(table.stats().evicted_heap, 1);
 }
 
 #[test]
 fn config_from_budget() {
     let budget = 100 << 20;
-    let share = budget / 100 * 80;
+    let share = budget / 100 * 95;
     let c = TableConfig::from_budget(budget, 8, 3);
     // the fixed share is used up to less than one bucket
     assert!(c.fixed_bytes() <= share);
@@ -275,4 +298,22 @@ fn all_copies_of_a_sequence_report_the_same_bucket() {
         })
         .unwrap();
     assert!(table.stats().evicted > 0);
+}
+
+#[test]
+fn heap_eviction_from_the_middle_keeps_the_bucket_findable() {
+    // B is first of four; its accession list outgrows the inline storage (> 8 ids of
+    // 2 bytes) and the zero heap budget evicts it, the bucket's last entry fills the gap
+    let mut table = DedupTable::new(cfg(1, 4, 0));
+    let mut records: Vec<(u64, &[u8], u32)> = vec![(0, b"B", 0), (0, b"C", 0), (0, b"D", 0)];
+    records.extend((1..=8).map(|acc| (0, &b"B"[..], acc)));
+    assert_eq!(evictions(&mut table, &records), [b"B".to_vec()]);
+    assert_eq!(table.stats().evicted_heap, 1);
+
+    // C and D are still found (hits, no new entries)
+    let before = table.stats();
+    assert!(evictions(&mut table, &[(0, b"C", 1), (0, b"D", 1)]).is_empty());
+    let after = table.stats();
+    assert_eq!(after.inserted, before.inserted);
+    assert_eq!(after.hits, before.hits + 2);
 }

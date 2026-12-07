@@ -82,12 +82,13 @@ fn log_pass(idx: usize, n_passes: usize, group: &[Interval], report: &PassReport
         upper: group[group.len() - 1].upper,
     };
     info!(
-        "PASS {}/{n_passes} over {} intervals ({span} Da): {} paths, {} unique in memory, {} evicted, {} written directly{}",
+        "PASS {}/{n_passes} over {} intervals ({span} Da): {} paths, {} unique in memory, {} evicted ({} for the heap budget), {} written directly{}",
         idx + 1,
         group.len(),
         report.stats.inserted + report.stats.hits,
         report.stats.inserted,
         report.stats.evicted,
+        report.stats.evicted_heap,
         report.direct,
         if report.spilled { ", spilled" } else { "" }
     );

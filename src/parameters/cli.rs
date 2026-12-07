@@ -75,9 +75,9 @@ pub struct Cli {
     #[arg(
         long = "bucket_size",
         value_name = "U8",
-        default_value_t = 4,
+        default_value_t = 16,
         value_parser = clap::value_parser!(u8).range(1..),
-        help = "Entries per bucket of the in-memory dedup tables. Larger buckets evict less but make lookups slower. Defaults to 8."
+        help = "Entries per bucket of the in-memory dedup tables. Larger buckets evict less once the tables fill up; a lookup scans the bucket's 16-bit tags. Defaults to 16."
     )]
     pub bucket_size: u8,
 

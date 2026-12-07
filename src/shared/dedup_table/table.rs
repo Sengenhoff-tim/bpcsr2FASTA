@@ -65,6 +65,13 @@ impl DedupTable {
         (hash >> 16) as u16
     }
 
+    /// Slot a new sequence replaces in its full bucket: bits 8..16 of its hash, independent
+    /// of writer, bucket and tag. As good as LRU for unordered input, and needs no state.
+    #[inline]
+    fn victim(&self, hash: u64) -> usize {
+        (hash >> 8) as u8 as usize % self.cfg.bucket_size
+    }
+
     /// Adds the mapping `seq → acc` (a no-op if it exists). Evicted entries are handed to
     /// `evict` together with their bucket index.
     pub fn insert<F>(&mut self, hash: u64, seq: &[u8], acc: u32, evict: &mut F) -> Result<()>
@@ -78,12 +85,10 @@ impl DedupTable {
 
         match self.find(b, tag, seq) {
             Some(i) => self.add_acc(b, i, acc),
-            None => {
-                if self.counts[b] as usize == self.cfg.bucket_size {
-                    self.evict_at(b, self.cfg.bucket_size - 1, evict)?;
-                }
-                self.insert_front(b, tag, seq, acc);
+            None if (self.counts[b] as usize) < self.cfg.bucket_size => {
+                self.insert_new(b, tag, seq, acc)
             }
+            None => self.replace(b, self.victim(hash), tag, seq, acc, evict)?,
         }
         self.enforce_heap_budget(evict)
     }
@@ -96,33 +101,31 @@ impl DedupTable {
             .find(|&i| self.tags[base + i] == tag && self.entries[base + i].seq.as_slice() == seq)
     }
 
-    /// Hit: records `acc` if new and moves the entry to the front of its bucket.
+    /// Hit: records `acc` if new.
     fn add_acc(&mut self, b: usize, i: usize, acc: &[u8]) {
-        let base = b * self.cfg.bucket_size;
-        let entry = &mut self.entries[base + i];
+        let entry = &mut self.entries[b * self.cfg.bucket_size + i];
         if !contains_acc(&entry.accs, acc) {
             let before = entry.heap_bytes();
             entry.accs.extend_from_slice(acc);
             self.heap += entry.heap_bytes() - before;
         }
-        self.tags[base..=base + i].rotate_right(1);
-        self.entries[base..=base + i].rotate_right(1);
         self.stats.hits += 1;
     }
 
-    /// New sequence at the front of bucket `b`, which must have a free slot.
-    fn insert_front(&mut self, b: usize, tag: u16, seq: &[u8], acc: &[u8]) {
-        let base = b * self.cfg.bucket_size;
-        let n = self.counts[b] as usize;
-        // the free slot at base + n moves to the front
-        self.tags[base..=base + n].rotate_right(1);
-        self.entries[base..=base + n].rotate_right(1);
-        self.tags[base] = tag;
-        self.entries[base] = Entry {
+    fn new_entry(seq: &[u8], acc: &[u8]) -> Entry {
+        Entry {
             seq: SeqBytes::from_slice(seq),
             accs: AccBytes::from_slice(acc),
-        };
-        self.heap += self.entries[base].heap_bytes();
+        }
+    }
+
+    /// New sequence in the next free slot of bucket `b`.
+    fn insert_new(&mut self, b: usize, tag: u16, seq: &[u8], acc: &[u8]) {
+        let n = self.counts[b] as usize;
+        let slot = b * self.cfg.bucket_size + n;
+        self.tags[slot] = tag;
+        self.entries[slot] = Self::new_entry(seq, acc);
+        self.heap += self.entries[slot].heap_bytes();
         if n == 0 {
             self.touched.push(b as u32);
         }
@@ -130,21 +133,47 @@ impl DedupTable {
         self.stats.inserted += 1;
     }
 
-    /// Removes entry `i` of bucket `b`, marks the bucket and hands the entry to `evict`.
-    fn evict_at<F>(&mut self, b: usize, i: usize, evict: &mut F) -> Result<()>
+    /// New sequence in place of entry `i` of the full bucket `b`, which is evicted.
+    fn replace<F>(
+        &mut self,
+        b: usize,
+        i: usize,
+        tag: u16,
+        seq: &[u8],
+        acc: &[u8],
+        evict: &mut F,
+    ) -> Result<()>
+    where
+        F: FnMut(usize, Entry) -> Result<()>,
+    {
+        let slot = b * self.cfg.bucket_size + i;
+        let new = Self::new_entry(seq, acc);
+        self.heap += new.heap_bytes();
+        let old = mem::replace(&mut self.entries[slot], new);
+        self.tags[slot] = tag;
+        self.heap -= old.heap_bytes();
+        self.evicted[b] = true;
+        self.stats.inserted += 1;
+        self.stats.evicted += 1;
+        evict(b, old)
+    }
+
+    /// Removes entry `i` of bucket `b` for the heap budget: the bucket's last entry fills
+    /// the gap. Marks the bucket and hands the entry to `evict`.
+    fn evict_for_heap<F>(&mut self, b: usize, i: usize, evict: &mut F) -> Result<()>
     where
         F: FnMut(usize, Entry) -> Result<()>,
     {
         let base = b * self.cfg.bucket_size;
-        let (slot, end) = (base + i, base + self.counts[b] as usize);
-        let entry = mem::take(&mut self.entries[slot]);
-        // close the gap; the emptied slot moves behind the last entry
-        self.tags[slot..end].rotate_left(1);
-        self.entries[slot..end].rotate_left(1);
+        let (slot, last) = (base + i, base + self.counts[b] as usize - 1);
+        self.entries.swap(slot, last);
+        self.tags.swap(slot, last);
+        let entry = mem::take(&mut self.entries[last]);
         self.heap -= entry.heap_bytes();
         self.counts[b] -= 1;
         self.evicted[b] = true;
         self.stats.evicted += 1;
+        self.stats.evicted_heap += 1;
         evict(b, entry)
     }
 
@@ -160,7 +189,7 @@ impl DedupTable {
                 .rev()
                 .find(|&i| self.entries[base + i].heap_bytes() > 0)
             {
-                Some(i) => self.evict_at(b, i, evict)?,
+                Some(i) => self.evict_for_heap(b, i, evict)?,
                 None => self.cursor = (self.cursor + 1) % self.cfg.n_buckets,
             }
         }

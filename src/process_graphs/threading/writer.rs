@@ -96,8 +96,8 @@ impl Writer {
 
         let stats = self.pass_stats();
         info!(
-            "writer {}: {} new, {} duplicates, {} evicted, {} direct",
-            self.idx, stats.inserted, stats.hits, stats.evicted, direct
+            "writer {}: {} new, {} duplicates, {} evicted ({} for the heap budget), {} direct",
+            self.idx, stats.inserted, stats.hits, stats.evicted, stats.evicted_heap, direct
         );
         Ok(WriterReport {
             spilled,
@@ -110,10 +110,6 @@ impl Writer {
     fn pass_stats(&mut self) -> TableStats {
         let total = self.table.stats();
         let before = mem::replace(&mut self.stats_before, total);
-        TableStats {
-            inserted: total.inserted - before.inserted,
-            hits: total.hits - before.hits,
-            evicted: total.evicted - before.evicted,
-        }
+        total.since(before)
     }
 }

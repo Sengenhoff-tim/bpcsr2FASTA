@@ -2,12 +2,15 @@
 //!
 //! The table is a flat array of buckets with `bucket_size` slots each, addressed by the
 //! top bits of the sequence hash; each slot keeps a 16-bit tag of the hash to skip most
-//! sequence comparisons. A bucket is a small most-recently-used
-//! list: a hit appends the accession and moves the entry to the front, a new sequence is
-//! inserted at the front. When a bucket is full its last entry is evicted (with all its
-//! accessions). Entries whose sequence or accession list outgrew the inline storage
-//! count against a separate heap budget; when that is exceeded, such entries are evicted
-//! round-robin.
+//! sequence comparisons. The slots are allocated and initialized up front, so inserts
+//! never allocate (except for oversized entries, see below).
+//!
+//! A hit appends the accession to its entry; a new sequence takes the next free slot of
+//! its bucket. Only when the bucket is full does it replace an entry, picked by bits of its
+//! hash (no order is kept: for unordered input that is as good as LRU and needs no state),
+//! which is evicted with all its accessions. Entries whose sequence or accession list
+//! outgrew the inline storage count against a separate heap budget; when that is exceeded,
+//! such entries are evicted round-robin, even from buckets that aren't full.
 //!
 //! Each accession is kept at most once per sequence.
 //!

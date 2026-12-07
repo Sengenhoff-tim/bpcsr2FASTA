@@ -2,9 +2,10 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread,
+    time::Instant,
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
 use crossbeam_channel::Sender;
 use tracing::info;
 
@@ -53,9 +54,24 @@ impl ProcessPipeline {
         );
         let sizing = Sizing::new(params, acc_width);
         sizing.log();
-        let writers = (0..sizing.n_writers)
-            .map(|idx| Writer::new(idx, sizing.table, tmp_dir, sizing.n_shards))
-            .collect();
+        // every table is written in full up front (no allocation or first touch during
+        // the traversal); one thread per table, since this is bound by page faults
+        let start = Instant::now();
+        let writers = thread::scope(|s| {
+            let handles: Vec<_> = (0..sizing.n_writers)
+                .map(|idx| {
+                    s.spawn(move || Writer::new(idx, sizing.table, tmp_dir, sizing.n_shards))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().map_err(|_| anyhow!("dedup table setup panicked")))
+                .collect::<Result<Vec<_>>>()
+        })?;
+        info!(
+            "dedup tables initialized in {:.2} s",
+            start.elapsed().as_secs_f64()
+        );
         Ok(Self {
             tmp_dir: tmp_dir.to_path_buf(),
             max_vars: params.max_vars,

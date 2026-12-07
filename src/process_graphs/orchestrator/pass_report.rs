@@ -14,8 +14,6 @@ impl PassReport {
     pub(super) fn add(&mut self, writer: WriterReport) {
         self.spilled |= writer.spilled;
         self.direct += writer.direct;
-        self.stats.inserted += writer.stats.inserted;
-        self.stats.hits += writer.stats.hits;
-        self.stats.evicted += writer.stats.evicted;
+        self.stats.add(writer.stats);
     }
 }

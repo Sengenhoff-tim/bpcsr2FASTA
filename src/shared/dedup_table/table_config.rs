@@ -2,8 +2,10 @@
 
 use super::Entry;
 
-/// Share of the budget used for the fixed slot array; the rest is the heap budget.
-const FIXED_SHARE_PERCENT: usize = 80;
+/// Share of the budget used for the fixed slot array; the rest is the heap budget. Few
+/// entries outgrow their slot (on real data ~1% of the sequences, > 38 residues, and
+/// lists of > 8 accessions are rare), so the heap needs little.
+const FIXED_SHARE_PERCENT: usize = 95;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableConfig {
@@ -17,8 +19,8 @@ impl TableConfig {
     /// Memory of one slot: 16-bit tag plus entry.
     pub const SLOT_BYTES: usize = size_of::<u16>() + size_of::<Entry>();
 
-    /// Derives the bucket count from a memory budget: 80% for the slot array, the
-    /// remainder for heap overflow.
+    /// Derives the bucket count from a memory budget: [`FIXED_SHARE_PERCENT`] for the slot
+    /// array, the remainder for heap overflow.
     pub fn from_budget(budget: usize, bucket_size: usize, acc_width: usize) -> Self {
         let bucket_size = bucket_size.clamp(1, u8::MAX as usize);
         let fixed = budget / 100 * FIXED_SHARE_PERCENT;
