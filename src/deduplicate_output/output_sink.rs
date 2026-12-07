@@ -2,6 +2,7 @@
 
 use std::{
     fs::{File, create_dir_all},
+    io::Write,
     path::Path,
     thread::{self, JoinHandle},
 };
@@ -9,10 +10,7 @@ use std::{
 use anyhow::{Context, Result, anyhow, ensure};
 use crossbeam_channel::{Receiver, Sender, bounded};
 
-use super::{
-    METADATA_FILE, PEPTIDES_FILE, compressed_stream::CompressedStream, io::write_sequences,
-    output_path,
-};
+use super::{METADATA_FILE, PEPTIDES_FILE, compressed_stream::CompressedStream, output_path};
 use crate::shared::{ACC_BYTES, OutputBatch};
 
 const QUEUE_DEPTH: usize = 64;
@@ -68,17 +66,20 @@ fn sink_loop(
     metadata.buf().push(ACC_BYTES as u8);
 
     let mut stats = OutputStats::default();
-    let mut id: u128 = 0;
-    let mut scratch = Vec::new();
+    // index of the peptide's first id in metadata.bin
+    let mut id: u64 = 0;
 
     for batch in rx {
-        for (seq, accs) in batch.iter() {
-            let n = (accs.len() / ACC_BYTES) as u128;
+        // the sequence lines are formatted by the senders; only the header needs `id`
+        for (lines, accs) in batch.iter() {
+            let n = (accs.len() / ACC_BYTES) as u64;
             ensure!(
                 n > 0 && accs.len().is_multiple_of(ACC_BYTES),
                 "peptide without accessions"
             );
-            write_sequences(peptides.buf(), id, n - 1, seq, &mut scratch)?;
+            let fasta = peptides.buf();
+            writeln!(fasta, ">pg|{id}:{}", n - 1)?;
+            fasta.extend_from_slice(lines);
             metadata.buf().extend_from_slice(accs);
             id += n;
             stats.peptides += 1;
@@ -86,7 +87,7 @@ fn sink_loop(
             metadata.rotate_if_full()?;
         }
     }
-    stats.accessions = id as u64;
+    stats.accessions = id;
 
     peptides.finish()?;
     metadata.finish()?;

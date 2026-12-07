@@ -1,5 +1,6 @@
 //! Record formats: accession ids, worker batches, shard records, output batches.
 
+use crate::process_graphs::utilities::{encode_residue, pack_codes_into};
 use crate::shared::{
     ACC_BYTES, DiskBuffer, DiskRecord, MemBuffer, MemRecord, OutputBatch, decode_accs, dedup_accs,
     encode_acc,
@@ -87,19 +88,37 @@ fn disk_buffer_roundtrip() {
     assert!(results[0].is_ok() && results[1].is_err());
 }
 
+fn packed(seq: &[u8]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    pack_codes_into(&mut buf, seq.iter().map(|&c| encode_residue(c).unwrap()));
+    buf
+}
+
 #[test]
-fn output_batch_roundtrip() {
+fn output_batch_holds_wrapped_fasta_lines() {
+    let long: Vec<u8> = b"ACDEFGHIKLMNPQRSTVWY".repeat(7); // 140 residues
     let mut out = OutputBatch::default();
-    out.push(b"ab", &[1]);
-    out.push(b"", &[2, 3]);
-    out.push(b"cde", &[]);
+    out.push(&packed(b"PEPTIDE"), &[1]);
+    out.push(&packed(&long), &[2, 3]);
+    out.push(&packed(&long[..60]), &[]);
+
+    let wrapped = [
+        &long[..60],
+        b"\n",
+        &long[60..120],
+        b"\n",
+        &long[120..],
+        b"\n",
+    ]
+    .concat();
+    let exact = [&long[..60], b"\n"].concat();
     let items: Vec<_> = out.iter().collect();
     assert_eq!(
         items,
         [
-            (&b"ab"[..], &[1u8][..]),
-            (&b""[..], &[2, 3][..]),
-            (&b"cde"[..], &[][..])
+            (&b"PEPTIDE\n"[..], &[1u8][..]),
+            (&wrapped[..], &[2, 3][..]),
+            (&exact[..], &[][..])
         ]
     );
     assert_eq!(out.len(), 3);
