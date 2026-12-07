@@ -1,6 +1,6 @@
 //! Thread counts, queue depths and buffer sizes derived from [`ProcessParams`].
 
-use tracing::info;
+use tracing::debug;
 
 use super::ProcessParams;
 use crate::shared::TableConfig;
@@ -45,7 +45,7 @@ impl Sizing {
     }
 
     pub fn log(&self) {
-        info!(
+        debug!(
             "dedup tables: {} writers x {} buckets x {} entries ({} MiB fixed, {} MiB heap each); \
              batches: {} x {} KiB; spill: {} shards per writer",
             self.n_writers,

@@ -1,10 +1,10 @@
 use anyhow::Result;
 use mimalloc::MiMalloc;
-use tracing::info;
+use tracing::{info, level_filters::LevelFilter};
 
 use bpcsr_to_fasta::{
     convert_graphs::open_graphs,
-    parameters::Config,
+    parameters::{Config, LogLevel},
     pipeline::{RunParams, run},
     shared::{LoggingConfig, init_logging},
 };
@@ -17,12 +17,16 @@ static GLOBAL: MiMalloc = MiMalloc;
 /// - `metadata.bin`, the accession ids of each peptide
 /// - `accessions.csv`, mapping accession ids to accessions
 fn main() -> Result<()> {
-    let _guard = init_logging(LoggingConfig::default())?;
-
     let config = Config::new()?;
+    let _guard = init_logging(LoggingConfig {
+        level: match config.cli.log_level {
+            LogLevel::Info => LevelFilter::INFO,
+            LogLevel::Debug => LevelFilter::DEBUG,
+        },
+        ..LoggingConfig::default()
+    })?;
     let params = RunParams::from_cli(&config.cli);
 
-    info!("OPENING graphs");
     // several passes read the graphs several times: convert a .bpcsr once into arena
     // layout; a single pass parses it on the fly (an arena input is always used as-is)
     let graphs = open_graphs(

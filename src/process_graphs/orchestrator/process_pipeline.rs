@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Result, anyhow, ensure};
 use crossbeam_channel::Sender;
-use tracing::info;
+use tracing::debug;
 
 use super::{
     PassReport, ProcessParams,
@@ -67,7 +67,7 @@ impl ProcessPipeline {
                 .map(|h| h.join().map_err(|_| anyhow!("dedup table setup panicked")))
                 .collect::<Result<Vec<_>>>()
         })?;
-        info!(
+        debug!(
             "dedup tables initialized in {:.2} s",
             start.elapsed().as_secs_f64()
         );
@@ -89,13 +89,13 @@ impl ProcessPipeline {
     }
 
     /// Traverses all graphs against `intervals` (sorted and merged) and finishes the pass in
-    /// every writer. Passes must be run with consecutive indices starting at 0, and a
-    /// sequence must not match intervals of two different passes.
+    /// every writer. Passes are numbered 0, 1, … in call order (see [`Self::pass_dir`]),
+    /// and a sequence must not match intervals of two different passes.
     ///
     /// The coordinator reads the graphs itself. Closing the graph channel lets every
     /// stage run dry in order: dispatchers, then workers (sending their partial batches),
     /// then writers (draining their tables).
-    pub fn run_pass(&mut self, idx: usize, intervals: &[Interval]) -> Result<PassReport> {
+    pub fn run_pass(&mut self, intervals: &[Interval]) -> Result<PassReport> {
         let ctx = TraversalContext {
             max_variants: self.max_vars,
             max_missed_cleavages: self.max_cleavages,
@@ -129,8 +129,10 @@ impl ProcessPipeline {
             Ok((n_graphs, reports?))
         })?;
 
-        info!("PASS {}: read {} graphs", idx + 1, n_graphs);
-        let mut report = PassReport::default();
+        let mut report = PassReport {
+            graphs: n_graphs,
+            ..PassReport::default()
+        };
         for r in reports {
             report.add(r);
         }

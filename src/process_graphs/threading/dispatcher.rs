@@ -22,9 +22,11 @@ pub fn dispatcher_loop(
     for graph in rx_graphs {
         let graph = Arc::new(graph);
         let frontier = graph.build_frontier(ctx, jobs_per_graph);
+        // ids count up in file order, so the id doubles as progress
+        let id = graph.acc_id();
         debug!(
-            "FRONTIER for accession {}: {} jobs",
-            accessions.display(graph.acc_id()),
+            "FRONTIER for accession {id} ({}): {} jobs",
+            accessions.display(id),
             frontier.len()
         );
         for path in frontier {

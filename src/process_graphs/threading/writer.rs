@@ -9,7 +9,7 @@ use std::{mem, path::Path};
 
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender};
-use tracing::info;
+use tracing::debug;
 
 use super::Spiller;
 use crate::shared::{DedupTable, MemBuffer, OutputBatch, TableConfig, TableStats};
@@ -95,7 +95,7 @@ impl Writer {
         let spilled = self.spiller.finish_pass()?;
 
         let stats = self.pass_stats();
-        info!(
+        debug!(
             "writer {}: {} new, {} duplicates, {} evicted ({} for the heap budget), {} direct",
             self.idx, stats.inserted, stats.hits, stats.evicted, stats.evicted_heap, direct
         );

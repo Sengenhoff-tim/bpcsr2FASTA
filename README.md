@@ -22,6 +22,7 @@ This tool processes protein graphs against mass range queries to identify matchi
 | Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da), clamps as sanity check |
 | Zip output | `-z` | `--zip` | false | Compress output files |
 | Passes | `-p` | `--passes` | 1 | Split the query intervals into this many groups of roughly equal total width, one traversal of all graphs per group |
+| Log level | | `--log_level` | info | Detail of `exceptions.log`: `info` logs what the run did (input, passes, a progress line per minute, output, warnings); `debug` adds internals (table sizing, per-writer and eviction stats, one line per graph) |
 
 ### Performance & Memory
 

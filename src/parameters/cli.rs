@@ -1,8 +1,18 @@
 use std::path::PathBuf;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 
 use crate::process_graphs::graph::MAX_VARIANTS;
+
+/// Detail of `exceptions.log`.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogLevel {
+    /// What the run did: input, passes, progress, output, warnings and errors.
+    Info,
+    /// Also internals for tuning and debugging: sizing, table and writer stats, one line
+    /// per graph.
+    Debug,
+}
 
 #[derive(Parser, Debug)]
 pub struct Cli {
@@ -90,6 +100,14 @@ pub struct Cli {
         help = "Split the query intervals into this many groups of roughly equal total width and traverse all graphs once per group. Less memory per pass, but the graphs are read once per pass. With more than one pass a .bpcsr input is first converted to <outdir>/graphs.pgarena. Defaults to 1."
     )]
     pub passes: u32,
+
+    #[arg(
+        long = "log_level",
+        value_enum,
+        default_value_t = LogLevel::Info,
+        help = "Detail of exceptions.log: 'info' logs what the run did (input, passes, progress, output, warnings); 'debug' adds internals (table sizing, per-writer stats, one line per graph). Defaults to info."
+    )]
+    pub log_level: LogLevel,
 
     // memory/processing constraints
     #[arg(

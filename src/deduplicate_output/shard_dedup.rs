@@ -4,7 +4,7 @@ use std::{fs::read_dir, path::PathBuf, thread};
 
 use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{Sender, bounded};
-use tracing::{info, warn};
+use tracing::{debug, warn};
 
 use crate::{deduplicate_output::threading::shard_worker, shared::OutputBatch};
 
@@ -58,7 +58,7 @@ pub fn dedup_spilled(
     if per_worker > memory_budget {
         warn!("largest shard may not fit into memory after decompression; using one worker");
     }
-    info!("DEDUP {} shard files with {} workers", files.len(), workers);
+    debug!("DEDUP {} shard files with {} workers", files.len(), workers);
 
     let (tx_paths, rx_paths) = bounded::<PathBuf>(workers * 2);
     let handles: Vec<_> = (0..workers)

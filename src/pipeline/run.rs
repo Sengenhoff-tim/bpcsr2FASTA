@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use anyhow::Result;
-use tracing::info;
+use tracing::{debug, info};
 
 use super::{RunParams, RunReport};
 use crate::{
@@ -33,7 +33,7 @@ pub fn run(
     let groups = split_intervals(intervals, params.passes);
     let mut spilled = Vec::new();
     for (idx, group) in groups.iter().enumerate() {
-        let report = pipeline.run_pass(idx, group)?;
+        let report = pipeline.run_pass(group)?;
         log_pass(idx, groups.len(), group, &report);
         if report.spilled {
             spilled.push(pipeline.pass_dir(idx));
@@ -43,7 +43,7 @@ pub fn run(
     drop(pipeline);
     // after the traversal: a streamed .bpcsr learns the names while it is read
     let accessions = graphs.accessions().known();
-    info!("{} accessions seen", accessions.len());
+    info!("{} accessions", accessions.len());
     write_accessions(&params.outdir, &accessions, params.zip)?;
 
     if !spilled.is_empty() {
@@ -58,10 +58,6 @@ pub fn run(
     let output = sink.finish()?;
     remove_dir_if_exists(&tmp)?;
 
-    info!(
-        "OUTPUT {} peptides, {} accession entries",
-        output.peptides, output.accessions
-    );
     Ok(RunReport {
         intervals: intervals.len(),
         passes: groups.len(),
@@ -76,15 +72,24 @@ fn log_pass(idx: usize, n_passes: usize, group: &[Interval], report: &PassReport
         upper: group[group.len() - 1].upper,
     };
     info!(
-        "PASS {}/{n_passes} over {} intervals ({span} Da): {} paths, {} unique in memory, {} evicted ({} for the heap budget), {} written directly{}",
+        "PASS {}/{n_passes} over {} intervals ({span} Da): {} graphs, {} matching paths{}",
         idx + 1,
         group.len(),
+        report.graphs,
         report.stats.inserted + report.stats.hits,
+        if report.spilled {
+            ", partly spilled to disk"
+        } else {
+            ""
+        }
+    );
+    debug!(
+        "PASS {}/{n_passes} dedup tables: {} unique in memory, {} evicted ({} for the heap budget), {} written directly",
+        idx + 1,
         report.stats.inserted,
         report.stats.evicted,
         report.stats.evicted_heap,
         report.direct,
-        if report.spilled { ", spilled" } else { "" }
     );
 }
 
