@@ -5,7 +5,11 @@
 //! complete and go straight to the output; entries of evicting buckets are spilled as
 //! well, so the final shard dedup can merge them with their evicted copies.
 
-use std::{mem, path::Path};
+use std::{
+    mem,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender};
@@ -75,6 +79,15 @@ impl Writer {
 
     /// Drains the table: complete entries to the output, the rest to the spill files.
     fn finish_pass(&mut self, tx_out: &Sender<OutputBatch>) -> Result<WriterReport> {
+        let start = Instant::now();
+        // time blocked on a full output queue: high means the output thread is the limit
+        let mut waited = Duration::ZERO;
+        let mut send = |batch: OutputBatch| -> Result<()> {
+            let t = Instant::now();
+            tx_out.send(batch).context("output closed")?;
+            waited += t.elapsed();
+            Ok(())
+        };
         let spiller = &mut self.spiller;
         let mut out = OutputBatch::default();
         let mut direct = 0u64;
@@ -85,19 +98,27 @@ impl Writer {
             out.push(&entry.seq, &entry.accs);
             direct += 1;
             if out.byte_len() >= OUTPUT_BATCH_BYTES {
-                tx_out.send(mem::take(&mut out)).context("output closed")?;
+                send(mem::take(&mut out))?;
             }
             Ok(())
         })?;
         if !out.is_empty() {
-            tx_out.send(out).context("output closed")?;
+            send(out)?;
         }
         let spilled = self.spiller.finish_pass()?;
 
         let stats = self.pass_stats();
         debug!(
-            "writer {}: {} new, {} duplicates, {} evicted ({} for the heap budget), {} direct",
-            self.idx, stats.inserted, stats.hits, stats.evicted, stats.evicted_heap, direct
+            "writer {}: {} new, {} duplicates, {} evicted ({} for the heap budget), {} direct; \
+             drained in {:.1} s, {:.1} s of it waiting for the output",
+            self.idx,
+            stats.inserted,
+            stats.hits,
+            stats.evicted,
+            stats.evicted_heap,
+            direct,
+            start.elapsed().as_secs_f64(),
+            waited.as_secs_f64()
         );
         Ok(WriterReport {
             spilled,

@@ -104,6 +104,7 @@ impl ProcessPipeline {
         let (sizing, jobs_per_graph) = (&self.sizing, self.jobs_per_graph);
         let (source, tx_out, writers) = (&*self.source, &self.tx_out, &mut self.writers);
 
+        let start = Instant::now();
         let (n_graphs, reports) = thread::scope(|s| -> Result<_> {
             let (tx_reuse, rx_reuse) = stages::batch_pool(sizing)?;
             let (txs_writer, writer_handles) = stages::spawn_writers(s, writers, tx_reuse, tx_out)?;
@@ -120,9 +121,18 @@ impl ProcessPipeline {
 
             // a read error closes the graph channel as well, so the pass runs dry first
             let read = read_graphs(source, tx_graphs);
+            let read_s = start.elapsed().as_secs_f64();
             let dispatched = join_all(dispatcher_handles);
             let traversed = join_all(worker_handles);
+            let traversed_s = start.elapsed().as_secs_f64();
             let reports = join_all(writer_handles);
+            // the writers drain their tables once the workers are done: the last stretch
+            // is the drain to the output and the spill files
+            debug!(
+                "PASS timing: graphs read after {read_s:.1} s, traversal done after \
+                 {traversed_s:.1} s, writers done after {:.1} s",
+                start.elapsed().as_secs_f64()
+            );
             let n_graphs = read?;
             dispatched?;
             traversed?;
