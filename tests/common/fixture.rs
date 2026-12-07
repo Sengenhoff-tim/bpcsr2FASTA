@@ -262,3 +262,46 @@ pub fn reference_peptides(
     out.sort();
     out
 }
+
+/// Makes `g` behave like real ProtGraph output, where a sequence match lies in exactly one
+/// query interval: node weights follow from the residues, so a sequence has one weight,
+/// and every node's pdbs cover the exact weights of all paths from it to the end (a few
+/// covering intervals, so a superset as protgraph may store). Then a path is emitted iff
+/// its total weight lies in a query interval, however the intervals are grouped.
+pub fn make_consistent(mut g: TestGraph) -> TestGraph {
+    const SLOTS: usize = 4;
+    let n = g.n_nodes();
+    g.weights = (0..n)
+        .map(|i| match i {
+            0 => 0,
+            _ if i == n - 1 => 0,
+            _ => g.seqs[i].bytes().map(|c| (c % 7) as i64 + 1).sum(),
+        })
+        .collect();
+
+    // remaining weight after each node, over all paths to the end
+    let mut rest: Vec<std::collections::BTreeSet<i64>> = vec![Default::default(); n];
+    rest[n - 1].insert(0);
+    for i in (0..n - 1).rev() {
+        for e in g.edges_of(i) {
+            let t = g.targets[e] as usize;
+            let sums: Vec<i64> = rest[t].iter().map(|s| s + g.weights[t]).collect();
+            rest[i].extend(sums);
+        }
+    }
+
+    g.n_pdbs = SLOTS;
+    g.pdbs = rest
+        .iter()
+        .map(|sums| {
+            let sums: Vec<i64> = sums.iter().copied().collect();
+            let mut slots: Vec<(i64, i64)> = sums
+                .chunks(sums.len().div_ceil(SLOTS).max(1))
+                .map(|c| (c[0], c[c.len() - 1]))
+                .collect();
+            slots.resize(SLOTS, PDB_SENTINEL);
+            slots
+        })
+        .collect();
+    g
+}

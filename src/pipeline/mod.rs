@@ -1,8 +1,9 @@
 //! Whole run after conversion:
 //!
-//! 1. one pass over all graphs against all query intervals, dedup in memory; complete
-//!    results go straight to the output, evicted ones to shard files
-//! 2. dedup the shard files and append them to the output
+//! 1. the query intervals are split into groups of roughly equal width; per group one
+//!    pass over all graphs, dedup in memory; complete results go straight to the output,
+//!    evicted ones to the pass's shard files
+//! 2. dedup the shard files of all passes that spilled and append them to the output
 
 mod run;
 mod run_params;

@@ -81,6 +81,16 @@ pub struct Cli {
     )]
     pub bucket_size: u8,
 
+    #[arg(
+        short = 'p',
+        long = "passes",
+        value_name = "U32",
+        default_value_t = 1,
+        value_parser = clap::value_parser!(u32).range(1..),
+        help = "Split the query intervals into this many groups of roughly equal total width and traverse all graphs once per group. Less memory per pass, but the graphs are read once per pass. With more than one pass a .bpcsr input is first converted to <outdir>/graphs.pgarena. Defaults to 1."
+    )]
+    pub passes: u32,
+
     // memory/processing constraints
     #[arg(
         long = "avail_processors",

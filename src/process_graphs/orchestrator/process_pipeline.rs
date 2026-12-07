@@ -10,7 +10,7 @@ use super::{PassReport, ProcessParams, sizing::Sizing, stages};
 use crate::{
     process_graphs::{
         graph::MAX_VARIANTS,
-        io::arena_io::ArenaFile,
+        io::GraphSource,
         threading::{FlushRequest, Spiller, Supervisor, WriterMsg, WriterReport},
         utilities::{Interval, Pass, TraversalContext},
     },
@@ -34,7 +34,7 @@ pub struct ProcessPipeline {
 impl ProcessPipeline {
     pub fn spawn(
         params: &ProcessParams,
-        arena: Arc<ArenaFile>,
+        source: Arc<dyn GraphSource>,
         tmp_dir: &Path,
         tx_out: Sender<OutputBatch>,
         acc_width: usize,
@@ -55,7 +55,7 @@ impl ProcessPipeline {
             stages::spawn_workers(&mut supervisor, &sizing, &txs_writer, &rx_reuse)?;
         let tx_graphs =
             stages::spawn_dispatchers(&mut supervisor, &sizing, params.jobs_per_graph, tx_jobs)?;
-        let tx_pass = stages::spawn_reader(&mut supervisor, arena, tx_graphs)?;
+        let tx_pass = stages::spawn_reader(&mut supervisor, source, tx_graphs)?;
         let (done_tx, done_rx) = unbounded();
 
         Ok(Self {

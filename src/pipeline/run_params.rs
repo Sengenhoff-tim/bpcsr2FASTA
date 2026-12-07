@@ -8,6 +8,8 @@ const GIB: u64 = 1024 * 1024 * 1024;
 pub struct RunParams {
     pub outdir: PathBuf,
     pub zip: bool,
+    /// number of groups the query intervals are split into, one traversal pass each
+    pub passes: usize,
     pub process: ProcessParams,
     /// memory for the final shard dedup
     pub dedup_budget: u64,
@@ -23,6 +25,7 @@ impl RunParams {
         Self {
             outdir: cli.outdir_path.clone(),
             zip: cli.zip,
+            passes: cli.passes as usize,
             process: ProcessParams {
                 threads: cli.avail_processors,
                 max_vars: cli.max_vars,

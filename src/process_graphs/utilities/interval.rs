@@ -49,6 +49,31 @@ impl std::fmt::Display for Interval {
     }
 }
 
+/// Partitions sorted, merged intervals into at most `n` contiguous groups of roughly equal
+/// total width. Intervals are never cut: each goes to the group its width midpoint falls
+/// into, so a group may stay empty (and is dropped) when single intervals are wide.
+pub fn split_intervals(intervals: &[Interval], n: usize) -> Vec<Vec<Interval>> {
+    let n = n.max(1) as i128;
+    let width = |iv: &Interval| (iv.upper - iv.lower) as i128 + 1;
+    let total: i128 = intervals.iter().map(width).sum();
+
+    let mut groups: Vec<Vec<Interval>> = Vec::new();
+    let mut last = None;
+    let mut before = 0i128;
+    for iv in intervals {
+        // midpoint of the interval on the cumulative width axis, doubled to stay integral
+        let mid2 = 2 * before + width(iv);
+        let group = (mid2 * n / (2 * total)).min(n - 1);
+        if last != Some(group) {
+            groups.push(Vec::new());
+            last = Some(group);
+        }
+        groups.last_mut().expect("pushed above").push(*iv);
+        before += width(iv);
+    }
+    groups
+}
+
 pub trait IntervalVecExt {
     fn merge_and_sort(self) -> Result<Box<[Interval]>>;
 }

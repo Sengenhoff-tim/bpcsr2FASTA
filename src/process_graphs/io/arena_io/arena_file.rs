@@ -12,7 +12,10 @@ use super::{
     arena_format::{HEADER_LEN, VERSION},
     read_graph,
 };
-use crate::process_graphs::graph::ProteinGraph;
+use crate::process_graphs::{
+    graph::ProteinGraph,
+    io::{GraphSource, GraphStream},
+};
 
 /// An opened arena file: accession table in memory, graphs streamed per pass.
 #[derive(Debug, Clone)]
@@ -62,10 +65,6 @@ impl ArenaFile {
         })
     }
 
-    pub fn accessions(&self) -> &[String] {
-        &self.accessions
-    }
-
     /// A fresh reader over all graphs, from the first.
     pub fn graphs(&self) -> Result<GraphReader> {
         let mut file = File::open(&self.path)?;
@@ -76,8 +75,24 @@ impl ArenaFile {
     }
 }
 
+impl GraphSource for ArenaFile {
+    fn accessions(&self) -> &[String] {
+        &self.accessions
+    }
+
+    fn graphs(&self) -> Result<Box<dyn GraphStream>> {
+        Ok(Box::new(ArenaFile::graphs(self)?))
+    }
+}
+
 pub struct GraphReader {
     reader: BufReader<Take<File>>,
+}
+
+impl GraphStream for GraphReader {
+    fn next_graph(&mut self) -> Result<Option<ProteinGraph>> {
+        GraphReader::next_graph(self)
+    }
 }
 
 impl GraphReader {

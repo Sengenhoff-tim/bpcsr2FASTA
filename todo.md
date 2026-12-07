@@ -4,9 +4,8 @@ Follow-ups to the arena graph layout (`src/process_graphs/graph/protein_graph.rs
 
 ## Traversal
 
-- [x] ~~Outer loop per query interval~~ reverted: one pass over all intervals; the pass
-  machinery (`ProcessPipeline::run_pass`) stays, so grouping intervals into several passes
-  is possible again if memory per pass ever matters more than re-reading the graphs.
+- [x] ~~Outer loop per query interval~~ reverted: one pass over all intervals by default;
+  `--passes N` groups the intervals into N passes of roughly equal width (`split_intervals`).
 - [x] Overlap check binary-searches the (sorted, merged) query intervals for nodes with few
   pdb intervals, so thousands of intervals per pass stay cheap.
 

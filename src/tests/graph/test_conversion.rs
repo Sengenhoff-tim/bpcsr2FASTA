@@ -8,12 +8,18 @@ use tempfile::tempdir;
 use super::fixture::{random_graph, write_bpcsr};
 use crate::{
     convert_graphs::{
-        convert_graphs, prepare_graphs,
-        {AccessionTable, bpcsr_reader::read_single_graph},
+        BpcsrFile, convert_graphs, open_graphs, prepare_graphs,
+        {
+            AccessionTable,
+            bpcsr_reader::{read_single_graph, scan_accessions},
+        },
     },
     process_graphs::{
         graph::ProteinGraph,
-        io::arena_io::{ArenaFile, ArenaWriter, MAGIC, is_arena_file, read_graph, write_graph},
+        io::{
+            GraphSource,
+            arena_io::{ArenaFile, ArenaWriter, MAGIC, is_arena_file, read_graph, write_graph},
+        },
     },
 };
 
@@ -232,4 +238,83 @@ fn convert_stage_end_to_end() {
     fs::write(&empty, b"").unwrap();
     assert_eq!(convert_graphs(&empty, &empty_out).unwrap(), (0, 0));
     assert!(ArenaFile::open(&empty_out).unwrap().accessions().is_empty());
+}
+
+/// Graphs with repeated accessions, so interning order matters.
+fn shared_accession_graphs(seed: u64) -> Vec<super::fixture::TestGraph> {
+    let mut rng = StdRng::seed_from_u64(seed);
+    (0..8)
+        .map(|i| {
+            let mut g = random_graph(&mut rng, 5 + 3 * i, 2 + i % 3);
+            g.accessions[0] = format!("P{}", (i * 5) % 3);
+            g
+        })
+        .collect()
+}
+
+#[test]
+fn accession_scan_matches_full_read() {
+    let bytes = write_bpcsr(&shared_accession_graphs(5));
+    let (_, table) = read_all(&bytes).unwrap();
+    let scanned = scan_accessions(&mut Cursor::new(&bytes)).unwrap();
+    assert_eq!(scanned.names(), table.names());
+    assert_eq!(table.names().len(), 3);
+
+    assert!(
+        scan_accessions(&mut Cursor::new(&[] as &[u8]))
+            .unwrap()
+            .names()
+            .is_empty()
+    );
+    // a truncated body is an error, not a silent end
+    assert!(scan_accessions(&mut Cursor::new(&bytes[..bytes.len() - 3])).is_err());
+}
+
+#[test]
+fn bpcsr_source_streams_the_same_graphs_in_every_pass() {
+    let dir = tempdir().unwrap();
+    let bytes = write_bpcsr(&shared_accession_graphs(6));
+    let input = dir.path().join("database.bpcsr");
+    fs::write(&input, &bytes).unwrap();
+    let (expected, table) = read_all(&bytes).unwrap();
+
+    let source = BpcsrFile::open(&input).unwrap();
+    assert_eq!(source.accessions(), table.names());
+    for _pass in 0..2 {
+        let mut graphs = source.graphs().unwrap();
+        for g in &expected {
+            assert!(same(g, &graphs.next_graph().unwrap().unwrap()));
+        }
+        assert!(graphs.next_graph().unwrap().is_none());
+    }
+}
+
+#[test]
+fn open_graphs_writes_an_arena_only_when_asked() {
+    let dir = tempdir().unwrap();
+    let bytes = write_bpcsr(&shared_accession_graphs(7));
+    let input = dir.path().join("database.bpcsr");
+    fs::write(&input, &bytes).unwrap();
+    let (_, table) = read_all(&bytes).unwrap();
+
+    // single pass: no conversion, nothing written
+    let streamed = dir.path().join("streamed");
+    let source = open_graphs(&input, &streamed, false).unwrap();
+    assert_eq!(source.accessions(), table.names());
+    assert!(!streamed.exists());
+
+    // several passes: converted once into the outdir
+    let manifested = dir.path().join("manifested");
+    let source = open_graphs(&input, &manifested, true).unwrap();
+    assert_eq!(source.accessions(), table.names());
+    let arena = manifested.join("graphs.pgarena");
+    assert!(is_arena_file(&arena).unwrap());
+
+    // an arena input is used as-is either way
+    let again = dir.path().join("again");
+    for manifest in [false, true] {
+        let source = open_graphs(&arena, &again, manifest).unwrap();
+        assert_eq!(source.accessions(), table.names());
+    }
+    assert!(!again.exists());
 }

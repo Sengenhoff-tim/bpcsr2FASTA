@@ -6,39 +6,52 @@ use tracing::info;
 use super::{RunParams, RunReport};
 use crate::{
     deduplicate_output::{OutputSink, dedup_spilled, write_accessions},
-    process_graphs::{PassReport, ProcessPipeline, io::arena_io::ArenaFile, utilities::Interval},
+    process_graphs::{
+        PassReport, ProcessPipeline,
+        io::GraphSource,
+        utilities::{Interval, split_intervals},
+    },
     shared::acc_width,
 };
 
-/// Traverses the converted graphs at `graph_path` against all `intervals` (sorted and
-/// merged) in one pass and writes the deduplicated output.
-pub fn run(params: &RunParams, intervals: &[Interval], graph_path: &Path) -> Result<RunReport> {
-    let arena = Arc::new(ArenaFile::open(graph_path)?);
-    let w = acc_width(arena.accessions().len());
+/// Traverses `graphs` against all `intervals` (sorted and merged) and writes the
+/// deduplicated output. The intervals are split into up to `params.passes` groups of
+/// roughly equal width, each traversed in its own pass over all graphs.
+///
+/// Groups are disjoint and a peptide's weight follows from its sequence, so a sequence
+/// never occurs in two passes and per-pass dedup is global dedup.
+pub fn run(
+    params: &RunParams,
+    intervals: &[Interval],
+    graphs: Arc<dyn GraphSource>,
+) -> Result<RunReport> {
+    let w = acc_width(graphs.accessions().len());
     info!(
         "{} accessions, ids stored with {} bytes",
-        arena.accessions().len(),
+        graphs.accessions().len(),
         w
     );
-    write_accessions(&params.outdir, arena.accessions(), params.zip)?;
+    write_accessions(&params.outdir, graphs.accessions(), params.zip)?;
 
     let tmp = params.outdir.join("tmp");
     remove_dir_if_exists(&tmp)?;
 
     let sink = OutputSink::spawn(&params.outdir, params.zip, w)?;
-    let pipeline = ProcessPipeline::spawn(&params.process, arena, &tmp, sink.sender(), w)?;
+    let pipeline = ProcessPipeline::spawn(&params.process, graphs, &tmp, sink.sender(), w)?;
 
-    let report = pipeline.run_pass(0, intervals)?;
-    log_pass(intervals.len(), &report);
-    let spilled: Vec<_> = report
-        .spilled
-        .then(|| pipeline.pass_dir(0))
-        .into_iter()
-        .collect();
+    let groups = split_intervals(intervals, params.passes);
+    let mut spilled = Vec::new();
+    for (idx, group) in groups.iter().enumerate() {
+        let report = pipeline.run_pass(idx, group)?;
+        log_pass(idx, groups.len(), group, &report);
+        if report.spilled {
+            spilled.push(pipeline.pass_dir(idx));
+        }
+    }
     pipeline.shutdown()?;
 
     if !spilled.is_empty() {
-        info!("DEDUP of spilled entries");
+        info!("DEDUP of {} spilled passes", spilled.len());
         dedup_spilled(
             &spilled,
             params.process.threads,
@@ -56,14 +69,21 @@ pub fn run(params: &RunParams, intervals: &[Interval], graph_path: &Path) -> Res
     );
     Ok(RunReport {
         intervals: intervals.len(),
-        spilled: report.spilled,
+        passes: groups.len(),
+        spilled: !spilled.is_empty(),
         output,
     })
 }
 
-fn log_pass(n_intervals: usize, report: &PassReport) {
+fn log_pass(idx: usize, n_passes: usize, group: &[Interval], report: &PassReport) {
+    let span = Interval {
+        lower: group[0].lower,
+        upper: group[group.len() - 1].upper,
+    };
     info!(
-        "PASS over {n_intervals} intervals: {} paths, {} unique in memory, {} evicted, {} written directly{}",
+        "PASS {}/{n_passes} over {} intervals ({span} Da): {} paths, {} unique in memory, {} evicted, {} written directly{}",
+        idx + 1,
+        group.len(),
         report.stats.inserted + report.stats.hits,
         report.stats.inserted,
         report.stats.evicted,

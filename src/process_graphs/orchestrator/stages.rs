@@ -8,7 +8,7 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use super::sizing::Sizing;
 use crate::{
     process_graphs::{
-        io::arena_io::ArenaFile,
+        io::GraphSource,
         threading::{
             FlushRequest, Spiller, Supervisor, Writer, WriterMsg, dispatcher_loop, reader_loop,
             worker_loop,
@@ -96,12 +96,12 @@ pub(super) fn spawn_dispatchers(
 /// The reader reads all graphs once per pass. Returns the pass sender.
 pub(super) fn spawn_reader(
     sup: &mut Supervisor,
-    arena: Arc<ArenaFile>,
+    source: Arc<dyn GraphSource>,
     tx_graphs: Sender<GraphMsg>,
 ) -> Result<Sender<Arc<Pass>>> {
     let (tx_pass, rx_pass) = unbounded::<Arc<Pass>>();
     sup.spawn("reader".into(), move || {
-        reader_loop(arena, rx_pass, tx_graphs)
+        reader_loop(source, rx_pass, tx_graphs)
     })?;
     Ok(tx_pass)
 }

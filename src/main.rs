@@ -3,7 +3,7 @@ use mimalloc::MiMalloc;
 use tracing::info;
 
 use bpcsr_to_fasta::{
-    convert_graphs::prepare_graphs,
+    convert_graphs::open_graphs,
     parameters::Config,
     pipeline::{RunParams, run},
     shared::{LoggingConfig, init_logging},
@@ -22,15 +22,25 @@ fn main() -> Result<()> {
     let config = Config::new()?;
     let params = RunParams::from_cli(&config.cli);
 
-    info!("CONVERTING graphs");
-    // convert .bpcsr input once into arena layout (no-op if input already is converted)
-    let graph_path = prepare_graphs(&config.cli.graph_input_path, &params.outdir)?;
+    info!("OPENING graphs");
+    // several passes read the graphs several times: convert a .bpcsr once into arena
+    // layout; a single pass parses it on the fly (an arena input is always used as-is)
+    let graphs = open_graphs(
+        &config.cli.graph_input_path,
+        &params.outdir,
+        params.passes > 1,
+    )?;
 
-    info!("PROCESSING {} intervals", config.intervals.len());
-    let report = run(&params, &config.intervals, &graph_path)?;
     info!(
-        "DONE: {} intervals ({}), {} peptides with {} accession entries",
+        "PROCESSING {} intervals in up to {} passes",
+        config.intervals.len(),
+        params.passes
+    );
+    let report = run(&params, &config.intervals, graphs)?;
+    info!(
+        "DONE: {} intervals in {} passes ({}), {} peptides with {} accession entries",
         report.intervals,
+        report.passes,
         if report.spilled {
             "spilled"
         } else {

@@ -1,0 +1,76 @@
+//! Partitioning of the query intervals into passes.
+
+use crate::process_graphs::utilities::{Interval, split_intervals};
+
+fn iv(lower: i64, upper: i64) -> Interval {
+    Interval { lower, upper }
+}
+
+fn bounds(groups: &[Vec<Interval>]) -> Vec<Vec<(i64, i64)>> {
+    groups
+        .iter()
+        .map(|g| g.iter().map(|i| (i.lower, i.upper)).collect())
+        .collect()
+}
+
+#[test]
+fn equal_intervals_split_evenly() {
+    let ivs: Vec<_> = (0..9).map(|i| iv(i * 100, i * 100 + 9)).collect();
+    let groups = split_intervals(&ivs, 3);
+    assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3, 3]);
+    // contiguous and complete, nothing cut
+    assert_eq!(groups.concat().len(), 9);
+    assert!(
+        groups
+            .concat()
+            .iter()
+            .zip(&ivs)
+            .all(|(a, b)| (a.lower, a.upper) == (b.lower, b.upper))
+    );
+}
+
+#[test]
+fn groups_balance_width_not_count() {
+    // widths 30, 10, 10, 10, 30 of 90: thirds at 30 and 60
+    let ivs = [
+        iv(0, 29),
+        iv(100, 109),
+        iv(200, 209),
+        iv(300, 309),
+        iv(400, 429),
+    ];
+    assert_eq!(
+        bounds(&split_intervals(&ivs, 3)),
+        [
+            vec![(0, 29)],
+            vec![(100, 109), (200, 209), (300, 309)],
+            vec![(400, 429)]
+        ]
+    );
+}
+
+#[test]
+fn wide_intervals_are_never_cut() {
+    // one interval holds almost all width: fewer groups than asked, none empty
+    let ivs = [iv(0, 9), iv(100, 1099), iv(2000, 2009)];
+    let groups = split_intervals(&ivs, 4);
+    assert!(groups.len() < 4);
+    assert!(groups.iter().all(|g| !g.is_empty()));
+    assert_eq!(groups.concat().len(), 3);
+    assert!(
+        groups
+            .concat()
+            .iter()
+            .any(|i| (i.lower, i.upper) == (100, 1099))
+    );
+}
+
+#[test]
+fn edge_cases() {
+    assert!(split_intervals(&[], 3).is_empty());
+    assert_eq!(bounds(&split_intervals(&[iv(5, 5)], 3)), [vec![(5, 5)]]);
+    let ivs = [iv(0, 9), iv(20, 29)];
+    assert_eq!(split_intervals(&ivs, 1).len(), 1);
+    assert_eq!(split_intervals(&ivs, 0).len(), 1);
+    assert_eq!(split_intervals(&ivs, 10).len(), 2);
+}

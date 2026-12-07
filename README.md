@@ -8,7 +8,7 @@ This tool processes protein graphs against mass range queries to identify matchi
 
 | Argument | Short | Long | Description |
 |----------|-------|------|-------------|
-| Graph file | `-g` | `--graphs` | Path to ProtGraph `.bpcsr` protein graph file |
+| Graph file | `-g` | `--graphs` | Path to ProtGraph `.bpcsr` protein graph file (or a converted `.pgarena`) |
 | Query file | `-q` | `--queries` | CSV file with mass ranges (format: `lower,upper` in Da, one per line) |
 | Output directory | `-o` | `--outdir` | Directory for results |
 
@@ -21,6 +21,7 @@ This tool processes protein graphs against mass range queries to identify matchi
 | Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da), clamps as sanity check |
 | Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da), clamps as sanity check |
 | Zip output | `-z` | `--zip` | false | Compress output files |
+| Passes | `-p` | `--passes` | 1 | Split the query intervals into this many groups of roughly equal total width, one traversal of all graphs per group |
 
 ### Performance & Memory
 
@@ -35,13 +36,19 @@ Queue depths and buffer sizes are derived from `--avail_processors` and `--avail
 
 ### How it works
 
-1. **Conversion**: the `.bpcsr` input is converted once into `<outdir>/graphs.pgarena`
-   (one memory block per graph node, global accession table). Passing a `.pgarena` file as
-   `-g` skips this step.
-2. **Traversal**: all graphs are traversed once against all query intervals. Results are
-   deduplicated in memory by sequence; when memory runs out, entries are spilled to
+1. **Passes**: the merged query intervals are split into `--passes` contiguous groups of
+   roughly equal total width (intervals are never cut, so there may be fewer groups).
+   Groups are disjoint and a peptide's mass follows from its sequence, so each peptide
+   belongs to exactly one pass and deduplicating per pass is global.
+2. **Conversion**: with several passes, the `.bpcsr` input is converted once into
+   `<outdir>/graphs.pgarena` (one memory block per graph node, global accession table),
+   which every pass reads. With a single pass no file is written: the `.bpcsr` is scanned
+   once for its accessions and then converted on the fly during traversal. Passing a
+   `.pgarena` file as `-g` always uses it as-is.
+3. **Traversal**: per pass, all graphs are traversed against the pass's intervals. Results
+   are deduplicated in memory by sequence; when memory runs out, entries are spilled to
    `<outdir>/tmp`. Complete results are written to the output right away.
-3. **Spilled entries** are deduplicated from their files at the end and appended.
+4. **Spilled entries** of all passes are deduplicated from their files at the end and appended.
 
 `<outdir>/tmp` is cleared at the start of a run and removed at the end.
 
@@ -74,7 +81,7 @@ lower,upper
 
 ### Full Example
 
-Processes with 5 variants per peptide, 2 missed cleavages, mass range clamped to 500–5000 Da, parallelized across 16 CPUs with 32 GB RAM and larger dedup buckets, compressed output. A second run on the same graphs can pass `./output/graphs.pgarena` as `-g` to skip the conversion.
+Processes with 5 variants per peptide, 2 missed cleavages, mass range clamped to 500–5000 Da, parallelized across 16 CPUs with 32 GB RAM and larger dedup buckets, compressed output. A run with `--passes` above 1 writes `./output/graphs.pgarena`; later runs on the same graphs can pass it as `-g` to skip the conversion.
 
 ```
 bpcsr_to_fasta \

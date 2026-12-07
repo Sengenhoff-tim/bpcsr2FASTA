@@ -1,5 +1,6 @@
-//! End to end: .bpcsr → conversion → per-interval traversal and dedup → output files,
-//! compared against the naive reference traversal.
+//! End to end: .bpcsr → graph source (streamed for one pass, converted for several) →
+//! traversal and dedup per pass → output files, compared against the naive reference
+//! traversal.
 
 use std::{collections::HashMap, fs, io::Read, path::Path};
 
@@ -10,7 +11,7 @@ use tempfile::tempdir;
 mod common;
 
 use bpcsr_to_fasta::{
-    convert_graphs::prepare_graphs,
+    convert_graphs::open_graphs,
     deduplicate_output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, output_path},
     pipeline::{RunParams, RunReport, run},
     process_graphs::{
@@ -19,7 +20,7 @@ use bpcsr_to_fasta::{
     },
     shared::decode_accs,
 };
-use common::fixture::{TestGraph, random_graph, reference_peptides, write_bpcsr};
+use common::fixture::{TestGraph, make_consistent, random_graph, reference_peptides, write_bpcsr};
 
 /// Variant limit of all runs (the CLI default).
 const MAX_VARS: u16 = 3;
@@ -37,6 +38,7 @@ fn params(
     RunParams {
         outdir: outdir.to_path_buf(),
         zip,
+        passes: 1,
         process: ProcessParams {
             threads,
             max_vars: MAX_VARS,
@@ -139,6 +141,15 @@ struct Case {
 }
 
 fn random_case(seed: u64) -> Case {
+    random_case_with(seed, 1..5, 50..300)
+}
+
+/// Like `random_case`, with `n_intervals` intervals of width `width` before merging.
+fn random_case_with(
+    seed: u64,
+    n_intervals: std::ops::Range<usize>,
+    width: std::ops::Range<i64>,
+) -> Case {
     let mut rng = StdRng::seed_from_u64(seed);
     let graphs = (0..rng.random_range(3..10))
         .map(|_| {
@@ -149,12 +160,12 @@ fn random_case(seed: u64) -> Case {
             g
         })
         .collect();
-    let intervals = (0..rng.random_range(1..5))
+    let intervals = (0..rng.random_range(n_intervals))
         .map(|_| {
             let lower = rng.random_range(0..700);
             Interval {
                 lower,
-                upper: lower + rng.random_range(50..300),
+                upper: lower + rng.random_range(width.clone()),
             }
         })
         .collect::<Vec<_>>()
@@ -171,19 +182,34 @@ fn run_case(
     table_budget: usize,
     bucket_size: usize,
 ) -> (Peptides, RunReport) {
+    run_case_passes(case, zip, threads, table_budget, bucket_size, 1)
+}
+
+/// Runs `case` like `main`: a .bpcsr is converted to an arena file only for several passes.
+fn run_case_passes(
+    case: &Case,
+    zip: bool,
+    threads: usize,
+    table_budget: usize,
+    bucket_size: usize,
+    passes: usize,
+) -> (Peptides, RunReport) {
     let dir = tempdir().unwrap();
     let input = dir.path().join("database.bpcsr");
     fs::write(&input, write_bpcsr(&case.graphs)).unwrap();
     let outdir = dir.path().join("out");
-    let graph_path = prepare_graphs(&input, &outdir).unwrap();
+    let mut p = params(&outdir, zip, threads, table_budget, bucket_size);
+    p.passes = passes;
+    let graphs = open_graphs(&input, &outdir, passes > 1).unwrap();
 
-    let report = run(
-        &params(&outdir, zip, threads, table_budget, bucket_size),
-        &case.intervals,
-        &graph_path,
-    )
-    .unwrap();
+    let report = run(&p, &case.intervals, graphs).unwrap();
     assert!(!outdir.join("tmp").exists(), "tmp dir left behind");
+    assert_eq!(
+        outdir.join("graphs.pgarena").exists(),
+        passes > 1,
+        "arena file must be written exactly for several passes"
+    );
+    assert!(report.passes <= passes.min(case.intervals.len()));
     (read_output(&outdir, zip), report)
 }
 
@@ -222,6 +248,50 @@ fn spilling_dedup_matches_reference() {
     );
 }
 
+/// A case for several passes: graphs consistent like real data (see `make_consistent`)
+/// and many narrow intervals, so the split has something to partition.
+fn multi_pass_case(seed: u64) -> Case {
+    let case = random_case_with(seed, 6..12, 5..40);
+    Case {
+        graphs: case.graphs.into_iter().map(make_consistent).collect(),
+        ..case
+    }
+}
+
+#[test]
+fn multi_pass_matches_reference() {
+    let (mut multi, mut total) = (0, 0);
+    for seed in 200..212 {
+        let case = multi_pass_case(seed);
+        let passes = 2 + seed as usize % 3;
+        let (got, report) = run_case_passes(&case, seed % 2 == 0, 2, 64 << 20, 8, passes);
+        assert_eq!(got, expected(&case.graphs, &case.intervals), "seed {seed}");
+        assert_eq!(report.output.peptides as usize, got.len());
+        multi += (report.passes > 1) as usize;
+        total += got.len();
+    }
+    assert!(total > 100, "test cases produce too few peptides ({total})");
+    assert!(
+        multi >= 10,
+        "too few runs used several passes ({multi} of 12)"
+    );
+}
+
+#[test]
+fn multi_pass_spilling_matches_reference() {
+    let mut spilled = 0;
+    for seed in 300..310 {
+        let case = multi_pass_case(seed);
+        let (got, report) = run_case_passes(&case, false, 1 + seed as usize % 3, 0, 1, 3);
+        assert_eq!(got, expected(&case.graphs, &case.intervals), "seed {seed}");
+        spilled += report.spilled as usize;
+    }
+    assert!(
+        spilled >= 3,
+        "tiny tables should spill ({spilled} of 10 runs)"
+    );
+}
+
 #[test]
 fn intervals_without_matches_produce_empty_output() {
     let case = Case {
@@ -243,12 +313,10 @@ fn max_vars_above_the_edge_format_limit_is_rejected() {
     let input = dir.path().join("database.bpcsr");
     fs::write(&input, write_bpcsr(&case.graphs)).unwrap();
     let outdir = dir.path().join("out");
-    let graph_path = prepare_graphs(&input, &outdir).unwrap();
+    let graphs = open_graphs(&input, &outdir, false).unwrap();
 
     let mut p = params(&outdir, false, 1, 1 << 20, 4);
     p.process.max_vars = 7;
-    let err = run(&p, &case.intervals, &graph_path)
-        .unwrap_err()
-        .to_string();
+    let err = run(&p, &case.intervals, graphs).unwrap_err().to_string();
     assert!(err.contains("max_vars"), "{err}");
 }

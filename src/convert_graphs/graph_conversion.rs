@@ -1,15 +1,33 @@
 use std::{
     fs::{File, create_dir_all},
-    io::{BufReader, ErrorKind},
+    io::BufReader,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use anyhow::{Context, Result, anyhow};
-use byteorder::{BigEndian, ReadBytesExt};
+use anyhow::{Context, Result};
 use tracing::info;
 
-use super::{AccessionTable, bpcsr_reader::read_single_graph};
-use crate::process_graphs::io::arena_io::{ArenaWriter, EXTENSION, is_arena_file};
+use super::{BpcsrFile, bpcsr_reader::BpcsrGraphs};
+use crate::process_graphs::io::{
+    GraphSource,
+    arena_io::{ArenaFile, ArenaWriter, EXTENSION, is_arena_file},
+};
+
+/// Opens the graphs of `input` for traversal. An arena file is used as-is. A `.bpcsr`
+/// is converted into an arena file in `outdir` if `manifest` is set (worth it when the
+/// graphs are read in several passes), otherwise it is parsed on the fly in every pass.
+pub fn open_graphs(input: &Path, outdir: &Path, manifest: bool) -> Result<Arc<dyn GraphSource>> {
+    if manifest || is_arena_file(input)? {
+        let path = prepare_graphs(input, outdir)?;
+        return Ok(Arc::new(ArenaFile::open(&path)?));
+    }
+    info!(
+        "INPUT {} is read without conversion (single pass)",
+        input.display()
+    );
+    Ok(Arc::new(BpcsrFile::open(input)?))
+}
 
 /// Returns the path of an arena file for `input`: `input` itself if it already is one,
 /// otherwise the result of converting it into `outdir`.
@@ -34,26 +52,17 @@ pub fn prepare_graphs(input: &Path, outdir: &Path) -> Result<PathBuf> {
 /// Converts every graph of a .bpcsr file into the arena format.
 /// Returns the number of graphs and of distinct accessions.
 pub fn convert_graphs(input: &Path, output: &Path) -> Result<(usize, usize)> {
-    let mut reader =
+    let reader =
         BufReader::new(File::open(input).with_context(|| format!("opening {}", input.display()))?);
+    let mut graphs = BpcsrGraphs::new(reader);
     let mut writer = ArenaWriter::create(output)?;
-    let mut accessions = AccessionTable::default();
 
-    let mut total = 0usize;
-    loop {
-        let num_acc = match reader.read_u32::<BigEndian>() {
-            Ok(n) => n,
-            Err(e) if e.kind() == ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(anyhow!("Failed to read graph count: {}", e)),
-        };
-
-        let graph = read_single_graph(num_acc, &mut reader, &mut accessions)
-            .with_context(|| format!("converting graph {total}"))?;
+    while let Some(graph) = graphs.next_graph()? {
         writer.write_graph(&graph)?;
-        total += 1;
     }
 
-    let n_accessions = accessions.names().len();
+    let total = graphs.count();
+    let accessions = graphs.into_accessions();
     writer.finish(accessions.names())?;
-    Ok((total, n_accessions))
+    Ok((total, accessions.names().len()))
 }

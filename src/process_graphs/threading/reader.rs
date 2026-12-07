@@ -5,19 +5,19 @@ use crossbeam_channel::{Receiver, Sender};
 use tracing::info;
 
 use crate::process_graphs::{
-    io::arena_io::ArenaFile,
+    io::GraphSource,
     utilities::{GraphMsg, Pass},
 };
 
-/// For every pass: reads all graphs of the arena file from the start and sends them
+/// For every pass: reads all graphs of the source from the start and sends them
 /// downstream, tagged with the pass. Runs until the pass channel closes.
 pub fn reader_loop(
-    arena: Arc<ArenaFile>,
+    source: Arc<dyn GraphSource>,
     rx_pass: Receiver<Arc<Pass>>,
     tx_graphs: Sender<GraphMsg>,
 ) -> Result<()> {
     for pass in rx_pass {
-        let mut graphs = arena.graphs()?;
+        let mut graphs = source.graphs()?;
         let mut n = 0usize;
         while let Some(graph) = graphs
             .next_graph()
@@ -31,7 +31,7 @@ pub fn reader_loop(
                 })
                 .context("graph receiver dropped")?;
         }
-        info!("INTERVAL {}: read {} graphs", pass.idx, n);
+        info!("PASS {}: read {} graphs", pass.idx, n);
     }
     Ok(())
 }
