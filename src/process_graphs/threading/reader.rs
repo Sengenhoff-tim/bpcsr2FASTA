@@ -1,37 +1,19 @@
-use std::sync::Arc;
-
 use anyhow::{Context, Result};
-use crossbeam_channel::{Receiver, Sender};
-use tracing::info;
+use crossbeam_channel::Sender;
 
-use crate::process_graphs::{
-    io::GraphSource,
-    utilities::{GraphMsg, Pass},
-};
+use crate::process_graphs::{graph::ProteinGraph, io::GraphSource};
 
-/// For every pass: reads all graphs of the source from the start and sends them
-/// downstream, tagged with the pass. Runs until the pass channel closes.
-pub fn reader_loop(
-    source: Arc<dyn GraphSource>,
-    rx_pass: Receiver<Arc<Pass>>,
-    tx_graphs: Sender<GraphMsg>,
-) -> Result<()> {
-    for pass in rx_pass {
-        let mut graphs = source.graphs()?;
-        let mut n = 0usize;
-        while let Some(graph) = graphs
-            .next_graph()
-            .with_context(|| format!("reading graph {n}"))?
-        {
-            n += 1;
-            tx_graphs
-                .send(GraphMsg {
-                    graph,
-                    pass: Arc::clone(&pass),
-                })
-                .context("graph receiver dropped")?;
-        }
-        info!("PASS {}: read {} graphs", pass.idx, n);
+/// Reads all graphs of `source` from the start and sends them downstream. Returns the
+/// number of graphs read.
+pub fn read_graphs(source: &dyn GraphSource, tx_graphs: Sender<ProteinGraph>) -> Result<usize> {
+    let mut graphs = source.graphs()?;
+    let mut n = 0usize;
+    while let Some(graph) = graphs
+        .next_graph()
+        .with_context(|| format!("reading graph {n}"))?
+    {
+        n += 1;
+        tx_graphs.send(graph).context("dispatchers gone")?;
     }
-    Ok(())
+    Ok(n)
 }

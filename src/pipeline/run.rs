@@ -37,7 +37,7 @@ pub fn run(
     remove_dir_if_exists(&tmp)?;
 
     let sink = OutputSink::spawn(&params.outdir, params.zip, w)?;
-    let pipeline = ProcessPipeline::spawn(&params.process, graphs, &tmp, sink.sender(), w)?;
+    let mut pipeline = ProcessPipeline::new(&params.process, graphs, &tmp, sink.sender(), w)?;
 
     let groups = split_intervals(intervals, params.passes);
     let mut spilled = Vec::new();
@@ -48,7 +48,8 @@ pub fn run(
             spilled.push(pipeline.pass_dir(idx));
         }
     }
-    pipeline.shutdown()?;
+    // frees the dedup tables before the shard dedup and releases the output sender
+    drop(pipeline);
 
     if !spilled.is_empty() {
         info!("DEDUP of {} spilled passes", spilled.len());

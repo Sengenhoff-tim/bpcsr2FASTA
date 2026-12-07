@@ -1,38 +1,45 @@
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
+    thread,
 };
 
-use anyhow::{Context, Result, anyhow, ensure};
-use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+use anyhow::{Result, ensure};
+use crossbeam_channel::Sender;
+use tracing::info;
 
-use super::{PassReport, ProcessParams, sizing::Sizing, stages};
+use super::{
+    PassReport, ProcessParams,
+    sizing::Sizing,
+    stages::{self, join_all},
+};
 use crate::{
     process_graphs::{
         graph::MAX_VARIANTS,
         io::GraphSource,
-        threading::{FlushRequest, Spiller, Supervisor, WriterMsg, WriterReport},
-        utilities::{Interval, Pass, TraversalContext},
+        threading::{Spiller, Writer, read_graphs},
+        utilities::{Interval, TraversalContext},
     },
     shared::OutputBatch,
 };
 
-/// Coordinator of the long-lived traversal threads.
+/// Runs traversal passes. The threads of a pass live only for that pass; the writers'
+/// dedup tables and spill files persist between passes.
 pub struct ProcessPipeline {
     tmp_dir: PathBuf,
     max_vars: u16,
     max_cleavages: u16,
-    supervisor: Supervisor,
-    tx_pass: Sender<Arc<Pass>>,
-    /// a pass reports its index here once all its graphs are traversed
-    done_tx: Sender<usize>,
-    done_rx: Receiver<usize>,
-    txs_flush: Vec<Sender<FlushRequest>>,
-    txs_writer: Vec<Sender<WriterMsg>>,
+    jobs_per_graph: usize,
+    sizing: Sizing,
+    source: Arc<dyn GraphSource>,
+    tx_out: Sender<OutputBatch>,
+    writers: Vec<Writer>,
 }
 
 impl ProcessPipeline {
-    pub fn spawn(
+    /// Allocates the dedup tables. Dropping the pipeline frees them and releases its
+    /// output sender.
+    pub fn new(
         params: &ProcessParams,
         source: Arc<dyn GraphSource>,
         tmp_dir: &Path,
@@ -46,28 +53,18 @@ impl ProcessPipeline {
         );
         let sizing = Sizing::new(params, acc_width);
         sizing.log();
-
-        let mut supervisor = Supervisor::default();
-        let (tx_reuse, rx_reuse) = stages::batch_pool(&sizing)?;
-        let txs_writer =
-            stages::spawn_writers(&mut supervisor, &sizing, tmp_dir, &tx_out, &tx_reuse)?;
-        let (tx_jobs, txs_flush) =
-            stages::spawn_workers(&mut supervisor, &sizing, &txs_writer, &rx_reuse)?;
-        let tx_graphs =
-            stages::spawn_dispatchers(&mut supervisor, &sizing, params.jobs_per_graph, tx_jobs)?;
-        let tx_pass = stages::spawn_reader(&mut supervisor, source, tx_graphs)?;
-        let (done_tx, done_rx) = unbounded();
-
+        let writers = (0..sizing.n_writers)
+            .map(|idx| Writer::new(idx, sizing.table, tmp_dir, sizing.n_shards))
+            .collect();
         Ok(Self {
             tmp_dir: tmp_dir.to_path_buf(),
             max_vars: params.max_vars,
             max_cleavages: params.max_cleavages,
-            supervisor,
-            tx_pass,
-            done_tx,
-            done_rx,
-            txs_flush,
-            txs_writer,
+            jobs_per_graph: params.jobs_per_graph,
+            sizing,
+            source,
+            tx_out,
+            writers,
         })
     }
 
@@ -79,73 +76,43 @@ impl ProcessPipeline {
     /// Traverses all graphs against `intervals` (sorted and merged) and finishes the pass in
     /// every writer. Passes must be run with consecutive indices starting at 0, and a
     /// sequence must not match intervals of two different passes.
-    pub fn run_pass(&self, idx: usize, intervals: &[Interval]) -> Result<PassReport> {
-        self.start_pass(idx, intervals)?;
-        self.wait_traversed(idx)?;
-        self.flush_workers()?;
-        self.finish_writers()
-    }
-
-    /// Hands the reader a new pass; it re-reads all graphs for it.
-    fn start_pass(&self, idx: usize, intervals: &[Interval]) -> Result<()> {
+    ///
+    /// The coordinator reads the graphs itself. Closing the graph channel lets every
+    /// stage run dry in order: dispatchers, then workers (sending their partial batches),
+    /// then writers (draining their tables).
+    pub fn run_pass(&mut self, idx: usize, intervals: &[Interval]) -> Result<PassReport> {
         let ctx = TraversalContext {
             max_variants: self.max_vars,
             max_missed_cleavages: self.max_cleavages,
             intervals: intervals.into(),
         };
-        self.tx_pass
-            .send(Arc::new(Pass::new(idx, ctx, self.done_tx.clone())))
-            .context("reader gone")
-    }
+        let (sizing, jobs_per_graph) = (&self.sizing, self.jobs_per_graph);
+        let (source, tx_out, writers) = (&*self.source, &self.tx_out, &mut self.writers);
 
-    /// Waits until the last graph and job of the pass is dropped.
-    fn wait_traversed(&self, idx: usize) -> Result<()> {
-        let done = self.supervisor.wait(&self.done_rx)?;
-        ensure!(done == idx, "pass {done} finished while waiting for {idx}");
-        Ok(())
-    }
+        let (n_graphs, reports) = thread::scope(|s| -> Result<_> {
+            let (tx_reuse, rx_reuse) = stages::batch_pool(sizing)?;
+            let (txs_writer, writer_handles) = stages::spawn_writers(s, writers, tx_reuse, tx_out)?;
+            let (tx_jobs, worker_handles) =
+                stages::spawn_workers(s, sizing, &ctx, txs_writer, rx_reuse)?;
+            let (tx_graphs, dispatcher_handles) =
+                stages::spawn_dispatchers(s, sizing, &ctx, jobs_per_graph, tx_jobs)?;
 
-    /// Makes every worker send its partially filled batches.
-    fn flush_workers(&self) -> Result<()> {
-        let acks = self.broadcast(&self.txs_flush, |ack| ack)?;
-        for ack in &acks {
-            self.supervisor.wait(ack)?;
-        }
-        Ok(())
-    }
+            // a read error closes the graph channel as well, so the pass runs dry first
+            let read = read_graphs(source, tx_graphs);
+            let dispatched = join_all(dispatcher_handles);
+            let traversed = join_all(worker_handles);
+            let reports = join_all(writer_handles);
+            let n_graphs = read?;
+            dispatched?;
+            traversed?;
+            Ok((n_graphs, reports?))
+        })?;
 
-    /// Makes every writer drain its table; collects their reports.
-    fn finish_writers(&self) -> Result<PassReport> {
-        let acks = self.broadcast(&self.txs_writer, WriterMsg::EndPass)?;
+        info!("PASS {}: read {} graphs", idx + 1, n_graphs);
         let mut report = PassReport::default();
-        for ack in &acks {
-            report.add(self.supervisor.wait::<WriterReport>(ack)?);
+        for r in reports {
+            report.add(r);
         }
         Ok(report)
-    }
-
-    /// Sends every receiver a message carrying a fresh acknowledgement channel.
-    fn broadcast<M, A>(
-        &self,
-        txs: &[Sender<M>],
-        msg: impl Fn(Sender<A>) -> M,
-    ) -> Result<Vec<Receiver<A>>> {
-        txs.iter()
-            .map(|tx| {
-                let (ack_tx, ack_rx) = bounded(1);
-                tx.send(msg(ack_tx))
-                    .map_err(|_| anyhow!("pipeline thread gone"))?;
-                Ok(ack_rx)
-            })
-            .collect()
-    }
-
-    /// Stops all threads and returns the first error any of them reported.
-    pub fn shutdown(self) -> Result<()> {
-        // closing the inputs lets every stage run dry and exit in order
-        drop(self.tx_pass);
-        drop(self.txs_flush);
-        drop(self.txs_writer);
-        self.supervisor.join()
     }
 }

@@ -6,8 +6,10 @@ Follow-ups to the arena graph layout (`src/process_graphs/graph/protein_graph.rs
 
 - [x] ~~Outer loop per query interval~~ reverted: one pass over all intervals by default;
   `--passes N` groups the intervals into N passes of roughly equal width (`split_intervals`).
-- [x] Overlap check binary-searches the (sorted, merged) query intervals for nodes with few
-  pdb intervals, so thousands of intervals per pass stay cheap.
+- [x] Overlap check: one binary search per pdb interval over the queries still left
+  (pdbs are sorted by lower), with a `rest[0]` check first and an early exit once no query
+  is left. Measured on test6 (14k intervals): 89% of pdb checks are decided by `rest[0]`,
+  binary searches 10.9 → 1.2 per call; no measurable wall time change (~7 s either way).
 
 - [ ] **Derive weights from sequence.** Drop `mono_weight` from the node header and compute it
   from the residue codes (32-entry mass table indexed by code).
@@ -52,6 +54,34 @@ Follow-ups to the arena graph layout (`src/process_graphs/graph/protein_graph.rs
 - Backpressure from writers to workers comes from the bounded batch buffer pool: a worker
   needs an empty buffer to send a full one, so it blocks while the writers are behind.
   The writer channels themselves are unbounded; the pool size limits what is in flight.
+
+## Threading
+
+Current model: 1 reader → T dispatchers → T workers → 2T writers → output sink (+2
+compressors); 4T + 4 threads (132 at T = 32), batch pool 2T² + 2T buffers.
+
+- [x] Per-pass scoped pipeline: threads live for one pass (`std::thread::scope`), a pass
+  ends by closing the channels, writers keep their tables between passes. Replaces the
+  `Pass` drop guard, `done` channel, worker flush requests, `WriterMsg::EndPass` and the
+  `Supervisor`. Measured on test6 (32 threads, identical output): wall 7.3–8.1 s → 5.2–5.4 s,
+  user ~80 s → 47 s, sys ~65 s → 11 s; 4 passes 10.5 s → 8.7 s. Peak RSS unchanged (28 GB),
+  so the old sys time was coordination, not table page faults; most likely the per-job
+  `select!` over job + flush channels in the workers (not profiled).
+- [ ] Profile the remaining time (`perf record`, test6 and a large graph) before the items
+  below: are 11 s sys / 47 s user still dominated by channel traffic, or by traversal/dedup?
+- [x] Thread failures end the process (`stages::exit_on`: reason to stderr, then log, exit
+  code 1); `panic = "abort"` in dev/release. Unwinding a pass could deadlock: buffers
+  queued for a failed writer are lost while the other writers keep the pool open. Test:
+  `writer_failure_exits_with_the_reason` (child process, unwritable `tmp`).
+- [ ] Fold dispatchers into workers: the frontier BFS is cheap; T mostly idle threads and a
+  stage less. Workers then both produce and consume jobs, so the job queue must not be
+  able to deadlock (unbounded, or keep own jobs first).
+- [ ] Revisit 2T writers: T workers + 2T writers oversubscribe T cores, and every worker
+  holds 2T partial batches (pool grows with T²). Try T writers, measure.
+- [ ] Without `--zip`, drop the compressor threads and chunk pools (a `BufWriter` on the
+  sink thread does the same).
+- [ ] Single-pass `.bpcsr` input is parsed by one thread; watch it as a bottleneck on large
+  inputs (see conversion stage below).
 
 ## Conversion stage
 

@@ -320,3 +320,71 @@ fn max_vars_above_the_edge_format_limit_is_rejected() {
     let err = run(&p, &case.intervals, graphs).unwrap_err().to_string();
     assert!(err.contains("max_vars"), "{err}");
 }
+
+/// Set in the child process of `writer_failure_exits_with_the_reason`.
+const CHILD_DIR: &str = "PIPELINE_TEST_CHILD_DIR";
+const CHILD_SEED: &str = "PIPELINE_TEST_CHILD_SEED";
+
+/// A writer that can't spill (no write permission for `tmp`) must end the process with
+/// its reason on stderr instead of hanging the pass. The failure exits the process, so the
+/// run happens in a child: this test binary, started again for this test only.
+#[cfg(unix)]
+#[test]
+fn writer_failure_exits_with_the_reason() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+
+    let params_for = |outdir: &Path| params(outdir, false, 1, 0, 1);
+
+    if let Ok(dir) = std::env::var(CHILD_DIR) {
+        let seed: u64 = std::env::var(CHILD_SEED).unwrap().parse().unwrap();
+        let dir = Path::new(&dir);
+        let case = random_case(seed);
+        let graphs = open_graphs(&dir.join("database.bpcsr"), &dir.join("out"), false).unwrap();
+        let result = run(&params_for(&dir.join("out")), &case.intervals, graphs);
+        panic!(
+            "run returned instead of exiting: {:?}",
+            result.map(|r| r.output)
+        );
+    }
+
+    // a case that spills with the tiny tables of the child
+    let seed = (100..115)
+        .find(|&seed| run_case(&random_case(seed), false, 1, 0, 1).1.spilled)
+        .expect("no case spills");
+    let case = random_case(seed);
+
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("database.bpcsr"), write_bpcsr(&case.graphs)).unwrap();
+    // output files exist and stay writable, but `out/tmp` can't be created
+    let outdir = dir.path().join("out");
+    fs::create_dir(&outdir).unwrap();
+    for name in [PEPTIDES_FILE, METADATA_FILE, ACCESSIONS_FILE] {
+        fs::write(output_path(&outdir, name, false), b"").unwrap();
+    }
+    let set_mode = |mode| fs::set_permissions(&outdir, fs::Permissions::from_mode(mode)).unwrap();
+    set_mode(0o555);
+    if fs::create_dir(outdir.join("probe")).is_ok() {
+        set_mode(0o755);
+        eprintln!("skipped: permissions are not enforced (running as root?)");
+        return;
+    }
+
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "writer_failure_exits_with_the_reason",
+            "--exact",
+            "--nocapture",
+        ])
+        .env(CHILD_DIR, dir.path())
+        .env(CHILD_SEED, seed.to_string())
+        .output()
+        .unwrap();
+    set_mode(0o755);
+
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert_eq!(child.status.code(), Some(1), "stderr: {stderr}");
+    assert!(
+        stderr.contains("error: writer") && stderr.contains("Permission denied"),
+        "stderr: {stderr}"
+    );
+}

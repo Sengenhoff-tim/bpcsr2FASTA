@@ -1,13 +1,14 @@
-//! Long-lived traversal pipeline, run in passes (currently one pass with all intervals):
+//! Traversal pipeline, run in passes (one by default, `--passes N` for more):
 //!
 //! ```text
 //! reader ─graphs─▶ dispatchers ─jobs─▶ workers ─batches─▶ writers (dedup tables) ─▶ output / shards
 //! ```
 //!
-//! Threads are spawned once ([`stages`]). A pass ends with a barrier
-//! ([`ProcessPipeline::run_pass`]): when the last `Arc<Pass>` is dropped, every graph
-//! of the pass was traversed; workers then flush their batches, and writers finish
-//! the pass (complete entries to the output, the rest to the pass' shard files).
+//! The threads of a pass are scoped to it ([`stages`], [`ProcessPipeline::run_pass`]);
+//! the coordinator is the reader. A pass ends by closing the channels: when the reader is
+//! done, dispatchers, workers and writers run dry in that order, and the writers finish
+//! the pass (complete entries to the output, the rest to the pass' shard files). The
+//! writers' dedup tables persist between passes.
 mod pass_report;
 mod process_params;
 mod process_pipeline;

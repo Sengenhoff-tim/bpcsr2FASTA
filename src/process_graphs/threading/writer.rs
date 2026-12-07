@@ -5,44 +5,61 @@
 //! complete and go straight to the output; entries of evicting buckets are spilled as
 //! well, so the final shard dedup can merge them with their evicted copies.
 
-use std::mem;
+use std::{mem, path::Path};
 
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender};
 use tracing::info;
 
-use super::{Spiller, WriterMsg, WriterReport};
-use crate::shared::{DedupTable, MemBuffer, OutputBatch, TableStats};
+use super::Spiller;
+use crate::shared::{DedupTable, MemBuffer, OutputBatch, TableConfig, TableStats};
 
-/// Size of the output batches sent at the end of an interval.
+/// Size of the output batches sent at the end of a pass.
 const OUTPUT_BATCH_BYTES: usize = 1 << 20;
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WriterReport {
+    /// whether anything of this pass was written to shard files
+    pub spilled: bool,
+    /// peptides sent directly to the output
+    pub direct: u64,
+    pub stats: TableStats,
+}
+
+/// State of one writer, kept between passes (a writer thread lives for one pass).
 pub struct Writer {
-    pub idx: usize,
-    pub table: DedupTable,
-    pub spiller: Spiller,
-    /// returns emptied batch buffers to the workers
-    pub tx_reuse: Sender<MemBuffer>,
-    pub tx_out: Sender<OutputBatch>,
+    idx: usize,
+    table: DedupTable,
+    spiller: Spiller,
     /// table stats at the end of the previous pass
-    pub stats_before: TableStats,
+    stats_before: TableStats,
 }
 
 impl Writer {
-    pub fn run(mut self, rx: Receiver<WriterMsg>) -> Result<()> {
-        for msg in rx {
-            match msg {
-                WriterMsg::Batch(batch) => self.insert(batch)?,
-                WriterMsg::EndPass(ack) => {
-                    let report = self.finish_pass()?;
-                    ack.send(report).context("coordinator gone")?;
-                }
-            }
+    pub fn new(idx: usize, table: TableConfig, tmp_dir: &Path, n_shards: usize) -> Self {
+        Self {
+            idx,
+            spiller: Spiller::new(tmp_dir, idx, n_shards, table.acc_width),
+            table: DedupTable::new(table),
+            stats_before: TableStats::default(),
         }
-        Ok(())
     }
 
-    fn insert(&mut self, mut batch: MemBuffer) -> Result<()> {
+    /// Inserts batches until every worker is done, then finishes the pass. Emptied
+    /// buffers go back to the workers on `tx_reuse`.
+    pub fn run_pass(
+        &mut self,
+        rx: Receiver<MemBuffer>,
+        tx_reuse: Sender<MemBuffer>,
+        tx_out: &Sender<OutputBatch>,
+    ) -> Result<WriterReport> {
+        for batch in rx {
+            self.insert(batch, &tx_reuse)?;
+        }
+        self.finish_pass(tx_out)
+    }
+
+    fn insert(&mut self, mut batch: MemBuffer, tx_reuse: &Sender<MemBuffer>) -> Result<()> {
         let spiller = &mut self.spiller;
         for rec in batch.iter() {
             self.table
@@ -51,14 +68,14 @@ impl Writer {
                 })?;
         }
         batch.clear();
-        // the pool may already be closed during shutdown
-        let _ = self.tx_reuse.send(batch);
+        // the workers may all be done already
+        let _ = tx_reuse.send(batch);
         Ok(())
     }
 
     /// Drains the table: complete entries to the output, the rest to the spill files.
-    fn finish_pass(&mut self) -> Result<WriterReport> {
-        let (spiller, tx_out) = (&mut self.spiller, &self.tx_out);
+    fn finish_pass(&mut self, tx_out: &Sender<OutputBatch>) -> Result<WriterReport> {
+        let spiller = &mut self.spiller;
         let mut out = OutputBatch::default();
         let mut direct = 0u64;
         self.table.drain(|bucket, entry, evicted| {
