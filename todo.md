@@ -101,19 +101,30 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   (±0.002 Da) at m + k·15.994915 on old test6: a peptide appears only with `-vm`, for k = 1, 2.
   (Old test6 is stale: its input came from an old `sp_embl_builder` that broke 5% of the
   variant entries.)
+- [ ] **`--max_ptms`** (next; `--max_vars` stays unchanged). M oxidation alone grows little
+  (+15–29% peptides), but mods on common residues (phospho S/T/Y, deamidation N/Q) would blow
+  up like `max_vars 6` (5k: 13.5× peptides, 11× time), and the output should match the search
+  engine's max variable mods (typically 2–3).
+  - Count `VARMOD[` in `QU` while reading (min over `OR[...]`, like protgraph's
+    `_count_feature`); `recover::paths` already counts it the same way.
+  - protgraph puts VARMOD on every in-edge of a clone, so the count is a node property: store
+    it per node (min over in-edges, warn on mismatch), or per edge if the layout allows.
+  - The edge word (28 bit target | 3 bit variants | 1 bit cleave, `max_vars` ≤ 6) was laid out
+    for alignment of the in-memory blocks, not as a hard limit: revisit the split (or widen
+    the edge) instead of squeezing the PTM count in.
+  - Prune like `max_vars` in `process_edge`; CLI `--max_ptms`, `RunParams` →
+    `ProcessParams` → `TraversalContext`; `recover_metadata` gets the same option for EMITTED.
 - [ ] **protgraph limitation: adjacent Ms are never oxidized together.** `_apply_varmod`
-  clones all M nodes in one batch and links each clone only to the original neighbours, so
-  there is no clone → clone edge. DDMMMPIDLGEK and FYNMMTKTQMFIR (3 M each, two of them
-  adjacent) are not found at k = 3. Fix upstream (link clones of adjacent residues) or accept.
-- [ ] **`--max_ptms`** (decided name; `--max_vars` stays unchanged): M oxidation alone grows
-  little, but mods on common residues (phospho S/T/Y, deamidation N/Q) would blow up like
-  variants; and the output should match the search engine's max variable mods. `VC` can't
-  tell mods from variants, so count `VARMOD[` in `QU` at conversion (min over `OR[...]`, like
-  protgraph's `_count_feature`). protgraph puts VARMOD on every in-edge of a clone, so store
-  it per node (min over in-edges, warn on mismatch) and keep the full edge format.
-  The edge word (28 bit target | 3 bit variants | 1 bit cleave, `max_vars` ≤ 6) was laid out
-  for alignment of the in-memory blocks, not as a hard limit: when the PTM count is added,
-  revisit the split (or widen the edge) instead of squeezing it in.
+  (`annotate_ptms.py`) clones all M nodes in one batch and links each clone only to the
+  *original* neighbours (in-edges from the original predecessor, out-edges to the original
+  successor), so there is no clone → clone edge. In MM only one M can be oxidized; DDMMMPIDLGEK
+  and FYNMMTKTQMFIR (3 M, two adjacent) are not found at k = 3, MDPMNIWDDIITNR (Ms apart) is
+  found at k = 2. Not fixable in the reader: the paths are missing from the graph.
+  - Fix upstream: after cloning, add an edge clone(a) → clone(b) for every original edge a → b
+    where both ends were cloned (same qualifier rules as the other cloned edges).
+  - Check with `recover_metadata` on a `-vm` run: a peptide with MM should list a path with
+    `PTMS = 2` covering both.
+  - Until then such peptides are missing at those masses whatever `--max_ptms` allows.
 - [ ] Check `NPEPTERM`/`CPEPTERM` mods: they add nodes with an empty sequence. (Recovery
   already passes such nodes; the traversal treats them like any node.)
 - [ ] `recover_metadata` needs the run's queries and limits for EMITTED: write the run
