@@ -1,11 +1,10 @@
-//! Where the reader gets its graphs from: a converted `.pgarena` file or a `.bpcsr` file
-//! converted on the fly.
+//! Where the reader gets its graphs from (a `.bpcsr` file, converted on the fly).
 
 use std::sync::{RwLock, RwLockReadGuard};
 
 use anyhow::{Result, ensure};
 
-use crate::process_graphs::graph::ProteinGraph;
+use crate::{process_graphs::graph::ProteinGraph, shared::GraphIndex};
 
 /// Graphs that can be read from the start once per pass, plus their accession names.
 pub trait GraphSource: Send + Sync {
@@ -13,6 +12,8 @@ pub trait GraphSource: Send + Sync {
     fn accessions(&self) -> &AccessionNames;
     /// A fresh stream over all graphs, from the first.
     fn graphs(&self) -> Result<Box<dyn GraphStream + '_>>;
+    /// Where each graph starts in the source, once a stream has read all graphs.
+    fn graph_index(&self) -> Result<Option<GraphIndex>>;
 }
 
 /// One read over all graphs of a [`GraphSource`].

@@ -45,9 +45,40 @@ The disk of this VM (`dd`, direct I/O: reads 61 MB/s, writes 441 MB/s) bounds re
   vs ~190 MB/s). Measure both explicitly: cold (`echo 3 > /proc/sys/vm/drop_caches` as root)
   and warm (`cat database.bpcsr > /dev/null` first). Until then compare only phases that
   don't read.
-- If the disk stays the limit, the input must get smaller: see 4 (gzipped input).
+- If the disk stays the limit, the input must get smaller: see 5 (gzipped input).
 
-## 3. Variable modifications (most important feature)
+## 3. Variant counts depend on the variant order in the input (correctness)
+
+`VC` (what `--max_vars` limits) counts the VARIANT entries in an edge's `QU`. A deletion is an
+edge that skips residues (no node of its own). A variant that starts directly after it gets
+in-edges copied from the skip edge, *including its qualifiers*: 141 → W carries
+`del142 & R→W 143`, VC = 2. This is correct: the path applies both. Each path counts the
+variants it applies (deletion only 1, substitution only 1, both 2).
+
+**But protgraph processes the variants in file order and does not sort them by position**
+(`_sort_entry_features` only groups by type). If the following variant comes first in the
+file, the deletion copies only its in-edge's qualifiers: 141 → W gets `del142` only, VC = 1.
+That path applies 2 variants but is counted as 1, and the annotation lacks the substitution.
+Reproduced with P29033 (Missing 142, R→W 143) in both orders: same edges, only VC/QU of the
+combined edge differ. Deletion chains behave the same way.
+
+- Production input (`DM_Bio1_EX01387_EBI_UniProt_merged.txt`): 225 deletions directly followed
+  by a variant, all in order, 0 reversed. Not affected now, but 12,501 of 137,478 VARIANT lines
+  are out of position order elsewhere (7,030 proteins). So a sample deletion added in the wrong
+  place would be undercounted silently.
+- [ ] **`sp_embl_builder`: write the VARIANT entries of each protein sorted by start position.**
+  Fixes VC and the annotation.
+- [ ] Check in the pipeline (or at reader start): warn if a protein's VARIANT entries are not
+  sorted, since the reader can't detect it (the missing qualifier is absent from `QU` too).
+- Longest chain of adjacent variants in production: 3 (6 proteins). Full production
+  `.bpcsr` (93.5M edges): VC 0: 93,238,834; 1: 283,302; 2: 315; 3: 15; nothing higher.
+  Pathological in principle: k adjacent single deletions give O(k²) skip edges (VC up to k)
+  and 2^k paths through the region; `max_vars` bounds that only while VC is correct. With
+  reversed order the chain edges all show VC = 1, and the limit stops working there. VC ≥ 7
+  is stored as the reader's cap 7 (3-bit field) and always pruned. VAR_SEQ is not counted in VC (only `-pcsr_ftc` features, default VARIANT; the
+  `QU` string omits VAR_SEQ).
+
+## 4. Variable modifications (most important feature)
 
 protgraph builds the mods into the graph (`annotate_ptms.py`, protgraph 0.3.12):
 `-vm 'M:15.994915'` clones every M node with its edges; the clone's `MW` includes the delta
@@ -56,22 +87,41 @@ cloning. pdbs are computed over the whole graph (clones included, no limit on mo
 stay a valid superset. The reader therefore must not add mods itself (they would count
 twice). The production `.bpcsr` was built without `-fm`/`-vm`.
 
-- [x] **Verified on test6** (10 Dec; input `test3_merged.txt.gz`, 105 entries Biopython
-  can't parse removed, 20,789 graphs; `-ft NONE`, trypsin, 3 miscleavages, pdb 32):
-  `-vm 'M:15.994915'` grows the `.bpcsr` 735 → 1,115 MB (+52%); reader with `queries.csv`:
-  1,453,476 → 1,461,935 peptides, 2.7 → 4.7 s. Narrow windows (±0.002 Da) at m + k·15.994915:
-  the peptide appears only with `-vm`, for k = 1, 2 in all 5 peptides tested.
+- [x] **Verified** (10 Dec) on the first 1k / 5k entries of the production input
+  (`DM_Bio1_EX01387_EBI_UniProt_merged.txt`), production protgraph flags and reader
+  parameters, production queries, with vs without `-vm 'M:15.994915'`:
+
+  | | `.bpcsr` | peptides | reader |
+  |---|---|---|---|
+  | 1k | 301 → 308 MB (+2.4%) | 9.17M → 10.54M (+15%) | 2.0 → 2.7 s |
+  | 5k | 1,466 → 1,501 MB (+2.4%) | 52.2M → 67.0M (+29%) | 6.4 → 6.9 s |
+
+  Every peptide of the run without `-vm` is also in the `-vm` output. With full digestion,
+  `-vm` barely grows the input (trypsin + merging on old test6: +52%). Narrow windows
+  (±0.002 Da) at m + k·15.994915 on old test6: a peptide appears only with `-vm`, for k = 1, 2.
+  (Old test6 is stale: its input came from an old `sp_embl_builder` that broke 5% of the
+  variant entries.)
 - [ ] **protgraph limitation: adjacent Ms are never oxidized together.** `_apply_varmod`
   clones all M nodes in one batch and links each clone only to the original neighbours, so
   there is no clone → clone edge. DDMMMPIDLGEK and FYNMMTKTQMFIR (3 M each, two of them
   adjacent) are not found at k = 3. Fix upstream (link clones of adjacent residues) or accept.
-- [ ] **`--max_mods`**: without it every mod combination is enumerated. `VC` can't tell mods
-  from variants (one u8 for all `-pcsr_ftc` features), so count `VARMOD[` per edge from `QU`
-  at conversion (min over `OR[...]`, like protgraph's `_count_feature`) into its own edge
-  field and prune like `max_vars`.
-- [ ] Check `NPEPTERM`/`CPEPTERM` mods: they add nodes with an empty sequence.
+- [ ] **`--max_ptms`** (decided name; `--max_vars` stays unchanged): M oxidation alone grows
+  little, but mods on common residues (phospho S/T/Y, deamidation N/Q) would blow up like
+  variants; and the output should match the search engine's max variable mods. `VC` can't
+  tell mods from variants, so count `VARMOD[` in `QU` at conversion (min over `OR[...]`, like
+  protgraph's `_count_feature`). protgraph puts VARMOD on every in-edge of a clone, so store
+  it per node (min over in-edges, warn on mismatch) and keep the full edge format.
+  The edge word (28 bit target | 3 bit variants | 1 bit cleave, `max_vars` ≤ 6) was laid out
+  for alignment of the in-memory blocks, not as a hard limit: when the PTM count is added,
+  revisit the split (or widen the edge) instead of squeezing it in.
+- [ ] Check `NPEPTERM`/`CPEPTERM` mods: they add nodes with an empty sequence. (Recovery
+  already passes such nodes; the traversal treats them like any node.)
+- [ ] `recover_metadata` needs the run's queries and limits for EMITTED: write the run
+  parameters into the outdir so it can read them itself.
+- [ ] `SPOS` is unknown when a path starts on a variant node (protgraph sets no `PO` there);
+  could be derived from the edge qualifier's location.
 
-## 4. Gzipped `.bpcsr` input (only where reading is disk-bound, as on this VM)
+## 5. Gzipped `.bpcsr` input (only where reading is disk-bound, as on this VM)
 
 - [ ] Less to read; one decompression thread delivers several hundred MB/s.
 
@@ -83,9 +133,6 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
 - [ ] Revisit 2T writers: writers use ~8 CPU-s each (formatting included); fewer writers
   mainly shrink the batch pool (2T² + 2T buffers). Measure together with the dispatcher
   change.
-- [ ] Optional full arena validation on load (block headers and edge targets point at block
-  starts), so a corrupt `.pgarena` errors instead of panicking. Matters only if arenas get
-  shared.
 
 ## Unimportant (parked)
 
@@ -94,18 +141,30 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   - bin width `2^k` units (1e-9 Da), `k` derived from user max and bin type → quantize by shift.
   - node intervals rounded outwards (lo floor, hi ceil), shifted query bounds rounded outwards
     per step → binned check is a superset of the exact one.
-  - drop intervals with `lo > max` at conversion time, clamp `hi` (also removes the
+  - drop intervals with `lo > max` when reading, clamp `hi` (also removes the
     `i64::MAX` sentinel).
   - **exact final check** at the terminal node: accumulated exact weight vs query interval.
   - generic `B: Bin` so u16/u32 are monomorphized.
-  - conversion then depends on max weight → store `k` / bin type in the `.pgarena` header and
-    reject mismatching runs.
-- [ ] Parallel `.bpcsr` parsing / parallel conversion: the parser is not CPU-bound (reader
-  ~30% busy), and production runs a single pass without conversion.
+  - Fewer bytes to read only if protgraph exports binned pdbs (the pdbs are ~90% of the
+    `.bpcsr`; u16 pairs would cut the file to about a third), but the bin width then depends
+    on the run's upper bound. A protgraph topic.
+- [ ] Parallel `.bpcsr` parsing: the parser is not CPU-bound (reader ~30% busy).
 - [ ] Oversized tables on small runs: test6 takes 2.4 s with 1 GB of tables vs ~3.9 s with
   40 GB (freeing at exit). Only test-size runs pay this.
 
 ## Done
+
+- [x] **Recoverable construction info** (10 Dec): every run writes `graphs.idx` (offset of each
+  graph in the `.bpcsr`, 12 B per graph); `recover_metadata` reads the graphs of selected
+  peptides again and lists each path that spells them (isoform accession, positions, missed
+  cleavages, VC, VARMOD count, mass, emitted, qualifiers), as the original implementation
+  (`1f8b98a`, `metadata.rs`) wrote per peptide. Metadata ids checked: `pg|s:c` owns the ids
+  at byte `1 + 4·s` (contiguous on the 1k output, and in `read_output` of the tests).
+
+- [x] **`.pgarena` removed** (10 Dec): every pass reads the `.bpcsr` directly. On the 5k
+  partition the arena was the same size (1,453 vs 1,466 MB; the pdbs dominate both), one pass
+  took the same time from either (5.7–6.5 s vs 5.9–6.1 s, warm cache), and conversion cost an
+  extra full read + write. Gone: `process_graphs/io/arena_io`, `graph_conversion.rs`.
 
 - [x] Parallel `--zip`: each sender gzips its formatted batch (fasta and metadata) as a gzip
   member of its own (`OutputSender::format`); the file threads only write. test6 with `-z`
@@ -123,7 +182,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   102 s → 81 s; then the copy (92% `memcpy`, ~520 MB/s on one core) → parallel output, drain
   76 s, output thread 0.7 CPU-s, disk-bound. Chunk pools of the file threads removed.
 - [x] `ReadAhead` (`shared/read_ahead.rs`): a thread reads the input in 4 MiB blocks (4 ahead)
-  while the parser works, for `.bpcsr` and `.pgarena`; replaces the 8 KiB `BufReader`.
+  while the parser works; replaces the 8 KiB `BufReader`.
   Together with the kernel read-ahead (4 MiB): reading 154 s → 86 s.
 - [x] Pass timing at `--log_level debug`: `PASS timing` (graphs read, traversal done, writers
   done) and per writer drain time and time waiting for the output.

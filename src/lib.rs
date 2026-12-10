@@ -5,6 +5,7 @@ pub mod deduplicate_output;
 pub mod parameters;
 pub mod pipeline;
 pub mod process_graphs;
+pub mod recover;
 pub mod shared;
 
 #[cfg(test)]

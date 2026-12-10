@@ -8,7 +8,7 @@ This tool processes protein graphs against mass range queries to identify matchi
 
 | Argument | Short | Long | Description |
 |----------|-------|------|-------------|
-| Graph file | `-g` | `--graphs` | Path to ProtGraph `.bpcsr` protein graph file (or a converted `.pgarena`) |
+| Graph file | `-g` | `--graphs` | Path to ProtGraph `.bpcsr` protein graph file |
 | Query file | `-q` | `--queries` | CSV file with mass ranges (format: `lower,upper` in Da, one per line) |
 | Output directory | `-o` | `--outdir` | Directory for results |
 
@@ -41,11 +41,10 @@ Queue depths and buffer sizes are derived from `--avail_processors` and `--avail
    roughly equal total width (intervals are never cut, so there may be fewer groups).
    Groups are disjoint and a peptide's mass follows from its sequence, so each peptide
    belongs to exactly one pass and deduplicating per pass is global.
-2. **Conversion**: with several passes, the `.bpcsr` input is converted once into
-   `<outdir>/graphs.pgarena` (one memory block per graph node, global accession table),
-   which every pass reads. With a single pass no file is written: the `.bpcsr` is scanned
-   once for its accessions and then converted on the fly during traversal. Passing a
-   `.pgarena` file as `-g` always uses it as-is.
+2. **Reading**: every pass reads the `.bpcsr` and lays each graph out in memory (one block
+   per node) while the previous graphs are traversed; accession names are learned on the
+   way. Nothing is converted to disk: a converted copy would be about as large (the pdb
+   intervals dominate) and parsing is not the limit.
 3. **Traversal**: per pass, all graphs are traversed against the pass's intervals. Results
    are deduplicated in memory by sequence; when memory runs out, entries are spilled to
    `<outdir>/tmp`. Complete results are written to the output right away.
@@ -60,10 +59,35 @@ Queue depths and buffer sizes are derived from `--avail_processors` and `--avail
 | `peptides.fasta` | `>pg|{start}:{count - 1}` and the sequence, 60 residues per line |
 | `metadata.bin` | first byte: id width, always 4; then the accession ids of all peptides in fasta order, u32 little endian each. Peptide ids `start .. start + count` belong to the header |
 | `accessions.csv` | `id,accession` |
+| `graphs.idx` | byte offset of every graph in the input `.bpcsr` (plus its path and size), for `recover_metadata`; never compressed |
 
-With `-z`, all three are gzip compressed. `peptides.fasta.gz` and `metadata.bin.gz` are
+With `-z`, the first three are gzip compressed. `peptides.fasta.gz` and `metadata.bin.gz` are
 compressed in parallel as one gzip member per output batch; `gunzip`, `zcat` and
 multi-member decoders (Python's `gzip`, Rust's `MultiGzDecoder`) read them whole. Each accession is listed at most once per peptide.
+
+### Recovering how peptides were built
+
+The output keeps only sequences and accession ids. `recover_metadata` reads the graphs of
+selected peptides again (via `graphs.idx`, so the input `.bpcsr` must still exist, same size)
+and lists every path that spells each peptide:
+
+```
+recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -v 3 -c 30 -l 500 -u 5000]
+```
+
+| Column | Content |
+|--------|---------|
+| `ID` | header id `s` of `>pg|s:c` (`--ids`, or `--ids_file` with one per line) |
+| `ACC` | accession of the isoform the path runs through |
+| `SPOS`, `EPOS` | first and last residue position (isoform position if set; `?` for variant nodes, which have none) |
+| `MSSCLVG`, `VARS` | missed cleavages and variant count, counted like the run |
+| `PTMS` | variable modifications (`VARMOD` qualifiers, protgraph `-vm`) |
+| `MASS` | Da |
+| `EMITTED` | whether the run emits this path; needs the run's `-q` and limits, empty without `-q` |
+| `QUALIFIERS` | non-empty qualifiers of the path's edges, `|`-separated |
+
+A peptide can come from several paths (e.g. with and without a modification, or from the
+reference and a variant); each is one row. `-g` gives the `.bpcsr` if it moved.
 
 ### Minimal Example
 ```
@@ -84,7 +108,7 @@ lower,upper
 
 ### Full Example
 
-Processes with 5 variants per peptide, 2 missed cleavages, mass range clamped to 500–5000 Da, parallelized across 16 CPUs with 32 GB RAM and larger dedup buckets, compressed output. A run with `--passes` above 1 writes `./output/graphs.pgarena`; later runs on the same graphs can pass it as `-g` to skip the conversion.
+Processes with 5 variants per peptide, 2 missed cleavages, mass range clamped to 500–5000 Da, parallelized across 16 CPUs with 32 GB RAM and larger dedup buckets, compressed output.
 
 ```
 bpcsr_to_fasta \

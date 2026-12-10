@@ -1,0 +1,132 @@
+//! Finds the paths of a graph that spell a peptide and describes how each was built.
+
+use super::full_graph::{FullGraph, NO_POSITION};
+use crate::process_graphs::utilities::Interval;
+
+/// Marker of a variable modification in a qualifier string (protgraph `-vm`).
+const VARMOD: &str = "VARMOD[";
+
+/// How one path builds the peptide. Counts follow the reader's traversal: over all edges of
+/// the path, from the root to the terminal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Construction {
+    /// accession of the isoform the path runs through (`AC[max IS]`)
+    pub accession: String,
+    /// position of the first and last residue (isoform position if set), 1-based
+    pub start: Option<u32>,
+    pub end: Option<u32>,
+    pub missed_cleavages: u32,
+    /// VC sum (what `--max_vars` limits)
+    pub variants: u32,
+    /// VARMOD qualifiers
+    pub ptms: u32,
+    /// 1e-9 Da
+    pub mass: i64,
+    /// non-empty qualifiers of the path's edges, in path order
+    pub qualifiers: Vec<String>,
+}
+
+/// Run limits to tell which paths the run itself would have emitted.
+pub struct Limits<'a> {
+    pub max_vars: u32,
+    pub max_missed_cleavages: u32,
+    /// sorted and merged query intervals (1e-9 Da)
+    pub intervals: &'a [Interval],
+}
+
+impl Construction {
+    pub fn emitted(&self, limits: &Limits) -> bool {
+        self.variants <= limits.max_vars
+            && self.missed_cleavages <= limits.max_missed_cleavages
+            && limits
+                .intervals
+                .iter()
+                .any(|iv| iv.lower <= self.mass && self.mass <= iv.upper)
+    }
+}
+
+/// Every path from the root to the terminal whose residues spell `peptide`, as edge lists.
+pub fn find_paths(g: &FullGraph, peptide: &[u8]) -> Vec<Vec<usize>> {
+    let mut out = Vec::new();
+    if !peptide.is_empty() {
+        dfs(g, peptide, 0, 0, &mut Vec::new(), &mut out);
+    }
+    out
+}
+
+fn dfs(
+    g: &FullGraph,
+    peptide: &[u8],
+    node: usize,
+    matched: usize,
+    path: &mut Vec<usize>,
+    out: &mut Vec<Vec<usize>>,
+) {
+    for e in g.edges_of(node) {
+        let target = g.targets[e] as usize;
+        path.push(e);
+        if target == g.terminal() {
+            if matched == peptide.len() {
+                out.push(path.clone());
+            }
+        } else {
+            // nodes without residues (e.g. terminal modifications) match nothing and pass
+            let residues = g.residues(target);
+            if peptide[matched..].starts_with(residues) {
+                dfs(g, peptide, target, matched + residues.len(), path, out);
+            }
+        }
+        path.pop();
+    }
+}
+
+/// Describes the path given by `edges` (from [`find_paths`]).
+pub fn describe(g: &FullGraph, edges: &[usize]) -> Construction {
+    let mut c = Construction {
+        accession: String::new(),
+        start: None,
+        end: None,
+        missed_cleavages: 0,
+        variants: 0,
+        ptms: 0,
+        mass: 0,
+        qualifiers: Vec::new(),
+    };
+    let mut iso = 0u8;
+    let mut first = None;
+    let mut last = None;
+    for &e in edges {
+        let target = g.targets[e] as usize;
+        c.mass += g.mono_weight[target];
+        c.missed_cleavages += g.cleaved[e] as u32;
+        c.variants += g.var_count[e] as u32;
+        let q = &g.qualifiers[e];
+        if !q.is_empty() {
+            c.ptms += q.matches(VARMOD).count() as u32;
+            c.qualifiers.push(q.clone());
+        }
+        if !g.residues(target).is_empty() {
+            iso = iso.max(g.iso_index[target]);
+            first.get_or_insert(target);
+            last = Some(target);
+        }
+    }
+    // isoform position where the node has one, else the canonical one
+    let pos = |n: usize| {
+        let p = if g.iso_position[n] != NO_POSITION {
+            g.iso_position[n]
+        } else {
+            g.position[n]
+        };
+        (p != NO_POSITION).then_some(p as u32)
+    };
+    c.start = first.and_then(pos);
+    c.end = last.and_then(|n| pos(n).map(|p| p + g.residues(n).len() as u32 - 1));
+    c.accession = g
+        .accessions
+        .get(iso as usize)
+        .or(g.accessions.first())
+        .cloned()
+        .unwrap_or_default();
+    c
+}

@@ -9,48 +9,58 @@ use super::{
     AccessionTable,
     binary_read::{read_bytes, read_cstring_into, read_i64_vec, skip_bytes},
     bpcsr_sections::{read_edge_ends, read_pdbs, read_sequences, read_targets},
+    counting_reader::CountingReader,
 };
-use crate::process_graphs::graph::{ProteinGraph, RawEdge, RawNode};
+use crate::{
+    process_graphs::graph::{ProteinGraph, RawEdge, RawNode},
+    shared::GraphLocation,
+};
 
-/// Reads the graphs of a .bpcsr stream one after another, interning their accessions.
+/// Reads the graphs of a .bpcsr stream one after another, interning their accessions and
+/// recording where each graph starts.
 pub struct BpcsrGraphs<R> {
-    reader: R,
+    reader: CountingReader<R>,
     accessions: AccessionTable,
-    n: usize,
+    locations: Vec<GraphLocation>,
 }
 
 impl<R: BufRead> BpcsrGraphs<R> {
     pub fn new(reader: R) -> Self {
         Self {
-            reader,
+            reader: CountingReader::new(reader),
             accessions: AccessionTable::default(),
-            n: 0,
+            locations: Vec::new(),
         }
     }
 
     /// The next graph, `None` at the end of the input.
     pub fn next_graph(&mut self) -> Result<Option<ProteinGraph>> {
+        let offset = self.reader.position();
         let Some(num_acc) = read_accession_count(&mut self.reader)? else {
             return Ok(None);
         };
         let graph = read_single_graph(num_acc, &mut self.reader, &mut self.accessions)
-            .with_context(|| format!("converting graph {}", self.n))?;
-        self.n += 1;
+            .with_context(|| format!("converting graph {}", self.count()))?;
+        self.locations.push(GraphLocation {
+            acc_id: graph.acc_id(),
+            offset,
+        });
         Ok(Some(graph))
     }
 
     /// Number of graphs read so far.
     pub fn count(&self) -> usize {
-        self.n
+        self.locations.len()
+    }
+
+    /// Where each graph read so far starts in the input, in reading order.
+    pub fn take_locations(&mut self) -> Vec<GraphLocation> {
+        std::mem::take(&mut self.locations)
     }
 
     /// Accession names interned so far, by id.
     pub fn accession_names(&self) -> &[String] {
         self.accessions.names()
-    }
-
-    pub fn into_accessions(self) -> AccessionTable {
-        self.accessions
     }
 }
 

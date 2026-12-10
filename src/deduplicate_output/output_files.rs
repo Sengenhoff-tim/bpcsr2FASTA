@@ -5,6 +5,8 @@
 //!   ids of all peptides in fasta order, u32 little endian each. Peptide `k` owns the ids
 //!   `start..start + count` of its header.
 //! - `accessions.csv`: `id,accession`
+//! - `graphs.idx`: byte offset of every graph in the input `.bpcsr` (see
+//!   `shared::graph_index`), never compressed
 //!
 //! With `zip`, every file is gzip compressed (`.gz` appended). `peptides.fasta.gz` and
 //! `metadata.bin.gz` consist of one gzip member per output batch (see `output_sink`);

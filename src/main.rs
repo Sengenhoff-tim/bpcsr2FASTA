@@ -27,13 +27,7 @@ fn main() -> Result<()> {
     })?;
     let params = RunParams::from_cli(&config.cli);
 
-    // several passes read the graphs several times: convert a .bpcsr once into arena
-    // layout; a single pass parses it on the fly (an arena input is always used as-is)
-    let graphs = open_graphs(
-        &config.cli.graph_input_path,
-        &params.outdir,
-        params.passes > 1,
-    )?;
+    let graphs = open_graphs(&config.cli.graph_input_path)?;
 
     info!(
         "PROCESSING {} intervals in up to {} passes",

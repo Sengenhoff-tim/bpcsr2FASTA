@@ -1,8 +1,13 @@
-//! End to end: .bpcsr → graph source (streamed for one pass, converted for several) →
-//! traversal and dedup per pass → output files, compared against the naive reference
-//! traversal.
+//! End to end: .bpcsr → graph source (parsed again in every pass) → traversal and dedup
+//! per pass → output files, compared against the naive reference traversal; and recovery
+//! of the peptides' construction from the output (`recover`).
 
-use std::{collections::HashMap, fs, io::Read, path::Path};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs,
+    io::Read,
+    path::Path,
+};
 
 use flate2::read::MultiGzDecoder;
 use rand::{RngExt, SeedableRng, rngs::StdRng};
@@ -18,7 +23,8 @@ use bpcsr_to_fasta::{
         ProcessParams,
         utilities::{Interval, IntervalVecExt},
     },
-    shared::{ACC_BYTES, decode_accs},
+    recover::{Limits, recover},
+    shared::{ACC_BYTES, GRAPH_INDEX_FILE, decode_accs},
 };
 use common::fixture::{TestGraph, make_consistent, random_graph, reference_peptides, write_bpcsr};
 
@@ -186,7 +192,7 @@ fn run_case(
     run_case_passes(case, zip, threads, table_budget, bucket_size, 1)
 }
 
-/// Runs `case` like `main`: a .bpcsr is converted to an arena file only for several passes.
+/// Runs `case` like `main`, in up to `passes` passes over the .bpcsr.
 fn run_case_passes(
     case: &Case,
     zip: bool,
@@ -201,15 +207,10 @@ fn run_case_passes(
     let outdir = dir.path().join("out");
     let mut p = params(&outdir, zip, threads, table_budget, bucket_size);
     p.passes = passes;
-    let graphs = open_graphs(&input, &outdir, passes > 1).unwrap();
+    let graphs = open_graphs(&input).unwrap();
 
     let report = run(&p, &case.intervals, graphs).unwrap();
     assert!(!outdir.join("tmp").exists(), "tmp dir left behind");
-    assert_eq!(
-        outdir.join("graphs.pgarena").exists(),
-        passes > 1,
-        "arena file must be written exactly for several passes"
-    );
     assert!(report.passes <= passes.min(case.intervals.len()));
     (read_output(&outdir, zip), report)
 }
@@ -314,7 +315,7 @@ fn max_vars_above_the_edge_format_limit_is_rejected() {
     let input = dir.path().join("database.bpcsr");
     fs::write(&input, write_bpcsr(&case.graphs)).unwrap();
     let outdir = dir.path().join("out");
-    let graphs = open_graphs(&input, &outdir, false).unwrap();
+    let graphs = open_graphs(&input).unwrap();
 
     let mut p = params(&outdir, false, 1, 1 << 20, 4);
     p.process.max_vars = 7;
@@ -340,7 +341,7 @@ fn writer_failure_exits_with_the_reason() {
         let seed: u64 = std::env::var(CHILD_SEED).unwrap().parse().unwrap();
         let dir = Path::new(&dir);
         let case = random_case(seed);
-        let graphs = open_graphs(&dir.join("database.bpcsr"), &dir.join("out"), false).unwrap();
+        let graphs = open_graphs(&dir.join("database.bpcsr")).unwrap();
         let result = run(&params_for(&dir.join("out")), &case.intervals, graphs);
         panic!(
             "run returned instead of exiting: {:?}",
@@ -388,4 +389,93 @@ fn writer_failure_exits_with_the_reason() {
         stderr.contains("error: writer") && stderr.contains("Permission denied"),
         "stderr: {stderr}"
     );
+}
+
+/// Every output peptide is recovered from `graphs.idx` and the input: the paths the run
+/// emits (within the limits, mass in a query) spell it, and their accessions are exactly
+/// the peptide's accessions in the output. Plain and zipped output, one and several passes.
+#[test]
+fn recovery_explains_every_output_peptide() {
+    let mut checked = 0;
+    for seed in 300..308 {
+        let case = multi_pass_case(seed);
+        let zip = seed % 2 == 0;
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("database.bpcsr");
+        fs::write(&input, write_bpcsr(&case.graphs)).unwrap();
+        let outdir = dir.path().join("out");
+        let mut p = params(&outdir, zip, 2, 64 << 20, 8);
+        p.passes = 1 + seed as usize % 3;
+        run(&p, &case.intervals, open_graphs(&input).unwrap()).unwrap();
+        assert!(outdir.join(GRAPH_INDEX_FILE).exists());
+
+        // header ids and output accessions straight from the files
+        let fasta = String::from_utf8(read_file(&output_path(&outdir, PEPTIDES_FILE, zip), zip))
+            .unwrap();
+        let output = read_output(&outdir, zip);
+        let ids: BTreeSet<u64> = fasta
+            .lines()
+            .filter_map(|l| l.strip_prefix(">pg|"))
+            .map(|h| h.split_once(':').unwrap().0.parse().unwrap())
+            .collect();
+        if ids.is_empty() {
+            continue;
+        }
+
+        let recovery = recover(&outdir, &ids, None).unwrap();
+        assert!(recovery.unexplained.is_empty(), "seed {seed}");
+        let limits = Limits {
+            max_vars: MAX_VARS as u32,
+            max_missed_cleavages: 2,
+            intervals: &case.intervals,
+        };
+        // emitted accessions per peptide id, in id order = fasta order
+        let mut emitted: std::collections::BTreeMap<u64, BTreeSet<String>> = Default::default();
+        for row in &recovery.rows {
+            if row.construction.emitted(&limits) {
+                emitted
+                    .entry(row.peptide)
+                    .or_default()
+                    .insert(row.construction.accession.clone());
+            }
+        }
+        // `read_output` sorts by sequence; pair ids with sequences from the fasta order
+        let mut by_seq: HashMap<String, Vec<String>> = output.into_iter().collect();
+        for (record, id) in fasta.split('>').skip(1).zip(&ids) {
+            let seq: String = record.lines().skip(1).collect();
+            let accs: Vec<String> = emitted[id].iter().cloned().collect();
+            assert_eq!(by_seq.remove(&seq).unwrap(), accs, "seed {seed}, peptide {id}");
+            checked += 1;
+        }
+        assert!(by_seq.is_empty());
+    }
+    assert!(checked > 50, "too few peptides checked ({checked})");
+}
+
+/// The index refers to the input by path and size: a moved input can be given instead, a
+/// changed one is refused.
+#[test]
+fn recovery_checks_the_input_it_reads() {
+    let case = multi_pass_case(301);
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("database.bpcsr");
+    let bytes = write_bpcsr(&case.graphs);
+    fs::write(&input, &bytes).unwrap();
+    let outdir = dir.path().join("out");
+    let p = params(&outdir, false, 1, 64 << 20, 8);
+    run(&p, &case.intervals, open_graphs(&input).unwrap()).unwrap();
+    let ids = BTreeSet::from([0]);
+
+    let moved = dir.path().join("moved.bpcsr");
+    fs::rename(&input, &moved).unwrap();
+    assert!(recover(&outdir, &ids, None).is_err(), "recorded input is gone");
+    assert!(recover(&outdir, &ids, Some(&moved)).is_ok());
+
+    fs::write(&moved, &bytes[..bytes.len() - 1]).unwrap();
+    let err = recover(&outdir, &ids, Some(&moved)).unwrap_err().to_string();
+    assert!(err.contains("not the input"), "{err}");
+
+    // an id that is no header id
+    fs::write(&moved, &bytes).unwrap();
+    assert!(recover(&outdir, &BTreeSet::from([u64::MAX]), Some(&moved)).is_err());
 }

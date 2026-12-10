@@ -4,8 +4,6 @@
 //! Nodes are addressed by the word offset of their block. The root is always at
 //! offset 0.
 
-use anyhow::{Result, ensure};
-
 use super::Node;
 
 pub const ROOT: u32 = 0;
@@ -18,20 +16,6 @@ pub struct ProteinGraph {
 }
 
 impl ProteinGraph {
-    /// Reassembles a graph from its serialized parts.
-    pub fn from_parts(acc_id: u32, arena: Box<[u64]>, terminal: u32) -> Result<Self> {
-        ensure!(
-            (terminal as usize) < arena.len(),
-            "terminal offset {terminal} outside arena of {} words",
-            arena.len()
-        );
-        Ok(Self {
-            acc_id,
-            arena,
-            terminal,
-        })
-    }
-
     pub fn acc_id(&self) -> u32 {
         self.acc_id
     }

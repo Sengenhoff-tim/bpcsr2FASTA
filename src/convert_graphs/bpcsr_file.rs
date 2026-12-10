@@ -1,12 +1,15 @@
-//! A `.bpcsr` file used as graph source without writing a `.pgarena`: every pass parses
-//! the graphs again. Worth it when the graphs are read only once.
+//! A `.bpcsr` file as graph source: every pass parses the graphs again. A converted copy
+//! would not pay off: it is about as large as the `.bpcsr` (the pdbs dominate both), and
+//! parsing is not the limit.
 
 use std::{
     fs::File,
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
 };
 
 use anyhow::{Context, Result};
+use tracing::info;
 
 use super::bpcsr_reader::BpcsrGraphs;
 use crate::{
@@ -14,13 +17,21 @@ use crate::{
         graph::ProteinGraph,
         io::{AccessionNames, GraphSource, GraphStream},
     },
-    shared::ReadAhead,
+    shared::{GraphIndex, GraphLocation, ReadAhead},
 };
+
+/// Opens the graphs of the `.bpcsr` at `input` for traversal.
+pub fn open_graphs(input: &Path) -> Result<Arc<dyn GraphSource>> {
+    info!("INPUT {}", input.display());
+    Ok(Arc::new(BpcsrFile::open(input)?))
+}
 
 #[derive(Debug)]
 pub struct BpcsrFile {
     path: PathBuf,
     accessions: AccessionNames,
+    /// graph starts, from the first pass that read the whole file
+    locations: OnceLock<Vec<GraphLocation>>,
 }
 
 impl BpcsrFile {
@@ -30,6 +41,7 @@ impl BpcsrFile {
         Ok(Self {
             path: path.to_path_buf(),
             accessions: AccessionNames::default(),
+            locations: OnceLock::new(),
         })
     }
 }
@@ -45,13 +57,22 @@ impl GraphSource for BpcsrFile {
         Ok(Box::new(BpcsrStream {
             graphs: BpcsrGraphs::new(ReadAhead::new(file)?),
             accessions: &self.accessions,
+            locations: &self.locations,
         }))
+    }
+
+    fn graph_index(&self) -> Result<Option<GraphIndex>> {
+        self.locations
+            .get()
+            .map(|l| GraphIndex::new(&self.path, l.clone()))
+            .transpose()
     }
 }
 
 struct BpcsrStream<'a> {
     graphs: BpcsrGraphs<ReadAhead>,
     accessions: &'a AccessionNames,
+    locations: &'a OnceLock<Vec<GraphLocation>>,
 }
 
 impl GraphStream for BpcsrStream<'_> {
@@ -64,6 +85,9 @@ impl GraphStream for BpcsrStream<'_> {
             self.accessions
                 .learn(id, &self.graphs.accession_names()[id as usize])
                 .with_context(|| format!("graph {}", self.graphs.count() - 1))?;
+        } else {
+            // every pass sees the same graphs at the same offsets; keep the first
+            let _ = self.locations.set(self.graphs.take_locations());
         }
         Ok(graph)
     }

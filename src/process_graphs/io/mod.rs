@@ -1,5 +1,4 @@
-/// (de)serialization of converted graphs
-pub mod arena_io;
+/// graph sources and spill file writing
 pub mod bin_writer;
 mod graph_source;
 

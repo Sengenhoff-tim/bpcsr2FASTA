@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use anyhow::Result;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use super::{RunParams, RunReport};
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
         io::GraphSource,
         utilities::{Interval, split_intervals},
     },
+    shared::GRAPH_INDEX_FILE,
 };
 
 /// Traverses `graphs` against all `intervals` (sorted and merged) and writes the
@@ -45,6 +46,11 @@ pub fn run(
     let accessions = graphs.accessions().known();
     info!("{} accessions", accessions.len());
     write_accessions(&params.outdir, &accessions, params.zip)?;
+    // lets `recover_metadata` read single graphs again later
+    match graphs.graph_index()? {
+        Some(index) => index.write(&params.outdir.join(GRAPH_INDEX_FILE))?,
+        None => warn!("no graph index: the graphs were not read to the end"),
+    }
 
     if !spilled.is_empty() {
         info!("DEDUP of {} spilled passes", spilled.len());

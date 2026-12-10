@@ -1,4 +1,4 @@
-//! .bpcsr reading, accession interning, `.pgarena` (de)serialization and the conversion stage.
+//! .bpcsr reading, accession interning and the graph source.
 
 use std::{fs, io::Cursor};
 
@@ -8,16 +8,10 @@ use tempfile::tempdir;
 use super::fixture::{random_graph, write_bpcsr};
 use crate::{
     convert_graphs::{
-        BpcsrFile, convert_graphs, open_graphs, prepare_graphs,
+        BpcsrFile, open_graphs,
         {AccessionTable, bpcsr_reader::read_single_graph},
     },
-    process_graphs::{
-        graph::ProteinGraph,
-        io::{
-            GraphSource,
-            arena_io::{ArenaFile, ArenaWriter, MAGIC, is_arena_file, read_graph, write_graph},
-        },
-    },
+    process_graphs::{graph::ProteinGraph, io::GraphSource},
 };
 
 /// Reads every graph of an in-memory .bpcsr with the production reader.
@@ -118,131 +112,6 @@ fn reader_rejects_bad_input() {
     assert!(read_all(&bytes[..bytes.len() - 3]).is_err());
 }
 
-#[test]
-fn graph_record_roundtrip() {
-    let mut rng = StdRng::seed_from_u64(3);
-    let (graphs, _) = read_all(&write_bpcsr(&[
-        random_graph(&mut rng, 30, 4),
-        random_graph(&mut rng, 2, 1),
-        random_graph(&mut rng, 50, 2),
-    ]))
-    .unwrap();
-
-    let mut buf = Vec::new();
-    let mut scratch = Vec::new();
-    for g in &graphs {
-        write_graph(&mut buf, g, &mut scratch).unwrap();
-    }
-
-    let mut cur = Cursor::new(&buf[..]);
-    for g in &graphs {
-        assert!(same(g, &read_graph(&mut cur).unwrap().unwrap()));
-    }
-    assert!(read_graph(&mut cur).unwrap().is_none());
-
-    // truncated
-    let mut cur = Cursor::new(&buf[..buf.len() - 1]);
-    let results: Vec<_> = (0..graphs.len())
-        .map(|_| read_graph(&mut cur).is_ok())
-        .collect();
-    assert_eq!(results.last(), Some(&false));
-}
-
-#[test]
-fn arena_file_roundtrip() {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("g.pgarena");
-    let mut rng = StdRng::seed_from_u64(6);
-    let (graphs, table) = read_all(&write_bpcsr(
-        &(0..6)
-            .map(|i| random_graph(&mut rng, 3 + i * 7, 2))
-            .collect::<Vec<_>>(),
-    ))
-    .unwrap();
-
-    let mut writer = ArenaWriter::create(&path).unwrap();
-    for g in &graphs {
-        writer.write_graph(g).unwrap();
-    }
-    writer.finish(table.names()).unwrap();
-
-    let arena = ArenaFile::open(&path).unwrap();
-    assert_eq!(arena.accessions().known(), table.names());
-    // every pass reads all graphs again, and stops before the accession table
-    for _pass in 0..2 {
-        let mut reader = arena.graphs().unwrap();
-        for g in &graphs {
-            assert!(same(g, &reader.next_graph().unwrap().unwrap()));
-        }
-        assert!(reader.next_graph().unwrap().is_none());
-    }
-
-    // a file that was never finished has no table
-    let unfinished = dir.path().join("unfinished.pgarena");
-    let mut writer = ArenaWriter::create(&unfinished).unwrap();
-    writer.write_graph(&graphs[0]).unwrap();
-    drop(writer);
-    assert!(ArenaFile::open(&unfinished).is_err());
-
-    // other format versions are recognized but rejected
-    let old = dir.path().join("old.pgarena");
-    fs::write(&old, b"PGARENA\x01rest").unwrap();
-    assert!(is_arena_file(&old).is_err());
-}
-
-#[test]
-fn convert_stage_end_to_end() {
-    let dir = tempdir().unwrap();
-    let mut rng = StdRng::seed_from_u64(4);
-    let bytes = write_bpcsr(
-        &(0..5)
-            .map(|i| random_graph(&mut rng, 5 + 10 * i, 3))
-            .collect::<Vec<_>>(),
-    );
-    let input = dir.path().join("database.bpcsr");
-    fs::write(&input, &bytes).unwrap();
-
-    // converting a .bpcsr writes the arena into the outdir
-    let outdir = dir.path().join("out");
-    let converted = prepare_graphs(&input, &outdir).unwrap();
-    assert_eq!(converted.parent(), Some(outdir.as_path()));
-    assert!(is_arena_file(&converted).unwrap());
-    assert!(!is_arena_file(&input).unwrap());
-
-    let (expected, table) = read_all(&bytes).unwrap();
-    let arena = ArenaFile::open(&converted).unwrap();
-    assert_eq!(arena.accessions().known(), table.names());
-    let mut reader = arena.graphs().unwrap();
-    for g in &expected {
-        assert!(same(g, &reader.next_graph().unwrap().unwrap()));
-    }
-    assert!(reader.next_graph().unwrap().is_none());
-
-    // an arena input is used as-is, no second conversion
-    let again = prepare_graphs(&converted, &dir.path().join("out2")).unwrap();
-    assert_eq!(again, converted);
-    assert!(!dir.path().join("out2").exists());
-
-    // empty and tiny files are not arena files
-    let empty = dir.path().join("empty");
-    fs::write(&empty, b"").unwrap();
-    assert!(!is_arena_file(&empty).unwrap());
-    fs::write(&empty, &MAGIC[..4]).unwrap();
-    assert!(!is_arena_file(&empty).unwrap());
-
-    // empty .bpcsr converts to zero graphs and an empty table
-    let empty_out = dir.path().join("empty.pgarena");
-    fs::write(&empty, b"").unwrap();
-    assert_eq!(convert_graphs(&empty, &empty_out).unwrap(), (0, 0));
-    assert!(
-        ArenaFile::open(&empty_out)
-            .unwrap()
-            .accessions()
-            .known()
-            .is_empty()
-    );
-}
-
 /// Graphs with repeated accessions, so interning order matters.
 fn shared_accession_graphs(seed: u64) -> Vec<super::fixture::TestGraph> {
     let mut rng = StdRng::seed_from_u64(seed);
@@ -277,34 +146,23 @@ fn bpcsr_source_streams_the_same_graphs_in_every_pass() {
 }
 
 #[test]
-fn open_graphs_writes_an_arena_only_when_asked() {
+fn open_graphs_streams_the_bpcsr_and_writes_nothing() {
     let dir = tempdir().unwrap();
     let bytes = write_bpcsr(&shared_accession_graphs(7));
     let input = dir.path().join("database.bpcsr");
     fs::write(&input, &bytes).unwrap();
-    let (_, table) = read_all(&bytes).unwrap();
+    let (expected, table) = read_all(&bytes).unwrap();
 
-    // single pass: no conversion, nothing written
-    let streamed = dir.path().join("streamed");
-    let source = open_graphs(&input, &streamed, false).unwrap();
+    let source = open_graphs(&input).unwrap();
     assert!(
         source.accessions().known().is_empty(),
         "learned while reading"
     );
-    assert!(!streamed.exists());
-
-    // several passes: converted once into the outdir
-    let manifested = dir.path().join("manifested");
-    let source = open_graphs(&input, &manifested, true).unwrap();
-    assert_eq!(source.accessions().known(), table.names());
-    let arena = manifested.join("graphs.pgarena");
-    assert!(is_arena_file(&arena).unwrap());
-
-    // an arena input is used as-is either way
-    let again = dir.path().join("again");
-    for manifest in [false, true] {
-        let source = open_graphs(&arena, &again, manifest).unwrap();
-        assert_eq!(source.accessions().known(), table.names());
+    let mut graphs = source.graphs().unwrap();
+    for g in &expected {
+        assert!(same(g, &graphs.next_graph().unwrap().unwrap()));
     }
-    assert!(!again.exists());
+    assert!(graphs.next_graph().unwrap().is_none());
+    assert_eq!(source.accessions().known(), table.names());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "only the input");
 }

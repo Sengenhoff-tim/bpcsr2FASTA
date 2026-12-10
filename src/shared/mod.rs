@@ -15,3 +15,6 @@ pub use read_ahead::ReadAhead;
 
 pub mod logging;
 pub use logging::{LoggingConfig, init_logging};
+
+pub mod graph_index;
+pub use graph_index::{GRAPH_INDEX_FILE, GraphIndex, GraphLocation};
