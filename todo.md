@@ -1,24 +1,37 @@
 # TODO
 
-Ranked by importance. Basis: the production release run on 7 Dec, 14:12 (`--avail_memory 110`,
-T = 32, single pass, 47,715 graphs, 911.8M peptides, block device read-ahead 4 MiB), 3:11 in
-total (4:36 at 12:58 the same day, before the read-ahead and parallel output changes):
+Ranked by importance. Basis: two production release runs on 7 Dec (`--avail_memory 110`,
+T = 32, single pass, 47,715 graphs, 911.8M peptides, 1,149M accession entries, block device
+read-ahead 4 MiB), both under samply with `--log_level debug`:
 
-| Phase | Time | Limited by |
-|---|---|---|
-| Startup + table init | 7 s | – |
-| Reading + traversal | 86 s (45%) | still reading: reader ~50% busy, workers ~38% (32 CPU-s each, partly spinning on empty queues), ~190 MB/s |
-| Drain to the output | 76 s (40%) | writing to disk: output thread 0.7 CPU-s; the fasta file thread spends its time in `write` (page cache full → disk, `dd`: 441 MB/s) |
-| Freeing the tables | 7 s | dropping ~88 GB of tables |
-| Shard dedup | 16 s | – |
+| Phase | 14:12, plain output | 15:47, `--zip` | Limited by (15:47) |
+|---|---|---|---|
+| Startup + table init | 7 s | 2.8 s init | – |
+| Reading + traversal | 86 s | 160.7 s | reading, see 2 (cold page cache?) |
+| Drain to the output | 76 s | 28.5 s | compressing in the senders: writers drained in 17.8–27.6 s, of that ≤ 3.1 s waiting for the output |
+| Freeing the tables | 7 s | 7.2 s | still paid: the run spills (3.2M of 912M entries evicted), so the tables are freed for the shard dedup, see 1 |
+| Shard dedup | 16 s | 5.9 s | – |
+| Total | 3:11 | 3:25 | |
 
-The disk of this VM (`dd`, direct I/O: reads 61 MB/s, writes 441 MB/s) now bounds both large
-phases; on faster storage the program's own limits show (see the measurements in 1 and 2).
+Output with `--zip`: 12.36 GB `peptides.fasta.gz` + 1.18 GB `metadata.bin.gz` (42 GB plain);
+peptide and accession entry counts equal to all earlier runs. The baseline outputs could not be
+compared byte by byte: `output_…_mem110/peptides.fasta` was truncated by an aborted run at 15:46,
+which also overwrote `profile_release.json.gz` (the 14:12 profile is lost).
 
-## 1. Output size (drain is disk-bound on this VM)
+The disk of this VM (`dd`, direct I/O: reads 61 MB/s, writes 441 MB/s) bounds reading; with
+`--zip` the drain no longer waits for it.
 
-- [ ] Measure parallel `--zip` (see Done) on production: the drain should no longer be
-  disk-bound with ~3–4× fewer bytes.
+## 1. End of the run
+
+- [ ] **Profile the drain with `--zip`** (`profile_release_zip.json.gz`): how much of the
+  28.5 s is deflate in `OutputSender::format` vs formatting; whether the 64 writers or the
+  queue to the output (≤ 3.1 s waiting) are the limit. A faster deflate backend
+  (`flate2` with `zlib-rs`) or level 1 would be the next levers.
+- [ ] **Freeing the tables still costs 7 s**: production always spills a little (0.35%
+  evicted), so the skip (see Done) never applies there. The shard dedup only needs memory
+  for the spill (768 small files, 5.9 s), far less than the 70% it is budgeted. Options:
+  size the shard dedup budget from the spilled bytes and leak the tables whenever that fits
+  next to them; or drop the tables on a background thread while the shard dedup runs.
 - Without `--zip` nothing is left on this VM: 42 GB at the disk's write speed.
 
 ## 2. Reading the input
@@ -26,40 +39,39 @@ phases; on faster storage the program's own limits show (see the measurements in
 - [ ] Split the 154 s → 86 s gain between the kernel read-ahead (`blockdev --setra 8192`, most
   of it per observation) and the `ReadAhead` thread: run commit `63f25bb` (no thread) with the
   kernel setting. The kernel setting does not survive a reboot (udev rule).
-- [ ] Program's own read limit: one run with the input in the page cache
-  (`cat database.bpcsr > /dev/null` first).
-- If the disk stays the limit, the input must get smaller: see 6 (gzipped input).
+- [ ] **Reading took 160.7 s at 15:47 vs 86 s at 14:12**, same read-ahead (4 MiB, checked).
+  Unconfirmed guess: at 14:12 part of the 16.3 GB input was still in the page cache from the
+  12:58 run; at 15:47 runs in between had allocated 80–88 GB and evicted it (~100 MB/s cold
+  vs ~190 MB/s). Measure both explicitly: cold (`echo 3 > /proc/sys/vm/drop_caches` as root)
+  and warm (`cat database.bpcsr > /dev/null` first). Until then compare only phases that
+  don't read.
+- If the disk stays the limit, the input must get smaller: see 4 (gzipped input).
 
 ## 3. Variable modifications (most important feature)
 
-- [ ] **Multiple weights per node.** In the recursion, loop over the possible node weights per
-  edge:
-  ```text
-  for edge in node.edges():
-      for (w, mods) in target.weights(state.mods, ctx):   // by mod count, not position
-          if prune check passes with tv + w: recurse
-  ```
-  - `weights()` as iterator / small array, no allocation; nodes without modifiable residues
-    yield exactly one weight.
-  - add `mods` to `PathState`, `max_mods` to `TraversalContext`.
-  - protgraph computes pdbs with the same mods, so no interval widening is needed —
-    **but our mod config must match protgraph's exactly** (more mods here = wrong pruning).
-    Optional debug check: warn when a completed path's exact weight is outside the root's pdbs.
-  - Dedup: with a single pass, a sequence with and without a mod is deduplicated in the
-    same table, so mods do not break dedup. (With several passes, the "owner interval" idea
-    applies: emit a sequence only in the pass of its lowest-mod matching variant;
-    context-dependent mods would need a global spill set.)
+protgraph builds the mods into the graph (`annotate_ptms.py`, protgraph 0.3.12):
+`-vm 'M:15.994915'` clones every M node with its edges; the clone's `MW` includes the delta
+and its in-edge's `QU` gets `VARMOD[pos,M:15.994915]`. `-fm` adds the delta to `MW` without
+cloning. pdbs are computed over the whole graph (clones included, no limit on mods), so they
+stay a valid superset. The reader therefore must not add mods itself (they would count
+twice). The production `.bpcsr` was built without `-fm`/`-vm`.
 
-## 4. Derive weights from sequence (preparation for 3)
+- [x] **Verified on test6** (10 Dec; input `test3_merged.txt.gz`, 105 entries Biopython
+  can't parse removed, 20,789 graphs; `-ft NONE`, trypsin, 3 miscleavages, pdb 32):
+  `-vm 'M:15.994915'` grows the `.bpcsr` 735 → 1,115 MB (+52%); reader with `queries.csv`:
+  1,453,476 → 1,461,935 peptides, 2.7 → 4.7 s. Narrow windows (±0.002 Da) at m + k·15.994915:
+  the peptide appears only with `-vm`, for k = 1, 2 in all 5 peptides tested.
+- [ ] **protgraph limitation: adjacent Ms are never oxidized together.** `_apply_varmod`
+  clones all M nodes in one batch and links each clone only to the original neighbours, so
+  there is no clone → clone edge. DDMMMPIDLGEK and FYNMMTKTQMFIR (3 M each, two of them
+  adjacent) are not found at k = 3. Fix upstream (link clones of adjacent residues) or accept.
+- [ ] **`--max_mods`**: without it every mod combination is enumerated. `VC` can't tell mods
+  from variants (one u8 for all `-pcsr_ftc` features), so count `VARMOD[` per edge from `QU`
+  at conversion (min over `OR[...]`, like protgraph's `_count_feature`) into its own edge
+  field and prune like `max_vars`.
+- [ ] Check `NPEPTERM`/`CPEPTERM` mods: they add nodes with an empty sequence.
 
-- [ ] Drop `mono_weight` from the node header and compute it from the residue codes (32-entry
-  mass table indexed by code). Mods need per-residue masses anyway; on its own it only saves
-  8 bytes per node.
-  - Check first: computed weight == stored `mono_weight` for every node on real data
-    (rounding per residue vs. total, H₂O on start/end node, masses of B/Z/X/U/O/J,
-    fixed mods already included in the stored weight?).
-
-## 6. Gzipped `.bpcsr` input (only where reading is disk-bound, as on this VM)
+## 4. Gzipped `.bpcsr` input (only where reading is disk-bound, as on this VM)
 
 - [ ] Less to read; one decompression thread delivers several hundred MB/s.
 
