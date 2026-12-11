@@ -1,4 +1,7 @@
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::Result;
 use tracing::{debug, info, warn};
@@ -31,6 +34,40 @@ pub fn run(
     let mut traversal = Traversal::new(&params.traversal, graphs.clone(), &tmp, sink.sender())?;
 
     let groups = split_intervals(intervals, params.passes);
+    let spilled = run_passes(&mut traversal, &groups, &graphs)?;
+    let merge_budget = end_traversal(params, traversal, &spilled)?;
+    write_run_files(params, intervals, &graphs)?;
+
+    if !spilled.is_empty() {
+        info!(
+            "MERGE: deduplicating the spill files of {}",
+            count(spilled.len(), "pass")
+        );
+        dedup_spilled(
+            &spilled,
+            params.traversal.threads,
+            merge_budget,
+            sink.sender(),
+        )?;
+    }
+    let output = sink.finish()?;
+    remove_dir_if_exists(&tmp)?;
+
+    Ok(RunReport {
+        intervals: intervals.len(),
+        passes: groups.len(),
+        spilled: !spilled.is_empty(),
+        output,
+    })
+}
+
+/// Runs one pass per interval group and returns the spill directories of the passes that
+/// spilled.
+fn run_passes(
+    traversal: &mut Traversal,
+    groups: &[Vec<Interval>],
+    graphs: &BpcsrFile,
+) -> Result<Vec<PathBuf>> {
     let mut spilled = Vec::new();
     for (idx, group) in groups.iter().enumerate() {
         let report = traversal.run_pass(group)?;
@@ -42,8 +79,14 @@ pub fn run(
             spilled.push(traversal.pass_dir(idx));
         }
     }
+    Ok(spilled)
+}
+
+/// Ends the traversal: frees the dedup tables if the merge of the `spilled` passes needs
+/// their memory, else leaves them to the process exit. Returns the merge's memory budget.
+fn end_traversal(params: &RunParams, traversal: Traversal, spilled: &[PathBuf]) -> Result<u64> {
     let need = (!spilled.is_empty())
-        .then(|| spill_need(&spilled))
+        .then(|| spill_need(spilled))
         .transpose()?;
     let end = params.end_of_traversal(need);
     match need {
@@ -60,7 +103,12 @@ pub fn run(
         ),
     }
     traversal.finish(end.free_tables);
-    // after the traversal: a streamed .bpcsr learns the names while it is read
+    Ok(end.dedup_budget)
+}
+
+/// Writes `accessions.csv`, the run record and `graphs.idx`. Call after the traversal: a
+/// streamed `.bpcsr` learns its accession names and graph offsets while it is read.
+fn write_run_files(params: &RunParams, intervals: &[Interval], graphs: &BpcsrFile) -> Result<()> {
     let accessions = graphs.accessions().known();
     info!(
         "OUTPUT: {} to {ACCESSIONS_FILE}",
@@ -83,28 +131,7 @@ pub fn run(
              recover_metadata can't be used on this output"
         ),
     }
-
-    if !spilled.is_empty() {
-        info!(
-            "MERGE: deduplicating the spill files of {}",
-            count(spilled.len(), "pass")
-        );
-        dedup_spilled(
-            &spilled,
-            params.traversal.threads,
-            end.dedup_budget,
-            sink.sender(),
-        )?;
-    }
-    let output = sink.finish()?;
-    remove_dir_if_exists(&tmp)?;
-
-    Ok(RunReport {
-        intervals: intervals.len(),
-        passes: groups.len(),
-        spilled: !spilled.is_empty(),
-        output,
-    })
+    Ok(())
 }
 
 fn log_pass(idx: usize, n_passes: usize, group: &[Interval], report: &PassReport) {
