@@ -37,7 +37,7 @@ This tool processes protein graphs against mass range queries to identify matchi
 
 Queue depths and buffer sizes are derived from `--avail_processors` and `--avail_memory`; the
 fixed shares and sizes behind them, with the reason for each value, are in
-`src/config/tuning.rs`.
+`src/config/defaults.rs`, together with the argument defaults.
 
 ### How it works
 
@@ -150,7 +150,7 @@ next to the orchestrator that spawns them. Unit tests are in a `tests.rs` per di
 | Directory | Orchestrator | Contents |
 |---|---|---|
 | `src/run.rs` | `run` | a whole run: passes, accessions, graph index, merge, output |
-| `config/` | `load.rs` | `cli.rs`, `queries.rs`, `run_params.rs`; `tuning.rs`: internal tunables with their reasons |
+| `config/` | `load.rs` | `cli.rs`, `queries.rs`, `run_params.rs`; `defaults.rs`: argument defaults and internal tunables with their reasons |
 | `model/` | – | domain types: mass intervals, residue codes, accession ids |
 | `support/` | – | logging, thread spawning |
 | `input/` | `source.rs` | the `.bpcsr`: `format/` parsing, `accessions.rs` names, `read_ahead.rs` thread |

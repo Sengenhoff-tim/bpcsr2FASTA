@@ -5,7 +5,7 @@ use crossbeam_channel::{Receiver, Sender};
 use xxhash_rust::xxh64::xxh64;
 
 use crate::{
-    config::tuning::SEED,
+    config::defaults::SEED,
     graph::TraversalContext,
     model::pack_codes_into,
     traversal::{MemBuffer, TraversalJob},

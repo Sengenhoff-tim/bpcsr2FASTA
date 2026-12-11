@@ -1,15 +1,36 @@
-//! Internal tunables: values of the pipeline's plumbing that a user cannot reasonably choose
-//! from outside. Each says what it controls and why it has this value; "chosen, not
-//! measured" marks the candidates for tuning, with what would justify a change.
+//! Every built-in value of a run, in two groups:
+//!
+//! 1. **Argument defaults**: what a run uses unless a flag says otherwise. clap prints them
+//!    in the help as `[default: …]`.
+//! 2. **Internal values**: the pipeline's plumbing that a user cannot reasonably choose from
+//!    outside. Each says what it controls and why it has this value; "chosen, not measured"
+//!    marks the candidates for tuning, with what would justify a change.
 //!
 //! Not here:
-//! - user choices are CLI arguments (`config/cli.rs`), with their defaults next to the
-//!   help text;
 //! - system-dependent values are detected at runtime (processors, file handles);
 //! - file formats and names live in their format module, encodings next to the code that
 //!   encodes and decodes them.
 
 use std::time::Duration;
+
+// ==== argument defaults ====
+
+/// Default of `--max_vars`, `--max_ptms` and `--max_missed_cleavages`, also used by
+/// `recover_metadata` for runs without a run record.
+pub const DEFAULT_LIMIT: u16 = 3;
+/// gzip level with `--zip`: shrinks the output 3–4×; higher levels gain little and take
+/// longer at the end of each pass.
+pub const DEFAULT_ZIP_LEVEL: u32 = 3;
+/// Peptide weight bounds in Da, also the bounds `recover_metadata` reads a `--queries` CSV
+/// with.
+pub const DEFAULT_LOWER_BOUND: i64 = 100;
+pub const DEFAULT_UPPER_BOUND: i64 = 10000;
+/// Entries per dedup bucket.
+pub const DEFAULT_BUCKET_SIZE: u8 = 16;
+/// One pass over the input unless memory forces more.
+pub const DEFAULT_PASSES: u32 = 1;
+
+// ==== internal values ====
 
 /// Bytes per GiB, the unit of `--avail_memory`.
 pub const GIB: u64 = 1 << 30;

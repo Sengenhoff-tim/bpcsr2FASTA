@@ -3,30 +3,13 @@ use std::path::PathBuf;
 use clap::{Parser, ValueEnum};
 
 use crate::{
-    config::tuning::{
-        FILE_HANDLE_PERCENT, MAX_FILE_HANDLES, MIN_FILE_HANDLES, SHARD_DEDUP_MEMORY_PERCENT,
-        TABLE_MEMORY_PERCENT, WINDOWS_FILE_HANDLES,
+    config::defaults::{
+        DEFAULT_BUCKET_SIZE, DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_PASSES,
+        DEFAULT_UPPER_BOUND, DEFAULT_ZIP_LEVEL, FILE_HANDLE_PERCENT, MAX_FILE_HANDLES,
+        MIN_FILE_HANDLES, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT, WINDOWS_FILE_HANDLES,
     },
     graph::{MAX_PTMS, MAX_VARIANTS},
 };
-
-// Defaults of the arguments. clap shows them in the help as `[default: …]`, so the help
-// texts don't repeat them.
-
-/// Default of `--max_vars`, `--max_ptms` and `--max_missed_cleavages`, also used by
-/// `recover_metadata` for runs without a run record.
-pub const DEFAULT_LIMIT: u16 = 3;
-/// gzip level with `--zip`: shrinks the output 3–4×; higher levels gain little and take
-/// longer at the end of each pass.
-const DEFAULT_ZIP_LEVEL: u32 = 3;
-/// Peptide weight bounds in Da, also the bounds `recover_metadata` reads a `--queries` CSV
-/// with.
-pub const DEFAULT_LOWER_BOUND: i64 = 100;
-pub const DEFAULT_UPPER_BOUND: i64 = 10000;
-/// Entries per dedup bucket.
-const DEFAULT_BUCKET_SIZE: u8 = 16;
-/// One pass over the input unless memory forces more.
-const DEFAULT_PASSES: u32 = 1;
 
 /// Detail of `exceptions.log`.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]

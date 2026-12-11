@@ -4,7 +4,7 @@
 use tracing::debug;
 
 use crate::{
-    config::tuning::{JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, WRITERS_PER_THREAD},
+    config::defaults::{JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, WRITERS_PER_THREAD},
     dedup::TableConfig,
 };
 
@@ -81,7 +81,7 @@ impl Sizing {
 fn sys_open_files() -> u32 {
     use nix::sys::resource::{Resource, getrlimit};
 
-    use crate::config::tuning::{
+    use crate::config::defaults::{
         FALLBACK_FILE_HANDLES, FILE_HANDLE_PERCENT, MAX_FILE_HANDLES, MIN_FILE_HANDLES,
     };
 
@@ -95,5 +95,5 @@ fn sys_open_files() -> u32 {
 
 #[cfg(windows)]
 fn sys_open_files() -> u32 {
-    crate::config::tuning::WINDOWS_FILE_HANDLES
+    crate::config::defaults::WINDOWS_FILE_HANDLES
 }

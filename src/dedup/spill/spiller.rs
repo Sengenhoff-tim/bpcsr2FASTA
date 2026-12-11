@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result};
 use zstd::stream::write::Encoder;
 
-use crate::{config::tuning::SPILL_ZSTD_LEVEL, dedup::Entry};
+use crate::{config::defaults::SPILL_ZSTD_LEVEL, dedup::Entry};
 
 use super::write_record;
 

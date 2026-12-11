@@ -25,7 +25,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use crossbeam_channel::{Receiver, Sender, bounded};
 
 use crate::{
-    config::tuning::OUTPUT_QUEUE_DEPTH,
+    config::defaults::OUTPUT_QUEUE_DEPTH,
     model::{ACC_BYTES, unpack_into},
     support::{join, spawn},
 };

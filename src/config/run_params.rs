@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use tracing::info;
 
 use crate::{
-    config::tuning::{BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT},
+    config::defaults::{
+        BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT,
+    },
     output::OutputStats,
     support::count,
     traversal::TraversalParams,
@@ -31,7 +33,7 @@ pub struct RunParams {
 
 impl RunParams {
     /// Splits `avail_memory` into the tables' and the batches' share during traversal and
-    /// the shard dedup's share at the end (see `config::tuning`).
+    /// the shard dedup's share at the end (see `config::defaults`).
     pub fn from_cli(cli: &Cli) -> Self {
         let memory = cli.avail_memory as u64 * GIB;
         let share = |percent: u64| (memory / 100 * percent) as usize;

@@ -8,7 +8,7 @@ use std::{
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 
-use crate::config::tuning::{READ_AHEAD_BLOCK_BYTES, READ_AHEAD_DEPTH};
+use crate::config::defaults::{READ_AHEAD_BLOCK_BYTES, READ_AHEAD_DEPTH};
 
 /// A [`BufRead`] over `inner` that is filled by a reader thread. The thread stops at the end
 /// of the input, after the first read error (passed on to the parser), or once this

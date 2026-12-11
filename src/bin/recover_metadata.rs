@@ -28,7 +28,10 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 
 use bpcsr_to_fasta::{
-    config::{DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_UPPER_BOUND, read_query_csv},
+    config::{
+        defaults::{DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_UPPER_BOUND},
+        read_query_csv,
+    },
     model::{Interval, IntervalVecExt},
     output::RunRecord,
     recover::{Limits, recover},

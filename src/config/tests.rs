@@ -4,7 +4,7 @@ use rand::{Rng, RngExt};
 use tempfile::NamedTempFile;
 
 use crate::{
-    config::{read_query_csv, tuning::GIB},
+    config::{defaults::GIB, read_query_csv},
     model::WEIGHT_FACTOR,
     traversal::TraversalParams,
 };

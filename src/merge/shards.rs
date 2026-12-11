@@ -10,7 +10,7 @@ use crossbeam_channel::{Receiver, bounded};
 use tracing::{debug, warn};
 
 use crate::{
-    config::tuning::{EXPANSION_ESTIMATE, SHARD_PATHS_PER_WORKER},
+    config::defaults::{EXPANSION_ESTIMATE, SHARD_PATHS_PER_WORKER},
     dedup::DiskBuffer,
     output::OutputSender,
     support::{count, join, spawn},

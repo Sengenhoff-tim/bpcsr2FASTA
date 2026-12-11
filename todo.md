@@ -202,7 +202,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
 
 - [x] **Code layout refactor** (11 Dec, see `refactor_plan.md` and the README's "Code
   layout"): a directory per stage with a logic-free `mod.rs` and an orchestrator; thread
-  bodies in `threads/`, apart from the logic; tunables in `config/tuning.rs` with their
+  bodies in `threads/`, apart from the logic; tunables in `config/tuning.rs` (now `config/defaults.rs`) with their
   reasons, `--zip_level`, the thread count detected by default; GraphSource/GraphStream,
   WriterWrapper and bin_writer dropped; narrow `pub`; unit tests per directory.
 - [x] **Root-edge jobs instead of frontier + dispatchers** (11 Dec, `79868b3`): the reader

@@ -5,7 +5,7 @@ use crossbeam_channel::Sender;
 use tracing::{debug, info};
 
 use crate::{
-    config::tuning::{DEEP_SPLIT_MIN_ROOT_EDGES, PROGRESS_INTERVAL, ROOT_EDGES_PER_JOB},
+    config::defaults::{DEEP_SPLIT_MIN_ROOT_EDGES, PROGRESS_INTERVAL, ROOT_EDGES_PER_JOB},
     input::BpcsrFile,
     traversal::TraversalJob,
 };

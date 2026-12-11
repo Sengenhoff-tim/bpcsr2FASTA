@@ -11,7 +11,7 @@ use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender, bounded};
 
 use crate::{
-    config::tuning::FILE_QUEUE_DEPTH,
+    config::defaults::FILE_QUEUE_DEPTH,
     support::{join, spawn},
 };
 

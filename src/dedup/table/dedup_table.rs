@@ -6,7 +6,7 @@ use std::mem;
 use anyhow::Result;
 
 use super::{AccBytes, Entry, SeqBytes, table_entry::contains_acc};
-use crate::{config::tuning::FIXED_SHARE_PERCENT, model::encode_acc};
+use crate::{config::defaults::FIXED_SHARE_PERCENT, model::encode_acc};
 
 pub struct DedupTable {
     cfg: TableConfig,

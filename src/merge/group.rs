@@ -7,7 +7,7 @@ use std::{collections::HashMap, fs, mem, path::Path};
 use anyhow::{Context, Result};
 
 use crate::{
-    config::tuning::OUTPUT_BATCH_BYTES, dedup::DiskBuffer, model::dedup_accs, output::OutputBatch,
+    config::defaults::OUTPUT_BATCH_BYTES, dedup::DiskBuffer, model::dedup_accs, output::OutputBatch,
 };
 
 /// Reads the shard file at `path` into `buffer` and emits its sequences, each once with

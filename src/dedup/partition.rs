@@ -11,7 +11,7 @@ use std::{mem, path::Path};
 use anyhow::Result;
 
 use super::{DedupTable, Spiller, TableConfig, TableStats};
-use crate::{config::tuning::OUTPUT_BATCH_BYTES, output::OutputBatch};
+use crate::{config::defaults::OUTPUT_BATCH_BYTES, output::OutputBatch};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PartitionReport {
