@@ -19,7 +19,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -29,10 +29,10 @@ use flate2::{Compression, write::GzEncoder};
 use crate::{
     config::tuning::OUTPUT_QUEUE_DEPTH,
     model::{ACC_BYTES, unpack_into},
+    support::{join, spawn},
 };
 
-use super::OutputBatch;
-use super::{FileStream, METADATA_FILE, PEPTIDES_FILE, output_path};
+use super::{FileStream, METADATA_FILE, OutputBatch, PEPTIDES_FILE, output_path};
 
 /// Residues per line of `peptides.fasta`.
 pub const FASTA_LINE_LEN: usize = 60;
@@ -143,9 +143,7 @@ impl OutputSink {
         let metadata = FileStream::open(create(METADATA_FILE)?)?;
 
         let (tx, rx) = bounded::<FormattedBatch>(OUTPUT_QUEUE_DEPTH);
-        let handle = thread::Builder::new()
-            .name("output".into())
-            .spawn(move || sink_loop(rx, peptides, metadata, zip))?;
+        let handle = spawn("output", move || sink_loop(rx, peptides, metadata, zip))?;
         Ok(Self {
             sender: OutputSender {
                 tx,
@@ -163,9 +161,7 @@ impl OutputSink {
     /// Waits until every sender is dropped and all batches are written.
     pub fn finish(self) -> Result<OutputStats> {
         drop(self.sender);
-        self.handle
-            .join()
-            .map_err(|_| anyhow!("output thread panicked"))?
+        join(self.handle)
     }
 }
 

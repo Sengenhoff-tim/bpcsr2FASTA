@@ -1,19 +1,13 @@
+//! Worker thread of a pass: searches jobs and batches the peptides per writer.
+
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender};
-use xxhash_rust::xxh64::xxh64;
 
 use crate::{
-    config::tuning::SEED,
     graph::TraversalContext,
     model::pack_codes_into,
-    traversal::{MemBuffer, TraversalJob},
+    traversal::{MemBuffer, TraversalJob, plan::route},
 };
-
-/// Routes a sequence hash to its writer. Every copy of a sequence goes to the same writer.
-#[inline]
-pub fn writer_of(hash: u64, n_writers: usize) -> usize {
-    (hash % n_writers as u64) as usize
-}
 
 /// Traverses jobs and batches the results per writer. When the job channel closes (the
 /// pass is traversed), sends the partially filled batches and returns.
@@ -42,8 +36,7 @@ pub fn worker_loop(
             &mut codes,
             &mut |_, codes| {
                 pack_codes_into(&mut sequence_buffer, codes.iter().copied());
-                let hash = xxh64(&sequence_buffer, SEED);
-                let idx = writer_of(hash, n_writers);
+                let (hash, idx) = route(&sequence_buffer, n_writers);
                 batches[idx].push(hash, acc, &sequence_buffer);
                 if batches[idx].byte_len() >= batch_target_size {
                     let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);

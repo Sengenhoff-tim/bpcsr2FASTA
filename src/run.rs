@@ -9,7 +9,7 @@ use crate::{
     merge::{dedup_spilled, spill_need},
     model::{Interval, split_intervals},
     output::{OutputSink, RunRecord, write_accessions},
-    traversal::{PassReport, ProcessPipeline},
+    traversal::{PassReport, Traversal},
 };
 
 /// Traverses `graphs` against all `intervals` (sorted and merged) and writes the
@@ -27,15 +27,15 @@ pub fn run(
     remove_dir_if_exists(&tmp)?;
 
     let sink = OutputSink::spawn(&params.outdir, params.zip)?;
-    let mut pipeline = ProcessPipeline::new(&params.process, graphs.clone(), &tmp, sink.sender())?;
+    let mut traversal = Traversal::new(&params.process, graphs.clone(), &tmp, sink.sender())?;
 
     let groups = split_intervals(intervals, params.passes);
     let mut spilled = Vec::new();
     for (idx, group) in groups.iter().enumerate() {
-        let report = pipeline.run_pass(group)?;
+        let report = traversal.run_pass(group)?;
         log_pass(idx, groups.len(), group, &report);
         if report.spilled {
-            spilled.push(pipeline.pass_dir(idx));
+            spilled.push(traversal.pass_dir(idx));
         }
     }
     let need = (!spilled.is_empty())
@@ -52,7 +52,7 @@ pub fn run(
         },
         end.dedup_budget >> 20
     );
-    pipeline.finish(end.free_tables);
+    traversal.finish(end.free_tables);
     // after the traversal: a streamed .bpcsr learns the names while it is read
     let accessions = graphs.accessions().known();
     info!("{} accessions", accessions.len());

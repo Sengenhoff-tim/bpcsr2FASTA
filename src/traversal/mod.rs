@@ -1,11 +1,12 @@
-//! One pass over all graphs. `pass.rs` is the orchestrator: it spawns and wires the
-//! threads of a pass and keeps the writers between passes. [`plan`] sizes the pass and
-//! holds its messages; `threads/` holds the thread bodies (reader, worker; the writer
-//! thread drives a [`crate::dedup::Writer`]).
+//! One pass over all graphs. `pass.rs` is the orchestrator ([`Traversal`]): it keeps the
+//! dedup partitions between passes and, per pass, spawns and wires the threads
+//! (`stages.rs`) and joins them. [`plan`] sizes the pass and holds its messages and
+//! routing; `threads/` holds the thread bodies: the reader turns graphs into jobs, workers
+//! search them, writers feed a [`crate::dedup::Partition`] each.
 mod pass;
 mod plan;
 mod stages;
 mod threads;
 
-pub use pass::ProcessPipeline;
+pub use pass::Traversal;
 pub use plan::{MemBuffer, MemRecord, PassReport, ProcessParams, TraversalJob};

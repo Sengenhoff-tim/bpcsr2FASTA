@@ -1,98 +1,58 @@
-//! Writer threads: each owns the dedup table for its share of the hash space.
+//! One partition of the hash space: its dedup table and spill files. No threads: the writer
+//! thread of a pass (`traversal/threads/writer.rs`) drives it.
 //!
 //! Records are deduplicated in memory; entries evicted from the table go to the
 //! [`Spiller`]. At the end of a pass, entries of buckets that never evicted are
-//! complete and go straight to the output; entries of evicting buckets are spilled as
-//! well, so the final shard dedup can merge them with their evicted copies.
+//! complete and go to the output; entries of evicting buckets are spilled as well, so the
+//! final shard dedup can merge them with their evicted copies.
 
-use std::{
-    mem,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{mem, path::Path};
 
 use anyhow::Result;
-use crossbeam_channel::{Receiver, Sender};
-use tracing::debug;
 
-use crate::{
-    config::tuning::OUTPUT_BATCH_BYTES,
-    output::{OutputBatch, OutputSender},
-    traversal::MemBuffer,
-};
-
-use super::Spiller;
-use super::{DedupTable, TableConfig, TableStats};
+use super::{DedupTable, Spiller, TableConfig, TableStats};
+use crate::{config::tuning::OUTPUT_BATCH_BYTES, output::OutputBatch};
 
 #[derive(Debug, Default, Clone, Copy)]
-pub struct WriterReport {
+pub struct PartitionReport {
     /// whether anything of this pass was written to shard files
     pub spilled: bool,
-    /// peptides sent directly to the output
+    /// peptides emitted to the output
     pub direct: u64,
     pub stats: TableStats,
 }
 
-/// State of one writer, kept between passes (a writer thread lives for one pass).
-pub struct Writer {
-    idx: usize,
+/// State of one partition, kept between passes.
+pub struct Partition {
     table: DedupTable,
     spiller: Spiller,
     /// table stats at the end of the previous pass
     stats_before: TableStats,
 }
 
-impl Writer {
+impl Partition {
     pub fn new(idx: usize, table: TableConfig, tmp_dir: &Path, n_shards: usize) -> Self {
         Self {
-            idx,
             spiller: Spiller::new(tmp_dir, idx, n_shards),
             table: DedupTable::new(table),
             stats_before: TableStats::default(),
         }
     }
 
-    /// Inserts batches until every worker is done, then finishes the pass. Emptied
-    /// buffers go back to the workers on `tx_reuse`.
-    pub fn run_pass(
-        &mut self,
-        rx: Receiver<MemBuffer>,
-        tx_reuse: Sender<MemBuffer>,
-        tx_out: &OutputSender,
-    ) -> Result<WriterReport> {
-        for batch in rx {
-            self.insert(batch, &tx_reuse)?;
-        }
-        self.finish_pass(tx_out)
-    }
-
-    fn insert(&mut self, mut batch: MemBuffer, tx_reuse: &Sender<MemBuffer>) -> Result<()> {
+    /// Inserts one record (packed sequence with its hash, accession id).
+    pub fn insert(&mut self, hash: u64, seq: &[u8], acc: u32) -> Result<()> {
         let spiller = &mut self.spiller;
-        for rec in batch.iter() {
-            self.table
-                .insert(rec.hash, rec.seq, rec.acc, &mut |bucket, entry| {
-                    spiller.write(bucket, &entry)
-                })?;
-        }
-        batch.clear();
-        // the workers may all be done already
-        let _ = tx_reuse.send(batch);
-        Ok(())
+        self.table.insert(hash, seq, acc, &mut |bucket, entry| {
+            spiller.write(bucket, &entry)
+        })
     }
 
-    /// Drains the table: complete entries to the output, the rest to the spill files.
-    fn finish_pass(&mut self, tx_out: &OutputSender) -> Result<WriterReport> {
-        let start = Instant::now();
-        // time blocked on a full output queue: high means the output thread is the limit
-        let mut waited = Duration::ZERO;
-        let mut send = |batch: OutputBatch| -> Result<()> {
-            // formatting is this writer's own work; only the queue wait counts
-            let formatted = tx_out.format(batch)?;
-            let t = Instant::now();
-            tx_out.send_formatted(formatted)?;
-            waited += t.elapsed();
-            Ok(())
-        };
+    /// Drains the table at the end of a pass: complete entries in batches to `emit`, the
+    /// rest to the spill files.
+    pub fn finish_pass(
+        &mut self,
+        mut emit: impl FnMut(OutputBatch) -> Result<()>,
+    ) -> Result<PartitionReport> {
         let spiller = &mut self.spiller;
         let mut out = OutputBatch::default();
         let mut direct = 0u64;
@@ -103,32 +63,18 @@ impl Writer {
             out.push(&entry.seq, &entry.accs);
             direct += 1;
             if out.byte_len() >= OUTPUT_BATCH_BYTES {
-                send(mem::take(&mut out))?;
+                emit(mem::take(&mut out))?;
             }
             Ok(())
         })?;
         if !out.is_empty() {
-            send(out)?;
+            emit(out)?;
         }
         let spilled = self.spiller.finish_pass()?;
-
-        let stats = self.pass_stats();
-        debug!(
-            "writer {}: {} new, {} duplicates, {} evicted ({} for the heap budget), {} direct; \
-             drained in {:.1} s, {:.1} s of it waiting for the output",
-            self.idx,
-            stats.inserted,
-            stats.hits,
-            stats.evicted,
-            stats.evicted_heap,
-            direct,
-            start.elapsed().as_secs_f64(),
-            waited.as_secs_f64()
-        );
-        Ok(WriterReport {
+        Ok(PartitionReport {
             spilled,
             direct,
-            stats,
+            stats: self.pass_stats(),
         })
     }
 

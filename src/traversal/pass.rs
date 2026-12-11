@@ -9,18 +9,19 @@ use anyhow::{Result, anyhow, ensure};
 use tracing::debug;
 
 use super::threads::read_graphs;
-use super::{PassReport, ProcessParams, plan::Sizing, stages, stages::join_all};
+use super::{PassReport, ProcessParams, plan::Sizing, stages};
 use crate::{
-    dedup::{Spiller, Writer},
+    dedup::{Partition, Spiller},
     graph::{MAX_PTMS, MAX_VARIANTS, TraversalContext},
     input::GraphSource,
     model::Interval,
     output::OutputSender,
+    support::join_all,
 };
 
 /// Runs traversal passes. The threads of a pass live only for that pass; the writers'
 /// dedup tables and spill files persist between passes.
-pub struct ProcessPipeline {
+pub struct Traversal {
     tmp_dir: PathBuf,
     max_vars: u16,
     max_ptms: u16,
@@ -28,10 +29,10 @@ pub struct ProcessPipeline {
     sizing: Sizing,
     source: Arc<dyn GraphSource>,
     tx_out: OutputSender,
-    writers: Vec<Writer>,
+    partitions: Vec<Partition>,
 }
 
-impl ProcessPipeline {
+impl Traversal {
     /// Allocates the dedup tables. [`Self::finish`] (or dropping the pipeline) releases
     /// its output sender.
     pub fn new(
@@ -55,10 +56,10 @@ impl ProcessPipeline {
         // every table is written in full up front (no allocation or first touch during
         // the traversal); one thread per table, since this is bound by page faults
         let start = Instant::now();
-        let writers = thread::scope(|s| {
+        let partitions = thread::scope(|s| {
             let handles: Vec<_> = (0..sizing.n_writers)
                 .map(|idx| {
-                    s.spawn(move || Writer::new(idx, sizing.table, tmp_dir, sizing.n_shards))
+                    s.spawn(move || Partition::new(idx, sizing.table, tmp_dir, sizing.n_shards))
                 })
                 .collect();
             handles
@@ -78,7 +79,7 @@ impl ProcessPipeline {
             sizing,
             source,
             tx_out,
-            writers,
+            partitions,
         })
     }
 
@@ -87,11 +88,11 @@ impl ProcessPipeline {
     /// dropping visits every entry (~7 s for ~88 GB), while the process ends soon after
     /// and the kernel reclaims the pages without touching them.
     pub fn finish(self, free_tables: bool) {
-        let Self { writers, .. } = self;
+        let Self { partitions, .. } = self;
         if free_tables {
-            drop(writers);
+            drop(partitions);
         } else {
-            std::mem::forget(writers);
+            std::mem::forget(partitions);
         }
     }
 
@@ -115,12 +116,13 @@ impl ProcessPipeline {
             intervals: intervals.into(),
         };
         let sizing = &self.sizing;
-        let (source, tx_out, writers) = (&*self.source, &self.tx_out, &mut self.writers);
+        let (source, tx_out, partitions) = (&*self.source, &self.tx_out, &mut self.partitions);
 
         let start = Instant::now();
         let (n_graphs, reports) = thread::scope(|s| -> Result<_> {
             let (tx_reuse, rx_reuse) = stages::batch_pool(sizing)?;
-            let (txs_writer, writer_handles) = stages::spawn_writers(s, writers, tx_reuse, tx_out)?;
+            let (txs_writer, writer_handles) =
+                stages::spawn_writers(s, partitions, tx_reuse, tx_out)?;
             let (tx_jobs, worker_handles) =
                 stages::spawn_workers(s, sizing, &ctx, txs_writer, rx_reuse)?;
 

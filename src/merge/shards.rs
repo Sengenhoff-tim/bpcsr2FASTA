@@ -1,6 +1,6 @@
 //! Final dedup of the shard files of all intervals that spilled.
 
-use std::{fs::read_dir, path::PathBuf, thread};
+use std::{fs::read_dir, path::PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::bounded;
@@ -9,6 +9,7 @@ use tracing::{debug, warn};
 use crate::{
     config::tuning::{EXPANSION_ESTIMATE, SHARD_PATHS_PER_WORKER},
     output::OutputSender,
+    support::{join, spawn},
 };
 
 use super::threads::shard_worker;
@@ -68,12 +69,12 @@ pub fn dedup_spilled(
     debug!("DEDUP {} shard files with {} workers", files.len(), workers);
 
     let (tx_paths, rx_paths) = bounded::<PathBuf>(workers * SHARD_PATHS_PER_WORKER);
-    let handles: Vec<_> = (0..workers)
+    let handles = (0..workers)
         .map(|_| {
             let (rx, tx) = (rx_paths.clone(), tx_out.clone());
-            thread::spawn(move || shard_worker(rx, tx))
+            spawn("shard worker", move || shard_worker(rx, tx))
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     drop((rx_paths, tx_out));
 
     let mut send_err = None;
@@ -86,9 +87,7 @@ pub fn dedup_spilled(
     drop(tx_paths);
 
     for handle in handles {
-        handle
-            .join()
-            .map_err(|_| anyhow!("shard worker panicked"))??;
+        join(handle)?;
     }
     send_err.map_or(Ok(()), Err)
 }
