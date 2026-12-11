@@ -5,13 +5,17 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    io::Write,
     path::Path,
 };
 
 use anyhow::{Context, Result, ensure};
 
-use super::{Construction, RunOutput, describe, find_paths};
-use crate::input::{GRAPH_INDEX_FILE, GraphIndex, GraphReader};
+use super::{Construction, Limits, RunOutput, describe, find_paths};
+use crate::{
+    input::{GRAPH_INDEX_FILE, GraphIndex, GraphReader},
+    model::WEIGHT_FACTOR,
+};
 
 /// One way a peptide is built from one graph.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,4 +102,42 @@ pub struct Recovery {
     pub rows: Vec<Recovered>,
     /// peptides without any path in their graphs (should not happen)
     pub unexplained: Vec<u64>,
+}
+
+impl Recovery {
+    /// Writes one CSV row per recovered path (columns: see `recover_metadata`). `EMITTED`
+    /// stays empty without `limits`.
+    pub fn write_csv(&self, out: impl Write, limits: Option<&Limits>) -> Result<()> {
+        let mut csv = csv::Writer::from_writer(out);
+        csv.write_record([
+            "ID",
+            "ACC",
+            "SPOS",
+            "EPOS",
+            "MSSCLVG",
+            "VARS",
+            "PTMS",
+            "MASS",
+            "EMITTED",
+            "QUALIFIERS",
+        ])?;
+        let pos = |p: Option<u32>| p.map_or("?".to_string(), |p| p.to_string());
+        for row in &self.rows {
+            let c = &row.construction;
+            csv.write_record([
+                row.peptide.to_string(),
+                c.accession.clone(),
+                pos(c.start),
+                pos(c.end),
+                c.missed_cleavages.to_string(),
+                c.variants.to_string(),
+                c.ptms.to_string(),
+                format!("{}.{:09}", c.mass / WEIGHT_FACTOR, c.mass % WEIGHT_FACTOR),
+                limits.map_or(String::new(), |l| c.emitted(l).to_string()),
+                c.qualifiers.join("|"),
+            ])?;
+        }
+        csv.flush()?;
+        Ok(())
+    }
 }

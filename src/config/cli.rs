@@ -5,6 +5,10 @@ use clap::{Parser, ValueEnum};
 use crate::graph::{MAX_PTMS, MAX_VARIANTS};
 
 /// Detail of `exceptions.log`.
+/// Default of `--max_vars`, `--max_ptms` and `--max_missed_cleavages`, also used by
+/// `recover_metadata` for runs without a run record.
+pub const DEFAULT_LIMIT: u16 = 3;
+
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogLevel {
     /// What the run did: input, passes, progress, output, warnings and errors.
@@ -62,7 +66,7 @@ pub struct Cli {
         short = 'v',
         long = "max_vars",
         value_name = "U16",
-        default_value_t = 3,
+        default_value_t = DEFAULT_LIMIT,
         value_parser = clap::value_parser!(u16).range(0..=MAX_VARIANTS as i64),
         help = "Maximum variants per peptide (protgraph VC), at most 254. Defaults to 3."
     )]
@@ -71,7 +75,7 @@ pub struct Cli {
     #[arg(
         long = "max_ptms",
         value_name = "U16",
-        default_value_t = 3,
+        default_value_t = DEFAULT_LIMIT,
         value_parser = clap::value_parser!(u16).range(0..=MAX_PTMS as i64),
         help = "Maximum variable modifications per peptide (VARMOD qualifiers of graphs built with protgraph -vm), at most 254. Set it to the search engine's maximum of variable modifications. Defaults to 3."
     )]
@@ -81,7 +85,7 @@ pub struct Cli {
         short = 'c',
         long = "max_missed_cleavages",
         value_name = "U16",
-        default_value_t = 3,
+        default_value_t = DEFAULT_LIMIT,
         help = "Maximum missed cleavages per peptide. Defaults to 3."
     )]
     pub max_cleavages: u16,

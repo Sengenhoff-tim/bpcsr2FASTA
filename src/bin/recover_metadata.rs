@@ -28,8 +28,8 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 
 use bpcsr_to_fasta::{
-    config::read_query_csv,
-    model::{Interval, IntervalVecExt, WEIGHT_FACTOR},
+    config::{DEFAULT_LIMIT, read_query_csv},
+    model::{Interval, IntervalVecExt},
     output::RunRecord,
     recover::{Limits, recover},
 };
@@ -120,7 +120,8 @@ fn try_main() -> Result<()> {
     };
     // a flag, else the run's value, else the run default
     let limit = |flag: Option<u32>, of_run: fn(&RunRecord) -> u32| {
-        flag.or(record.as_ref().map(of_run)).unwrap_or(3)
+        flag.or(record.as_ref().map(of_run))
+            .unwrap_or(DEFAULT_LIMIT.into())
     };
     let limits = intervals.as_deref().map(|intervals| Limits {
         max_vars: limit(args.max_vars, |r| r.max_vars),
@@ -137,38 +138,7 @@ fn try_main() -> Result<()> {
         ),
         None => Box::new(io::stdout().lock()),
     };
-    let mut csv = csv::Writer::from_writer(sink);
-    csv.write_record([
-        "ID",
-        "ACC",
-        "SPOS",
-        "EPOS",
-        "MSSCLVG",
-        "VARS",
-        "PTMS",
-        "MASS",
-        "EMITTED",
-        "QUALIFIERS",
-    ])?;
-    let pos = |p: Option<u32>| p.map_or("?".to_string(), |p| p.to_string());
-    for row in &recovery.rows {
-        let c = &row.construction;
-        csv.write_record([
-            row.peptide.to_string(),
-            c.accession.clone(),
-            pos(c.start),
-            pos(c.end),
-            c.missed_cleavages.to_string(),
-            c.variants.to_string(),
-            c.ptms.to_string(),
-            format!("{}.{:09}", c.mass / WEIGHT_FACTOR, c.mass % WEIGHT_FACTOR),
-            limits
-                .as_ref()
-                .map_or(String::new(), |l| c.emitted(l).to_string()),
-            c.qualifiers.join("|"),
-        ])?;
-    }
-    csv.flush()?;
+    recovery.write_csv(sink, limits.as_ref())?;
 
     if !recovery.unexplained.is_empty() {
         bail!(
