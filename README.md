@@ -160,3 +160,7 @@ next to the orchestrator that spawns them. Unit tests are in a `tests.rs` per di
 | `merge/` | `shards.rs` | dedup of the spilled shards at the end: shard worker threads, `group.rs` |
 | `output/` | `sink.rs` | output files: `format/` names, formats and gzip, batches, run record; `file_stream.rs` file writer threads |
 | `recover/` | `recovery.rs` | `recover_metadata`: paths that spell a peptide |
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).
