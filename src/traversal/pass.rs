@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Result, anyhow, ensure};
 use tracing::debug;
 
-use super::{ProcessParams, reader::read_graphs, sizing::Sizing, stages};
+use super::{TraversalParams, reader::read_graphs, sizing::Sizing, stages};
 use crate::{
     dedup::{Partition, PartitionReport, Spiller, TableStats},
     graph::{MAX_PTMS, MAX_VARIANTS, TraversalContext},
@@ -35,7 +35,7 @@ impl Traversal {
     /// Allocates the dedup tables. [`Self::finish`] (or dropping the pipeline) releases
     /// its output sender.
     pub fn new(
-        params: &ProcessParams,
+        params: &TraversalParams,
         source: Arc<BpcsrFile>,
         tmp_dir: &Path,
         tx_out: OutputSender,

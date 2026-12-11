@@ -30,7 +30,7 @@ pub(crate) use batch::MemBuffer;
 pub(crate) use batch::MemRecord;
 pub(crate) use job::TraversalJob;
 pub(crate) use pass::{PassReport, Traversal};
-pub use sizing::ProcessParams;
+pub use sizing::TraversalParams;
 
 #[cfg(test)]
 mod tests;

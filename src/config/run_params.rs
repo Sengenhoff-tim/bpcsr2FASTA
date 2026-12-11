@@ -6,7 +6,7 @@ use crate::{
     config::tuning::{BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT},
     output::OutputStats,
     support::count,
-    traversal::ProcessParams,
+    traversal::TraversalParams,
 };
 
 use super::Cli;
@@ -18,7 +18,7 @@ pub struct RunParams {
     pub zip: Option<u32>,
     /// number of groups the query intervals are split into, one traversal pass each
     pub passes: usize,
-    pub process: ProcessParams,
+    pub traversal: TraversalParams,
     /// all memory the run may use (`--avail_memory`)
     pub memory: u64,
     /// memory for the final shard dedup when the dedup tables are freed first
@@ -39,7 +39,7 @@ impl RunParams {
             outdir: cli.outdir_path.clone(),
             zip: cli.zip.then_some(cli.zip_level),
             passes: cli.passes as usize,
-            process: ProcessParams {
+            traversal: TraversalParams {
                 threads: worker_threads(cli.avail_processors),
                 max_vars: cli.max_vars,
                 max_ptms: cli.max_ptms,
@@ -70,7 +70,9 @@ impl RunParams {
         if !self.exit_after_run {
             return free_all;
         }
-        let beside_tables = self.memory.saturating_sub(self.process.table_budget as u64);
+        let beside_tables = self
+            .memory
+            .saturating_sub(self.traversal.table_budget as u64);
         match spill_need {
             None => EndOfTraversal {
                 free_tables: false,

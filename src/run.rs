@@ -28,7 +28,7 @@ pub fn run(
     remove_dir_if_exists(&tmp)?;
 
     let sink = OutputSink::spawn(&params.outdir, params.zip)?;
-    let mut traversal = Traversal::new(&params.process, graphs.clone(), &tmp, sink.sender())?;
+    let mut traversal = Traversal::new(&params.traversal, graphs.clone(), &tmp, sink.sender())?;
 
     let groups = split_intervals(intervals, params.passes);
     let mut spilled = Vec::new();
@@ -69,9 +69,9 @@ pub fn run(
     write_accessions(&params.outdir, &accessions, params.zip)?;
     // lets `recover_metadata` tell which paths this run emitted
     RunRecord {
-        max_vars: params.process.max_vars.into(),
-        max_ptms: params.process.max_ptms.into(),
-        max_missed_cleavages: params.process.max_cleavages.into(),
+        max_vars: params.traversal.max_vars.into(),
+        max_ptms: params.traversal.max_ptms.into(),
+        max_missed_cleavages: params.traversal.max_cleavages.into(),
         intervals: intervals.to_vec(),
     }
     .write(&params.outdir)?;
@@ -91,7 +91,7 @@ pub fn run(
         );
         dedup_spilled(
             &spilled,
-            params.process.threads,
+            params.traversal.threads,
             end.dedup_budget,
             sink.sender(),
         )?;

@@ -6,7 +6,7 @@ use tempfile::NamedTempFile;
 use crate::{
     config::{read_query_csv, tuning::GIB},
     model::WEIGHT_FACTOR,
-    traversal::ProcessParams,
+    traversal::TraversalParams,
 };
 
 use super::{EndOfTraversal, RunParams};
@@ -17,7 +17,7 @@ fn params(exit_after_run: bool) -> RunParams {
         outdir: PathBuf::new(),
         zip: None,
         passes: 1,
-        process: ProcessParams {
+        traversal: TraversalParams {
             threads: 1,
             max_vars: 3,
             max_ptms: 3,

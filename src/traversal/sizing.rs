@@ -1,4 +1,4 @@
-//! The parameters of the traversal ([`ProcessParams`]) and the thread counts, queue depths
+//! The parameters of the traversal ([`TraversalParams`]) and the thread counts, queue depths
 //! and buffer sizes derived from them.
 
 use tracing::debug;
@@ -10,7 +10,7 @@ use crate::{
 
 /// Sizing and limits of the traversal pipeline.
 #[derive(Debug, Clone)]
-pub struct ProcessParams {
+pub struct TraversalParams {
     pub threads: usize,
     pub max_vars: u16,
     /// variable modifications (VARMOD) per peptide
@@ -42,7 +42,7 @@ pub(crate) struct Sizing {
 }
 
 impl Sizing {
-    pub fn new(params: &ProcessParams) -> Self {
+    pub fn new(params: &TraversalParams) -> Self {
         let threads = params.threads.max(1);
         let n_writers = WRITERS_PER_THREAD * threads;
         let pool_size = threads * n_writers + n_writers;

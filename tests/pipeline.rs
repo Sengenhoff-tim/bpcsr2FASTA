@@ -23,7 +23,7 @@ use bpcsr_to_fasta::{
     output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RunRecord, output_path},
     recover::{Limits, recover},
     run,
-    traversal::ProcessParams,
+    traversal::TraversalParams,
 };
 use common::fixture::{TestGraph, make_consistent, random_graph, reference_peptides, write_bpcsr};
 
@@ -48,7 +48,7 @@ fn params(
         zip: zip.then_some(3),
         passes: 1,
         exit_after_run: false,
-        process: ProcessParams {
+        traversal: TraversalParams {
             threads,
             max_vars: MAX_VARS,
             max_ptms: MAX_PTMS,
@@ -319,14 +319,14 @@ fn limits_above_the_edge_format_are_rejected() {
     fs::write(&input, write_bpcsr(&case.graphs)).unwrap();
     let outdir = dir.path().join("out");
 
-    type Set = fn(&mut ProcessParams);
+    type Set = fn(&mut TraversalParams);
     let cases: [(&str, Set); 2] = [
         ("max_vars", |p| p.max_vars = MAX_VARIANTS + 1),
         ("max_ptms", |p| p.max_ptms = MAX_PTMS_SUPPORTED + 1),
     ];
     for (name, set) in cases {
         let mut p = params(&outdir, false, 1, 1 << 20, 4);
-        set(&mut p.process);
+        set(&mut p.traversal);
         let graphs = open_graphs(&input).unwrap();
         let err = run(&p, &case.intervals, graphs).unwrap_err().to_string();
         assert!(err.contains(name), "{err}");
