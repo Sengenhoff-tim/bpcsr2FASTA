@@ -24,7 +24,7 @@ smallvec = { version = "1.15", features = ["union"] }
 rand = "0.10.2"
 tempfile = "3.27.0"
 
-# A failing pipeline thread can't be unwound safely (see process_graphs::orchestrator::stages);
+# A failing pipeline thread can't be unwound safely (see support::threads);
 # tests ignore this and unwind.
 [profile.dev]
 panic = "abort"

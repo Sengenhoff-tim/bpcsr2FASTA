@@ -1,0 +1,19 @@
+# Weekly update PRs for crates and GitHub Actions; CI (ci.yml) checks each one.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Only patch updates are grouped. Minor updates get their own PR each,
+      # because for 0.x crates (xxhash-rust, zstd, nix, tracing*) a minor bump
+      # such as 0.14 -> 0.15 can be breaking.
+      cargo-patch:
+        update-types: [patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
