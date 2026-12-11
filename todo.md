@@ -36,6 +36,39 @@ The disk of this VM (`dd`, direct I/O: reads 61 MB/s, writes 441 MB/s) bounds re
 
 ## 2. Reading the input
 
+**Fewer pdbs (protgraph `-elbpcsr_pdb`) is the biggest lever: no code change.** Every node
+stores exactly `n_pdbs` slots of 16 B (unused ones as sentinels), so at 30 pdbs they are ~92% of
+the `.bpcsr`. Measured 10 Dec on the first 1k / 5k entries of the production input
+(production protgraph flags and queries, `--max_vars 3 -c 30 -l 500 -u 5000`, 32 threads,
+warm page cache, 3 runs each):
+
+| pdbs | 1k `.bpcsr` | 1k wall | 5k `.bpcsr` | 5k wall | 5k graphs read / traversal done |
+|---|---|---|---|---|---|
+| 1 | – | – | 159 MB | 6.1–6.3 s | 4.5 / 4.6 s |
+| 2 | 42 MB | 1.5–2.0 s | 204 MB | 5.7–6.3 s | 3.9 / 4.0 s |
+| 5 | – | – | 339 MB | 6.0–6.2 s | 4.3 / 4.5 s |
+| 10 | 116 MB | 1.4–2.1 s | – | – | – |
+| 30 (production) | 301 MB | 1.6–2.1 s | 1,465 MB | 5.9–6.2 s | 4.1 / 4.2 s |
+| 50 | 486 MB | 2.0–2.1 s | – | – | – |
+
+Peptide output identical for every pdb count (pdbs only prune). Even with 1 pdb the traversal
+ends 0.1 s after the last graph: with full digestion and dense queries (38k ranges, ~36% of
+500–5000 Da) coarse intervals prune as well as fine ones. Warm, reading is bound by parsing, not
+bytes; cold on this disk (~100–190 MB/s) size is what counts: 16.3 GB → ~1.8–2.3 GB at 1–2
+pdbs, reading ~86–160 s → ~10–23 s (estimate). Pipeline: `protgraph_elbpcsr_pdb` (production
+30, pipeline default 100).
+
+- [ ] **Sparse queries**: 5k with 1 vs 30 pdbs against ~1% of the ranges (and a narrow
+  targeted set). With wide gaps between queries, coarse pdbs prune less and the traversal
+  could enumerate nearly every path below the upper bound. Decides between 1 and 2–5.
+- [ ] **Cold reading on production size**: full production input at 2–5 pdbs vs 30, page cache
+  dropped (root) or a file not read recently; confirms the estimate above. Also the protgraph
+  build time at full size.
+- [ ] **Variant-rich / trypsin graphs**: repeat on a partition with the densest variant
+  proteins (P35555 465 variants, Q12809, P51787) and on a trypsin build (merged nodes, fewer
+  edges to the end), where remaining-weight intervals are less continuous.
+- [ ] Then set `protgraph_elbpcsr_pdb` in the pipeline (expected 2–5).
+
 - [ ] Split the 154 s → 86 s gain between the kernel read-ahead (`blockdev --setra 8192`, most
   of it per observation) and the `ReadAhead` thread: run commit `63f25bb` (no thread) with the
   kernel setting. The kernel setting does not survive a reboot (udev rule).
@@ -74,8 +107,8 @@ combined edge differ. Deletion chains behave the same way.
   `.bpcsr` (93.5M edges): VC 0: 93,238,834; 1: 283,302; 2: 315; 3: 15; nothing higher.
   Pathological in principle: k adjacent single deletions give O(k²) skip edges (VC up to k)
   and 2^k paths through the region; `max_vars` bounds that only while VC is correct. With
-  reversed order the chain edges all show VC = 1, and the limit stops working there. VC ≥ 7
-  is stored as the reader's cap 7 (3-bit field) and always pruned. VAR_SEQ is not counted in VC (only `-pcsr_ftc` features, default VARIANT; the
+  reversed order the chain edges all show VC = 1, and the limit stops working there. VC 255
+  is the reader's cap (8-bit field) and always pruned (`max_vars` ≤ 254). VAR_SEQ is not counted in VC (only `-pcsr_ftc` features, default VARIANT; the
   `QU` string omits VAR_SEQ).
 
 ## 4. Variable modifications (most important feature)
@@ -101,19 +134,19 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   (±0.002 Da) at m + k·15.994915 on old test6: a peptide appears only with `-vm`, for k = 1, 2.
   (Old test6 is stale: its input came from an old `sp_embl_builder` that broke 5% of the
   variant entries.)
-- [ ] **`--max_ptms`** (next; `--max_vars` stays unchanged). M oxidation alone grows little
-  (+15–29% peptides), but mods on common residues (phospho S/T/Y, deamidation N/Q) would blow
-  up like `max_vars 6` (5k: 13.5× peptides, 11× time), and the output should match the search
-  engine's max variable mods (typically 2–3).
-  - Count `VARMOD[` in `QU` while reading (min over `OR[...]`, like protgraph's
-    `_count_feature`); `recover::paths` already counts it the same way.
-  - protgraph puts VARMOD on every in-edge of a clone, so the count is a node property: store
-    it per node (min over in-edges, warn on mismatch), or per edge if the layout allows.
-  - The edge word (28 bit target | 3 bit variants | 1 bit cleave, `max_vars` ≤ 6) was laid out
-    for alignment of the in-memory blocks, not as a hard limit: revisit the split (or widen
-    the edge) instead of squeezing the PTM count in.
-  - Prune like `max_vars` in `process_edge`; CLI `--max_ptms`, `RunParams` →
-    `ProcessParams` → `TraversalContext`; `recover_metadata` gets the same option for EMITTED.
+- [x] **`--max_ptms`** (11 Dec, default 3, ≤ 254). M oxidation alone grows little (+15–29%
+  peptides), but mods on common residues (phospho S/T/Y, deamidation N/Q) would blow up like
+  `max_vars 6` (5k: 13.5× peptides, 11× time); set it to the search engine's max variable mods.
+  - `VARMOD` features in `QU` are counted per edge while reading (`shared::qualifiers`:
+    `&` at top level, `OR[alt|alt]` with `,` inside, min over alternatives like protgraph's
+    `_count_feature`); `recover::paths` uses the same counter (it ignored `OR` before).
+  - Per edge, not per node: exact whatever protgraph does to in-edges later. The edge is now one
+    word (32 bit target | 8 bit variants | 8 bit ptms | cleave), so `max_vars` goes up to 254
+    too (was 6).
+  - Pruned in `process_edge`; `recover_metadata --max_ptms` for EMITTED.
+  - Checked on the 1k `-vm` build (one wide 1–5000 Da query): `--max_ptms 0` = output of the
+    build without `-vm`; 254 = previous binary; outputs at 0 ⊆ 1 ⊆ 2; the peptides dropped
+    at 2 have 3 Ms.
 - [ ] **protgraph limitation: adjacent Ms are never oxidized together.** `_apply_varmod`
   (`annotate_ptms.py`) clones all M nodes in one batch and links each clone only to the
   *original* neighbours (in-edges from the original predecessor, out-edges to the original
@@ -125,6 +158,16 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   - Check with `recover_metadata` on a `-vm` run: a peptide with MM should list a path with
     `PTMS = 2` covering both.
   - Until then such peptides are missing at those masses whatever `--max_ptms` allows.
+- [ ] **protgraph bug: a clone's in-edges lose their qualifiers.** `_apply_varmod` gives each
+  clone in-edge `[VARMOD]` only instead of the in-edge's qualifiers plus VARMOD, and mods run
+  after variants and digestion (`graph_generator`: features → digest → `annotate_ptms`). So an
+  oxidized M reached over a variant edge (V → M, or a deletion skipping onto an M) has VC 0: it
+  escapes `--max_vars` and its annotation lacks the variant. 1k `-vm` build: 312 of 24,135
+  clone in-edges lost VC 1 → 0, in 106 of 1000 graphs (+69 lost other qualifiers);
+  e.g. A6NH00 `VARIANT[69:69,V -> M]` → clone edge `VARMOD[?:?,M:15.994915]`, VC 0.
+  - Fix upstream: clone in-edge qualifiers = in-edge qualifiers + VARMOD (same as the
+    out-edges, which do copy theirs). Not repairable in the reader: the original edge can't be
+    matched reliably (variant nodes have no position).
 - [ ] Check `NPEPTERM`/`CPEPTERM` mods: they add nodes with an empty sequence. (Recovery
   already passes such nodes; the traversal treats them like any node.)
 - [ ] `recover_metadata` needs the run's queries and limits for EMITTED: write the run
@@ -159,6 +202,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   - Fewer bytes to read only if protgraph exports binned pdbs (the pdbs are ~90% of the
     `.bpcsr`; u16 pairs would cut the file to about a third), but the bin width then depends
     on the run's upper bound. A protgraph topic.
+  - Mostly superseded by fewer pdbs (see 2): 1–2 pdbs already cut the file ~7–9×.
 - [ ] Parallel `.bpcsr` parsing: the parser is not CPU-bound (reader ~30% busy).
 - [ ] Oversized tables on small runs: test6 takes 2.4 s with 1 GB of tables vs ~3.9 s with
   40 GB (freeing at exit). Only test-size runs pay this.

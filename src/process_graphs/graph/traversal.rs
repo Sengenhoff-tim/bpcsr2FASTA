@@ -18,8 +18,13 @@ impl ProteinGraph {
             return None;
         }
 
-        let var = current.var + edge.features();
+        let var = current.var + edge.variants();
         if var > ctx.max_variants {
+            return None;
+        }
+
+        let ptms = current.ptms + edge.ptms();
+        if ptms > ctx.max_ptms {
             return None;
         }
 
@@ -31,6 +36,7 @@ impl ProteinGraph {
             .then_some(PathState {
                 node: target,
                 var,
+                ptms,
                 cleaves,
                 tv,
             })

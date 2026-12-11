@@ -16,7 +16,7 @@ use super::{
 use crate::{
     deduplicate_output::OutputSender,
     process_graphs::{
-        graph::MAX_VARIANTS,
+        graph::{MAX_PTMS, MAX_VARIANTS},
         io::GraphSource,
         threading::{Spiller, Writer, read_graphs},
         utilities::{Interval, TraversalContext},
@@ -28,6 +28,7 @@ use crate::{
 pub struct ProcessPipeline {
     tmp_dir: PathBuf,
     max_vars: u16,
+    max_ptms: u16,
     max_cleavages: u16,
     jobs_per_graph: usize,
     sizing: Sizing,
@@ -49,6 +50,11 @@ impl ProcessPipeline {
             params.max_vars <= MAX_VARIANTS,
             "max_vars {} exceeds the supported maximum of {MAX_VARIANTS}",
             params.max_vars
+        );
+        ensure!(
+            params.max_ptms <= MAX_PTMS,
+            "max_ptms {} exceeds the supported maximum of {MAX_PTMS}",
+            params.max_ptms
         );
         let sizing = Sizing::new(params);
         sizing.log();
@@ -73,6 +79,7 @@ impl ProcessPipeline {
         Ok(Self {
             tmp_dir: tmp_dir.to_path_buf(),
             max_vars: params.max_vars,
+            max_ptms: params.max_ptms,
             max_cleavages: params.max_cleavages,
             jobs_per_graph: params.jobs_per_graph,
             sizing,
@@ -110,6 +117,7 @@ impl ProcessPipeline {
     pub fn run_pass(&mut self, intervals: &[Interval]) -> Result<PassReport> {
         let ctx = TraversalContext {
             max_variants: self.max_vars,
+            max_ptms: self.max_ptms,
             max_missed_cleavages: self.max_cleavages,
             intervals: intervals.into(),
         };

@@ -16,6 +16,7 @@ impl ProteinGraph {
         open.push_back(vec![PathState {
             node: ROOT,
             var: 0,
+            ptms: 0,
             cleaves: 0,
             tv: 0,
         }]);

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 
-use crate::process_graphs::graph::MAX_VARIANTS;
+use crate::process_graphs::graph::{MAX_PTMS, MAX_VARIANTS};
 
 /// Detail of `exceptions.log`.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,9 +51,18 @@ pub struct Cli {
         value_name = "U16",
         default_value_t = 3,
         value_parser = clap::value_parser!(u16).range(0..=MAX_VARIANTS as i64),
-        help = "Maximum variants per peptide, at most 6. Defaults to 3."
+        help = "Maximum variants per peptide (protgraph VC), at most 254. Defaults to 3."
     )]
     pub max_vars: u16,
+
+    #[arg(
+        long = "max_ptms",
+        value_name = "U16",
+        default_value_t = 3,
+        value_parser = clap::value_parser!(u16).range(0..=MAX_PTMS as i64),
+        help = "Maximum variable modifications per peptide (VARMOD qualifiers of graphs built with protgraph -vm), at most 254. Set it to the search engine's maximum of variable modifications. Defaults to 3."
+    )]
+    pub max_ptms: u16,
 
     #[arg(
         short = 'c',

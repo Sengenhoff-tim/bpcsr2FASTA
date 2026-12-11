@@ -5,7 +5,7 @@ use std::{fs, io::Cursor};
 use rand::{SeedableRng, rngs::StdRng};
 use tempfile::tempdir;
 
-use super::fixture::{random_graph, write_bpcsr};
+use super::fixture::{ptm_count, random_graph, write_bpcsr};
 use crate::{
     convert_graphs::{
         BpcsrFile, open_graphs,
@@ -50,7 +50,8 @@ fn reader_keeps_first_accession_and_skips_start_end_sequences() {
     // every edge of the root keeps its flags, sentinel pdbs are dropped and the rest sorted
     let root = g.node(0);
     for (e, i) in root.edges().zip(tg.edges_of(0)) {
-        assert_eq!(e.features(), tg.vc[i] as u16);
+        assert_eq!(e.variants(), tg.vc[i] as u16);
+        assert_eq!(e.ptms(), ptm_count(&tg.qualifiers[i]));
         assert_eq!(e.cleaves(), (tg.cleaved[i] != 0) as u16);
         let target = g.node(e.target());
         assert_eq!(target.mono_weight(), tg.weights[tg.targets[i] as usize]);
@@ -164,5 +165,9 @@ fn open_graphs_streams_the_bpcsr_and_writes_nothing() {
     }
     assert!(graphs.next_graph().unwrap().is_none());
     assert_eq!(source.accessions().known(), table.names());
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "only the input");
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        1,
+        "only the input"
+    );
 }

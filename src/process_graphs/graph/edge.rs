@@ -1,34 +1,46 @@
-//! Packed edge: `target offset (28 bit) | features (3 bit) | cleave (1 bit)`.
+//! Packed edge, one word:
+//! `target offset (bits 32..64) | ptms (bits 9..17) | variants (bits 1..9) | cleave (bit 0)`.
 //!
-//! Feature counts are capped at [`FEATURE_CAP`]: a stored cap means "more than any allowed
-//! `max_vars`", so such edges are always pruned, exactly like with their real count.
+//! Counts are capped at [`COUNT_CAP`]: a stored cap means "more than any allowed
+//! `max_vars` / `max_ptms`", so such edges are always pruned, exactly like with their real
+//! count.
 
 use anyhow::{Result, bail};
 
-const FEATURE_BITS: u32 = 3;
-const FEATURE_MASK: u32 = (1 << FEATURE_BITS) - 1;
-const TARGET_SHIFT: u32 = 1 + FEATURE_BITS;
-/// Edge targets are stored with 28 bits (2 GiB of arena per graph).
-pub const MAX_OFFSET: usize = (1 << (32 - TARGET_SHIFT)) - 1;
-/// Feature counts of this value or more are stored as this value.
-pub const FEATURE_CAP: u8 = FEATURE_MASK as u8;
+const COUNT_BITS: u32 = 8;
+const COUNT_MASK: u64 = (1 << COUNT_BITS) - 1;
+const VARIANTS_SHIFT: u32 = 1;
+const PTMS_SHIFT: u32 = VARIANTS_SHIFT + COUNT_BITS;
+const TARGET_SHIFT: u32 = 32;
+/// Edge targets are stored with 32 bits (32 GiB of arena per graph).
+pub const MAX_OFFSET: usize = u32::MAX as usize;
+/// Counts of this value or more are stored as this value.
+pub const COUNT_CAP: u8 = COUNT_MASK as u8;
 /// Largest `max_vars` the edge format supports exactly: one below the cap.
-pub const MAX_VARIANTS: u16 = FEATURE_CAP as u16 - 1;
+pub const MAX_VARIANTS: u16 = COUNT_CAP as u16 - 1;
+/// Largest `max_ptms` the edge format supports exactly: one below the cap.
+pub const MAX_PTMS: u16 = COUNT_CAP as u16 - 1;
 
 /// Edge as stored in a node block. The target is the word offset of the target block.
 #[derive(Clone, Copy, Debug)]
-pub struct Edge(pub(super) u32);
+pub struct Edge(pub(super) u64);
 
 impl Edge {
     #[inline]
     pub fn target(self) -> u32 {
-        self.0 >> TARGET_SHIFT
+        (self.0 >> TARGET_SHIFT) as u32
     }
 
-    /// Feature count, capped at [`FEATURE_CAP`].
+    /// Variant count (`VC`), capped at [`COUNT_CAP`].
     #[inline]
-    pub fn features(self) -> u16 {
-        ((self.0 >> 1) & FEATURE_MASK) as u16
+    pub fn variants(self) -> u16 {
+        ((self.0 >> VARIANTS_SHIFT) & COUNT_MASK) as u16
+    }
+
+    /// Variable modifications (`VARMOD` in `QU`), capped at [`COUNT_CAP`].
+    #[inline]
+    pub fn ptms(self) -> u16 {
+        ((self.0 >> PTMS_SHIFT) & COUNT_MASK) as u16
     }
 
     #[inline]
@@ -41,7 +53,8 @@ impl Edge {
 #[derive(Clone, Copy, Debug)]
 pub struct RawEdge {
     pub target: u32,
-    pub features: u8,
+    pub variants: u8,
+    pub ptms: u8,
     pub cleave: bool,
 }
 
@@ -51,9 +64,14 @@ impl RawEdge {
         let Some(&target) = offsets.get(self.target as usize) else {
             bail!("edge target {} out of range", self.target);
         };
-        let features = self.features.min(FEATURE_CAP) as u32;
+        // a u8 fills its field exactly: counts are capped by the caller (saturating)
+        const _: () = assert!(COUNT_CAP == u8::MAX);
+        let (variants, ptms) = (self.variants as u64, self.ptms as u64);
         Ok(Edge(
-            target << TARGET_SHIFT | features << 1 | self.cleave as u32,
+            (target as u64) << TARGET_SHIFT
+                | ptms << PTMS_SHIFT
+                | variants << VARIANTS_SHIFT
+                | self.cleave as u64,
         ))
     }
 }

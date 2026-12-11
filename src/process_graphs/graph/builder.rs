@@ -47,7 +47,7 @@ impl ProteinGraph {
             );
             ensure!(
                 total <= MAX_OFFSET,
-                "graph too large: node {i} at word offset {total} exceeds 28 bit addressing"
+                "graph too large: node {i} at word offset {total} exceeds 32 bit addressing"
             );
             offsets.push(total as u32);
             total += block_words(node.edges.len(), node.pdbs.len(), node.seq.len());
@@ -62,12 +62,8 @@ impl ProteinGraph {
                 arena.push(iv.lower as u64);
                 arena.push(iv.upper as u64);
             }
-            for pair in node.edges.chunks(2) {
-                let mut word = 0u64;
-                for (j, edge) in pair.iter().enumerate() {
-                    word |= (edge.encode(&offsets)?.0 as u64) << (32 * j);
-                }
-                arena.push(word);
+            for edge in node.edges {
+                arena.push(edge.encode(&offsets)?.0);
             }
             arena.extend(encode_seq(node.seq));
         }

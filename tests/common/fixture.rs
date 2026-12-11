@@ -12,6 +12,37 @@ use super::Interval;
 
 pub const PDB_SENTINEL: (i64, i64) = (i64::MAX, i64::MAX);
 
+/// Qualifier strings as protgraph writes them (`&` between features, `OR[alt|alt]` with `,`
+/// inside an alternative) and their variable modification count: `VARMOD` features, an
+/// `OR` counting its smallest alternative.
+pub const QUALIFIERS: &[(&str, u16)] = &[
+    ("", 0),
+    ("VARIANT[7:7,R -> W, VAR_3]", 0),
+    ("VARMOD[3:3,M:15.994915]", 1),
+    ("VARIANT[2:2,A -> C, VAR_1]&VARMOD[1:1,NPEPTERM:42.0]", 1),
+    ("VARMOD[4:4,S:79.966331]&VARMOD[5:5,T:79.966331]", 2),
+    (
+        "OR[VARMOD[1:1,S:79.9],VARMOD[2:2,S:79.9]|VARMOD[3:3,T:79.9]]",
+        1,
+    ),
+    ("OR[VARMOD[1:1,S:79.9]|VARIANT[2:2,Missing, VAR_2]]", 0),
+    (
+        "OR[VARMOD[1:1,S:79.9],VARMOD[2:2,T:79.9]|VARMOD[3:3,S:79.9],VARIANT[4:4,A -> C | D, VAR_4]]&VARMOD[6:6,M:15.994915]",
+        2,
+    ),
+];
+
+/// Variable modifications of a qualifier string: from [`QUALIFIERS`], else (real files)
+/// the `VARMOD` features of a string without `OR`.
+pub fn ptm_count(q: &str) -> u16 {
+    if let Some(&(_, n)) = QUALIFIERS.iter().find(|(s, _)| *s == q) {
+        return n;
+    }
+    let n = q.matches("VARMOD[").count() as u16;
+    assert!(n == 0 || !q.contains("OR["), "no reference count for {q:?}");
+    n
+}
+
 /// Mirrors the .bpcsr sections one to one.
 #[derive(Clone, Debug, Default)]
 pub struct TestGraph {
@@ -170,10 +201,17 @@ pub fn random_graph(rng: &mut StdRng, n_nodes: usize, n_pdbs: usize) -> TestGrap
                 g.cleaved.push(rng.random_bool(0.3) as u8);
                 g.vc.push(match rng.random_range(0..40) {
                     0..=7 => rng.random_range(1..=3),
-                    8 => rng.random_range(4..=40), // up to beyond the stored cap
+                    8 => rng.random_range(4..=40),
+                    9 => rng.random_range(253..=255), // around the stored cap
                     _ => 0,
                 });
-                g.qualifiers.push("q".into());
+                // mostly no qualifier, as in real graphs
+                let q = if rng.random_bool(0.6) {
+                    QUALIFIERS[0].0
+                } else {
+                    QUALIFIERS[rng.random_range(1..QUALIFIERS.len())].0
+                };
+                g.qualifiers.push(q.into());
             }
         }
         g.edge_ends.push(g.targets.len() as u32);
@@ -201,6 +239,7 @@ pub fn reference_peptides(
     g: &TestGraph,
     queries: &[Interval],
     max_vars: u16,
+    max_ptms: u16,
     max_cleavages: u16,
 ) -> Vec<String> {
     fn passes(g: &TestGraph, node: usize, tv: i64, queries: &[Interval]) -> bool {
@@ -216,9 +255,10 @@ pub fn reference_peptides(
     fn dfs(
         g: &TestGraph,
         queries: &[Interval],
-        limits: (u16, u16),
+        limits: (u16, u16, u16),
         node: usize,
         var: u16,
+        ptms: u16,
         clv: u16,
         tv: i64,
         path: &mut Vec<usize>,
@@ -236,13 +276,14 @@ pub fn reference_peptides(
         for e in g.edges_of(node) {
             let t = g.targets[e] as usize;
             let var = var + g.vc[e] as u16;
+            let ptms = ptms + ptm_count(&g.qualifiers[e]);
             let clv = clv + (g.cleaved[e] != 0) as u16;
             let tv = tv + g.weights[t];
-            if var > limits.0 || clv > limits.1 || !passes(g, t, tv, queries) {
+            if var > limits.0 || ptms > limits.1 || clv > limits.2 || !passes(g, t, tv, queries) {
                 continue;
             }
             path.push(t);
-            dfs(g, queries, limits, t, var, clv, tv, path, out);
+            dfs(g, queries, limits, t, var, ptms, clv, tv, path, out);
             path.pop();
         }
     }
@@ -251,7 +292,8 @@ pub fn reference_peptides(
     dfs(
         g,
         queries,
-        (max_vars, max_cleavages),
+        (max_vars, max_ptms, max_cleavages),
+        0,
         0,
         0,
         0,

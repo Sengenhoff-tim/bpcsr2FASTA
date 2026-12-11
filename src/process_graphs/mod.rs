@@ -4,4 +4,5 @@ mod orchestrator;
 pub(crate) mod threading;
 pub mod utilities;
 
+pub use graph::{MAX_PTMS, MAX_VARIANTS};
 pub use orchestrator::{PassReport, ProcessParams, ProcessPipeline};

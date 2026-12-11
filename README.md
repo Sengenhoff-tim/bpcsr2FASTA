@@ -16,7 +16,8 @@ This tool processes protein graphs against mass range queries to identify matchi
 
 | Argument | Short | Long | Default | Description |
 |----------|-------|------|---------|-------------|
-| Max variants | `-v` | `--max_vars` | 3 | Maximum sequence variants per peptide, at most 6 |
+| Max variants | `-v` | `--max_vars` | 3 | Maximum sequence variants per peptide (protgraph `VC`), at most 254 |
+| Max variable modifications | | `--max_ptms` | 3 | Maximum variable modifications per peptide, at most 254: `VARMOD` qualifiers of graphs built with protgraph `-vm` (an `OR` counts its smallest alternative). Set it to the search engine's maximum. protgraph builds the modifications into the graph, so the reader adds none itself |
 | Max missed cleavages | `-c` | `--max_missed_cleavages` | 3 | Maximum cleavage misses. For full digestion, this describes maximum peptide length |
 | Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da), clamps as sanity check |
 | Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da), clamps as sanity check |
@@ -72,7 +73,7 @@ selected peptides again (via `graphs.idx`, so the input `.bpcsr` must still exis
 and lists every path that spells each peptide:
 
 ```
-recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -v 3 -c 30 -l 500 -u 5000]
+recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -v 3 --max_ptms 3 -c 30 -l 500 -u 5000]
 ```
 
 | Column | Content |
@@ -81,7 +82,7 @@ recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -v 3 -c 30 -l 500 
 | `ACC` | accession of the isoform the path runs through |
 | `SPOS`, `EPOS` | first and last residue position (isoform position if set; `?` for variant nodes, which have none) |
 | `MSSCLVG`, `VARS` | missed cleavages and variant count, counted like the run |
-| `PTMS` | variable modifications (`VARMOD` qualifiers, protgraph `-vm`) |
+| `PTMS` | variable modifications (`VARMOD` qualifiers, protgraph `-vm`), counted like the run |
 | `MASS` | Da |
 | `EMITTED` | whether the run emits this path; needs the run's `-q` and limits, empty without `-q` |
 | `QUALIFIERS` | non-empty qualifiers of the path's edges, `|`-separated |

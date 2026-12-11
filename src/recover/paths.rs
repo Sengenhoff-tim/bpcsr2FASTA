@@ -1,10 +1,7 @@
 //! Finds the paths of a graph that spell a peptide and describes how each was built.
 
 use super::full_graph::{FullGraph, NO_POSITION};
-use crate::process_graphs::utilities::Interval;
-
-/// Marker of a variable modification in a qualifier string (protgraph `-vm`).
-const VARMOD: &str = "VARMOD[";
+use crate::{process_graphs::utilities::Interval, shared::qualifiers::count_varmods};
 
 /// How one path builds the peptide. Counts follow the reader's traversal: over all edges of
 /// the path, from the root to the terminal.
@@ -18,7 +15,7 @@ pub struct Construction {
     pub missed_cleavages: u32,
     /// VC sum (what `--max_vars` limits)
     pub variants: u32,
-    /// VARMOD qualifiers
+    /// VARMOD qualifiers (an `OR` counts its smallest alternative; what `--max_ptms` limits)
     pub ptms: u32,
     /// 1e-9 Da
     pub mass: i64,
@@ -29,6 +26,7 @@ pub struct Construction {
 /// Run limits to tell which paths the run itself would have emitted.
 pub struct Limits<'a> {
     pub max_vars: u32,
+    pub max_ptms: u32,
     pub max_missed_cleavages: u32,
     /// sorted and merged query intervals (1e-9 Da)
     pub intervals: &'a [Interval],
@@ -37,6 +35,7 @@ pub struct Limits<'a> {
 impl Construction {
     pub fn emitted(&self, limits: &Limits) -> bool {
         self.variants <= limits.max_vars
+            && self.ptms <= limits.max_ptms
             && self.missed_cleavages <= limits.max_missed_cleavages
             && limits
                 .intervals
@@ -102,7 +101,7 @@ pub fn describe(g: &FullGraph, edges: &[usize]) -> Construction {
         c.variants += g.var_count[e] as u32;
         let q = &g.qualifiers[e];
         if !q.is_empty() {
-            c.ptms += q.matches(VARMOD).count() as u32;
+            c.ptms += count_varmods(q.as_bytes());
             c.qualifiers.push(q.clone());
         }
         if !g.residues(target).is_empty() {

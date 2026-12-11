@@ -20,7 +20,7 @@ use bpcsr_to_fasta::{
     deduplicate_output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, output_path},
     pipeline::{RunParams, RunReport, run},
     process_graphs::{
-        ProcessParams,
+        MAX_PTMS as MAX_PTMS_SUPPORTED, MAX_VARIANTS, ProcessParams,
         utilities::{Interval, IntervalVecExt},
     },
     recover::{Limits, recover},
@@ -30,6 +30,9 @@ use common::fixture::{TestGraph, make_consistent, random_graph, reference_peptid
 
 /// Variant limit of all runs (the CLI default).
 const MAX_VARS: u16 = 3;
+/// Variable modification limit of all runs (below the CLI default, so that it prunes the
+/// fixture's qualifiers).
+const MAX_PTMS: u16 = 1;
 
 /// (sequence, sorted accession names), sorted
 type Peptides = Vec<(String, Vec<String>)>;
@@ -49,6 +52,7 @@ fn params(
         process: ProcessParams {
             threads,
             max_vars: MAX_VARS,
+            max_ptms: MAX_PTMS,
             max_cleavages: 2,
             bucket_size,
             table_budget,
@@ -126,7 +130,7 @@ fn read_output(outdir: &Path, zip: bool) -> Peptides {
 fn expected(graphs: &[TestGraph], intervals: &[Interval]) -> Peptides {
     let mut groups: HashMap<String, Vec<String>> = HashMap::new();
     for g in graphs {
-        for seq in reference_peptides(g, intervals, MAX_VARS, 2) {
+        for seq in reference_peptides(g, intervals, MAX_VARS, MAX_PTMS, 2) {
             groups.entry(seq).or_default().push(g.accessions[0].clone());
         }
     }
@@ -309,18 +313,25 @@ fn intervals_without_matches_produce_empty_output() {
 }
 
 #[test]
-fn max_vars_above_the_edge_format_limit_is_rejected() {
+fn limits_above_the_edge_format_are_rejected() {
     let case = random_case(1);
     let dir = tempdir().unwrap();
     let input = dir.path().join("database.bpcsr");
     fs::write(&input, write_bpcsr(&case.graphs)).unwrap();
     let outdir = dir.path().join("out");
-    let graphs = open_graphs(&input).unwrap();
 
-    let mut p = params(&outdir, false, 1, 1 << 20, 4);
-    p.process.max_vars = 7;
-    let err = run(&p, &case.intervals, graphs).unwrap_err().to_string();
-    assert!(err.contains("max_vars"), "{err}");
+    type Set = fn(&mut ProcessParams);
+    let cases: [(&str, Set); 2] = [
+        ("max_vars", |p| p.max_vars = MAX_VARIANTS + 1),
+        ("max_ptms", |p| p.max_ptms = MAX_PTMS_SUPPORTED + 1),
+    ];
+    for (name, set) in cases {
+        let mut p = params(&outdir, false, 1, 1 << 20, 4);
+        set(&mut p.process);
+        let graphs = open_graphs(&input).unwrap();
+        let err = run(&p, &case.intervals, graphs).unwrap_err().to_string();
+        assert!(err.contains(name), "{err}");
+    }
 }
 
 /// Set in the child process of `writer_failure_exits_with_the_reason`.
@@ -410,8 +421,8 @@ fn recovery_explains_every_output_peptide() {
         assert!(outdir.join(GRAPH_INDEX_FILE).exists());
 
         // header ids and output accessions straight from the files
-        let fasta = String::from_utf8(read_file(&output_path(&outdir, PEPTIDES_FILE, zip), zip))
-            .unwrap();
+        let fasta =
+            String::from_utf8(read_file(&output_path(&outdir, PEPTIDES_FILE, zip), zip)).unwrap();
         let output = read_output(&outdir, zip);
         let ids: BTreeSet<u64> = fasta
             .lines()
@@ -426,6 +437,7 @@ fn recovery_explains_every_output_peptide() {
         assert!(recovery.unexplained.is_empty(), "seed {seed}");
         let limits = Limits {
             max_vars: MAX_VARS as u32,
+            max_ptms: MAX_PTMS as u32,
             max_missed_cleavages: 2,
             intervals: &case.intervals,
         };
@@ -444,7 +456,11 @@ fn recovery_explains_every_output_peptide() {
         for (record, id) in fasta.split('>').skip(1).zip(&ids) {
             let seq: String = record.lines().skip(1).collect();
             let accs: Vec<String> = emitted[id].iter().cloned().collect();
-            assert_eq!(by_seq.remove(&seq).unwrap(), accs, "seed {seed}, peptide {id}");
+            assert_eq!(
+                by_seq.remove(&seq).unwrap(),
+                accs,
+                "seed {seed}, peptide {id}"
+            );
             checked += 1;
         }
         assert!(by_seq.is_empty());
@@ -468,11 +484,16 @@ fn recovery_checks_the_input_it_reads() {
 
     let moved = dir.path().join("moved.bpcsr");
     fs::rename(&input, &moved).unwrap();
-    assert!(recover(&outdir, &ids, None).is_err(), "recorded input is gone");
+    assert!(
+        recover(&outdir, &ids, None).is_err(),
+        "recorded input is gone"
+    );
     assert!(recover(&outdir, &ids, Some(&moved)).is_ok());
 
     fs::write(&moved, &bytes[..bytes.len() - 1]).unwrap();
-    let err = recover(&outdir, &ids, Some(&moved)).unwrap_err().to_string();
+    let err = recover(&outdir, &ids, Some(&moved))
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("not the input"), "{err}");
 
     // an id that is no header id

@@ -10,8 +10,8 @@
 //! - `MSSCLVG`, `VARS`: missed cleavages and variant count, as the run counts them
 //! - `PTMS`: variable modifications (`VARMOD` qualifiers, protgraph `-vm`)
 //! - `MASS`: Da
-//! - `EMITTED`: whether the run would emit this path (within `--max_vars` and
-//!   `--max_missed_cleavages`, mass in a query); empty without `--queries`
+//! - `EMITTED`: whether the run would emit this path (within `--max_vars`, `--max_ptms`
+//!   and `--max_missed_cleavages`, mass in a query); empty without `--queries`
 //! - `QUALIFIERS`: the path's non-empty edge qualifiers, `|`-separated, in path order
 
 use std::{
@@ -57,6 +57,10 @@ struct Args {
     #[arg(short = 'v', long = "max_vars", default_value_t = 3)]
     max_vars: u32,
 
+    /// The run's --max_ptms (for EMITTED)
+    #[arg(long = "max_ptms", default_value_t = 3)]
+    max_ptms: u32,
+
     /// The run's --max_missed_cleavages (for EMITTED)
     #[arg(short = 'c', long = "max_missed_cleavages", default_value_t = 3)]
     max_missed_cleavages: u32,
@@ -96,6 +100,7 @@ fn main() -> Result<()> {
         .transpose()?;
     let limits = intervals.as_deref().map(|intervals| Limits {
         max_vars: args.max_vars,
+        max_ptms: args.max_ptms,
         max_missed_cleavages: args.max_missed_cleavages,
         intervals,
     });
@@ -110,7 +115,16 @@ fn main() -> Result<()> {
     };
     let mut csv = csv::Writer::from_writer(sink);
     csv.write_record([
-        "ID", "ACC", "SPOS", "EPOS", "MSSCLVG", "VARS", "PTMS", "MASS", "EMITTED", "QUALIFIERS",
+        "ID",
+        "ACC",
+        "SPOS",
+        "EPOS",
+        "MSSCLVG",
+        "VARS",
+        "PTMS",
+        "MASS",
+        "EMITTED",
+        "QUALIFIERS",
     ])?;
     let pos = |p: Option<u32>| p.map_or("?".to_string(), |p| p.to_string());
     for row in &recovery.rows {

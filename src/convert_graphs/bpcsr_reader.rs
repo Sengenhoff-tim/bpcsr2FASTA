@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     process_graphs::graph::{ProteinGraph, RawEdge, RawNode},
-    shared::GraphLocation,
+    shared::{GraphLocation, qualifiers::count_varmods},
 };
 
 /// Reads the graphs of a .bpcsr stream one after another, interning their accessions and
@@ -109,7 +109,7 @@ fn read_header<R: BufRead>(num_acc: u32, reader: &mut R, scratch: &mut Vec<u8>) 
 
 /// Reads one graph of a .bpcsr file produced by protgraph and lays it out as arena.
 /// Only the first accession is kept (interned into `accessions`); positions and iso
-/// data are skipped.
+/// data are skipped, of the qualifiers only the `VARMOD` count is kept.
 pub fn read_single_graph<R: BufRead>(
     num_acc: u32,
     reader: &mut R,
@@ -147,21 +147,21 @@ fn read_graph_body<R: BufRead>(
     skip_bytes(reader, n_nodes * (2 + 1 + 2)).context("skipping position and iso data")?;
     let mono_weight = read_i64_vec(reader, n_nodes).context("reading mono weights")?;
     let cleaved = read_bytes(reader, n_edges).context("reading cleaved")?;
-    // Qualifiers (QU): one string per edge, unused
+    // Qualifiers (QU): one string per edge, only its variable modifications are kept
+    let mut ptms = Vec::with_capacity(n_edges);
     for _ in 0..n_edges {
         read_cstring_into(reader, scratch).context("reading qualifiers")?;
+        ptms.push(count_varmods(scratch).min(u8::MAX as u32) as u8);
     }
     let ft_count = read_bytes(reader, n_edges).context("reading variant count")?;
     let (pdbs, pdb_ends) = read_pdbs(reader, n_nodes, n_pdbs).context("reading pdbs")?;
 
-    let edges: Vec<RawEdge> = targets
-        .iter()
-        .zip(&ft_count)
-        .zip(&cleaved)
-        .map(|((&target, &features), &cl)| RawEdge {
-            target,
-            features,
-            cleave: cl != 0,
+    let edges: Vec<RawEdge> = (0..n_edges)
+        .map(|e| RawEdge {
+            target: targets[e],
+            variants: ft_count[e],
+            ptms: ptms[e],
+            cleave: cleaved[e] != 0,
         })
         .collect();
 

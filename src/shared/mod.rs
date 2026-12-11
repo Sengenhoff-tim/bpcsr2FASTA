@@ -4,6 +4,7 @@ pub mod dedup_table;
 pub mod disk_buffer;
 pub mod mem_buffer;
 pub mod output_batch;
+pub mod qualifiers;
 pub mod read_ahead;
 
 pub use acc_id::{ACC_BYTES, decode_accs, dedup_accs, encode_acc};

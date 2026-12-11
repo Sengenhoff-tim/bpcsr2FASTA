@@ -3,6 +3,8 @@
 pub struct ProcessParams {
     pub threads: usize,
     pub max_vars: u16,
+    /// variable modifications (VARMOD) per peptide
+    pub max_ptms: u16,
     pub max_cleavages: u16,
     /// entries per dedup bucket
     pub bucket_size: usize,

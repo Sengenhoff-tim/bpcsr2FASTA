@@ -8,7 +8,7 @@ use super::fixture::{TestGraph, parse_bpcsr, random_graph, reference_peptides, w
 use crate::{
     convert_graphs::{AccessionTable, bpcsr_reader::read_single_graph},
     process_graphs::{
-        graph::{MAX_VARIANTS, ProteinGraph},
+        graph::{MAX_PTMS, MAX_VARIANTS, ProteinGraph},
         utilities::{
             Interval, IntervalVecExt, PathState, TraversalContext, WEIGHT_FACTOR, pack_codes_into,
             unpack_into,
@@ -27,8 +27,18 @@ fn to_graph(tg: &TestGraph) -> ProteinGraph {
 }
 
 fn ctx(queries: Vec<Interval>, max_vars: u16, max_cleavages: u16) -> TraversalContext {
+    ctx_ptms(queries, max_vars, MAX_PTMS, max_cleavages)
+}
+
+fn ctx_ptms(
+    queries: Vec<Interval>,
+    max_vars: u16,
+    max_ptms: u16,
+    max_cleavages: u16,
+) -> TraversalContext {
     TraversalContext {
         max_variants: max_vars,
+        max_ptms,
         max_missed_cleavages: max_cleavages,
         intervals: queries.merge_and_sort().unwrap(),
     }
@@ -61,6 +71,7 @@ fn arena_peptides(graph: &ProteinGraph, ctx: &TraversalContext) -> Vec<String> {
     let mut root = vec![PathState {
         node: 0,
         var: 0,
+        ptms: 0,
         cleaves: 0,
         tv: 0,
     }];
@@ -112,11 +123,19 @@ fn traversal_matches_reference_on_random_graphs() {
                 }
             })
             .collect();
-        let max_vars = rng.random_range(0..=MAX_VARIANTS);
+        // small limits as in real runs, sometimes the largest the edge format allows
+        let mut limit = |small| {
+            if rng.random_bool(0.1) {
+                MAX_VARIANTS.min(MAX_PTMS)
+            } else {
+                rng.random_range(0..=small)
+            }
+        };
+        let (max_vars, max_ptms) = (limit(4), limit(3));
         let max_cleavages = rng.random_range(0..4);
-        let ctx = ctx(queries, max_vars, max_cleavages);
+        let ctx = ctx_ptms(queries, max_vars, max_ptms, max_cleavages);
 
-        let expected = reference_peptides(&tg, &ctx.intervals, max_vars, max_cleavages);
+        let expected = reference_peptides(&tg, &ctx.intervals, max_vars, max_ptms, max_cleavages);
         let graph = to_graph(&tg);
         assert_eq!(arena_peptides(&graph, &ctx), expected, "round {round}");
         assert_eq!(
@@ -143,7 +162,12 @@ fn limits_prune_paths() {
         seqs: vec!["__start__".into(), "A".into(), "C".into(), "__end__".into()],
         weights: vec![0, 10, 20, 0],
         cleaved: vec![0, 1, 0, 0],
-        qualifiers: vec!["".into(); 4],
+        qualifiers: vec![
+            "".into(),
+            "VARMOD[1:1,C:57.0]&VARMOD[1:1,C:1.0]".into(),
+            "".into(),
+            "".into(),
+        ],
         vc: vec![0, 1, 0, 0],
         n_pdbs: 1,
         pdbs: vec![open.clone(), open.clone(), open.clone(), open],
@@ -156,7 +180,13 @@ fn limits_prune_paths() {
 
     assert_eq!(arena_peptides(&g, &ctx(all.clone(), 1, 1)), ["A", "C"]);
     assert_eq!(arena_peptides(&g, &ctx(all.clone(), 0, 1)), ["A"]);
-    assert_eq!(arena_peptides(&g, &ctx(all, 1, 0)), ["A"]);
+    assert_eq!(arena_peptides(&g, &ctx(all.clone(), 1, 0)), ["A"]);
+    // the C route carries two modifications
+    assert_eq!(
+        arena_peptides(&g, &ctx_ptms(all.clone(), 1, 2, 1)),
+        ["A", "C"]
+    );
+    assert_eq!(arena_peptides(&g, &ctx_ptms(all, 1, 1, 1)), ["A"]);
     // only the weight of C (20) is inside the query
     assert_eq!(
         arena_peptides(
@@ -204,7 +234,7 @@ fn traversal_matches_reference_on_real_files() {
             std::io::Read::read_exact(&mut cur, &mut n_acc).unwrap();
             let graph = read_single_graph(u32::from_be_bytes(n_acc), &mut cur, &mut table).unwrap();
 
-            let expected = reference_peptides(tg, &ctx.intervals, 3, 3);
+            let expected = reference_peptides(tg, &ctx.intervals, 3, MAX_PTMS, 3);
             assert_eq!(
                 arena_peptides(&graph, &ctx),
                 expected,

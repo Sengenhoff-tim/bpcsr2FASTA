@@ -7,7 +7,7 @@
 //! word 0             mono_weight (i64)
 //! word 1             n_edges (bits 0..32) | n_pdbs (bits 32..64)
 //! 2 * n_pdbs         pdb intervals, (lower, upper) as i64, sorted by lower
-//! ⌈n_edges/2⌉        edges, two u32 per word (low half first), see [`Edge`]
+//! n_edges            edges, one per word, see [`Edge`]
 //! ⌈(4 + seq_len)/8⌉  seq_len (u32), then residue codes (see `aa_pack`), one per byte;
 //!                    bytes in little-endian order within each word
 //! ```
@@ -34,7 +34,7 @@ const PDBS_SHIFT: u32 = 32;
 
 #[inline]
 pub(super) const fn block_words(n_edges: usize, n_pdbs: usize, seq_len: usize) -> usize {
-    HDR_WORDS + 2 * n_pdbs + n_edges.div_ceil(2) + (SEQ_LEN_BYTES + seq_len).div_ceil(8)
+    HDR_WORDS + 2 * n_pdbs + n_edges + (SEQ_LEN_BYTES + seq_len).div_ceil(8)
 }
 
 /// Word 1 of a block. Counts must be within the `MAX_NODE_*` limits.
@@ -103,14 +103,15 @@ impl<'a> Node<'a> {
     #[inline]
     pub fn edges(self) -> impl Iterator<Item = Edge> + 'a {
         let base = HDR_WORDS + 2 * self.n_pdbs;
-        let block = self.block;
-        (0..self.n_edges).map(move |i| Edge((block[base + i / 2] >> (32 * (i & 1))) as u32))
+        self.block[base..base + self.n_edges]
+            .iter()
+            .map(|&w| Edge(w))
     }
 
     /// Residue codes of this node.
     #[inline]
     pub fn seq(self) -> impl Iterator<Item = u8> + 'a {
-        let base = HDR_WORDS + 2 * self.n_pdbs + self.n_edges.div_ceil(2);
+        let base = HDR_WORDS + 2 * self.n_pdbs + self.n_edges;
         let block = self.block;
         let byte = move |i: usize| (block[base + i / 8] >> (8 * (i % 8))) as u8;
         let len = u32::from_le_bytes([byte(0), byte(1), byte(2), byte(3)]) as usize;

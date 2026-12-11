@@ -10,7 +10,7 @@ mod traversal;
 
 pub use builder::RawNode;
 #[cfg(test)]
-pub use edge::FEATURE_CAP;
-pub use edge::{Edge, MAX_VARIANTS, RawEdge};
+pub use edge::COUNT_CAP;
+pub use edge::{Edge, MAX_PTMS, MAX_VARIANTS, RawEdge};
 pub use node::Node;
 pub use protein_graph::ProteinGraph;

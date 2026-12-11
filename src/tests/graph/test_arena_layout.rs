@@ -1,7 +1,7 @@
 //! Layout of the node block arena: accessors, word boundaries and limits.
 
 use crate::process_graphs::{
-    graph::{FEATURE_CAP, MAX_VARIANTS, ProteinGraph, RawEdge, RawNode},
+    graph::{COUNT_CAP, MAX_PTMS, MAX_VARIANTS, ProteinGraph, RawEdge, RawNode},
     utilities::{Interval, encode_residue, pack_codes_into, unpack_into},
 };
 
@@ -9,10 +9,11 @@ fn codes(s: &str) -> Vec<u8> {
     s.bytes().map(|c| encode_residue(c).unwrap()).collect()
 }
 
-fn edge(target: u32, features: u8, cleave: bool) -> RawEdge {
+fn edge(target: u32, variants: u8, cleave: bool) -> RawEdge {
     RawEdge {
         target,
-        features,
+        variants,
+        ptms: 0,
         cleave,
     }
 }
@@ -31,7 +32,17 @@ fn node_accessors_roundtrip() {
             upper: i64::MAX,
         },
     ];
-    let root_edges = [edge(1, 0, false), edge(2, 7, true), edge(3, 3, false)];
+    let root_edges = [
+        edge(1, 0, false),
+        RawEdge {
+            ptms: 2,
+            ..edge(2, 7, true)
+        },
+        RawEdge {
+            ptms: COUNT_CAP,
+            ..edge(3, COUNT_CAP, false)
+        },
+    ];
     let mid_edges = [edge(3, 1, true)];
     let nodes = [
         RawNode {
@@ -66,8 +77,12 @@ fn node_accessors_roundtrip() {
     let root = g.node(0);
     let edges: Vec<_> = root.edges().collect();
     assert_eq!(edges.len(), 3);
-    let flags: Vec<_> = edges.iter().map(|e| (e.features(), e.cleaves())).collect();
-    assert_eq!(flags, [(0, 0), (7, 1), (3, 0)]);
+    let flags: Vec<_> = edges
+        .iter()
+        .map(|e| (e.variants(), e.ptms(), e.cleaves()))
+        .collect();
+    let cap = COUNT_CAP as u16;
+    assert_eq!(flags, [(0, 0, 0), (7, 2, 1), (cap, cap, 0)]);
 
     // targets are offsets of the referenced blocks, all edges into node 3 agree
     let n1 = g.node(edges[0].target());
@@ -116,8 +131,11 @@ fn rejects_invalid_graphs() {
 }
 
 #[test]
-fn feature_counts_are_capped() {
-    let edges = [6, 7, 8, 200].map(|f| edge(1, f, true));
+fn capped_counts_exceed_every_limit() {
+    let edges = [253, 254, 255].map(|f| RawEdge {
+        ptms: f,
+        ..edge(1, f, true)
+    });
     let nodes = [
         RawNode {
             mono_weight: 0,
@@ -136,13 +154,17 @@ fn feature_counts_are_capped() {
     let stored: Vec<_> = g
         .node(0)
         .edges()
-        .map(|e| (e.features(), e.cleaves()))
+        .map(|e| (e.variants(), e.ptms(), e.cleaves()))
         .collect();
-    let cap = FEATURE_CAP as u16;
-    assert_eq!(stored, [(6, 1), (cap, 1), (cap, 1), (cap, 1)]);
+    assert_eq!(stored, [(253, 253, 1), (254, 254, 1), (255, 255, 1)]);
+    let cap = COUNT_CAP as u16;
     assert!(
         MAX_VARIANTS < cap,
         "a capped edge must exceed every allowed max_vars"
+    );
+    assert!(
+        MAX_PTMS < cap,
+        "a capped edge must exceed every allowed max_ptms"
     );
 }
 
@@ -182,7 +204,7 @@ fn root_with_more_than_u16_edges() {
     for (i, e) in root.edges().enumerate() {
         let t = i as u32 + 1;
         assert_eq!(
-            (e.features(), e.cleaves()),
+            (e.variants(), e.cleaves()),
             ((t % 3) as u16, (t.is_multiple_of(2)) as u16)
         );
         let target = g.node(e.target());

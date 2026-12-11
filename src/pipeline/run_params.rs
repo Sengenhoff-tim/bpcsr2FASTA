@@ -33,6 +33,7 @@ impl RunParams {
             process: ProcessParams {
                 threads: cli.avail_processors,
                 max_vars: cli.max_vars,
+                max_ptms: cli.max_ptms,
                 max_cleavages: cli.max_cleavages,
                 bucket_size: cli.bucket_size as usize,
                 table_budget: share(80),
