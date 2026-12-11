@@ -10,7 +10,7 @@ use std::thread::Scope;
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
-use super::plan::Sizing;
+use super::sizing::Sizing;
 use super::{MemBuffer, TraversalJob, worker::worker_loop, writer::writer_loop};
 use crate::{
     dedup::{Partition, PartitionReport},

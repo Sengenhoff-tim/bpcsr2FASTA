@@ -1,8 +1,35 @@
-//! Accession names by id, learned while the graphs are read.
+//! Accession names: interned to ids while parsing ([`AccessionTable`]), and the names of
+//! the ids shared with the rest of the run ([`AccessionNames`]).
 
-use std::sync::{RwLock, RwLockReadGuard};
+use std::{
+    collections::HashMap,
+    sync::{RwLock, RwLockReadGuard},
+};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+
+/// Global accession → id mapping, ids in order of first appearance.
+#[derive(Debug, Default)]
+pub struct AccessionTable {
+    ids: HashMap<String, u32>,
+    names: Vec<String>,
+}
+
+impl AccessionTable {
+    pub fn intern(&mut self, accession: String) -> Result<u32> {
+        if let Some(&id) = self.ids.get(&accession) {
+            return Ok(id);
+        }
+        let id = u32::try_from(self.names.len()).context("more than 2^32 accessions")?;
+        self.names.push(accession.clone());
+        self.ids.insert(accession, id);
+        Ok(id)
+    }
+
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+}
 
 /// Accession names by id, ids in order of first appearance. Either all names are known up
 /// front, or they are learned while the graphs are read.

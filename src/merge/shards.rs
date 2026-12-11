@@ -1,18 +1,22 @@
 //! Final dedup of the shard files of all intervals that spilled.
 
-use std::{fs::read_dir, path::PathBuf};
+use std::{
+    fs::{self, read_dir},
+    path::PathBuf,
+};
 
-use anyhow::{Result, anyhow, bail};
-use crossbeam_channel::bounded;
+use anyhow::{Context, Result, anyhow, bail};
+use crossbeam_channel::{Receiver, bounded};
 use tracing::{debug, warn};
 
 use crate::{
     config::tuning::{EXPANSION_ESTIMATE, SHARD_PATHS_PER_WORKER},
+    dedup::DiskBuffer,
     output::OutputSender,
     support::{count, join, spawn},
 };
 
-use super::shard_worker::shard_worker;
+use super::group::group_shard;
 
 /// Estimated memory to deduplicate all shard files under `dirs` at once.
 pub fn spill_need(dirs: &[PathBuf]) -> Result<u64> {
@@ -103,4 +107,16 @@ pub fn dedup_spilled(
         join(handle)?;
     }
     send_err.map_or(Ok(()), Err)
+}
+
+/// Shard worker thread: deduplicates the shard files from `rx_paths` and sends the results
+/// to the output.
+/// Processed shard files are deleted.
+fn shard_worker(rx_paths: Receiver<PathBuf>, tx_out: OutputSender) -> Result<()> {
+    let mut buffer = DiskBuffer::default();
+    for path in rx_paths {
+        group_shard(&path, &mut buffer, |batch| tx_out.send(batch))?;
+        fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+    }
+    Ok(())
 }

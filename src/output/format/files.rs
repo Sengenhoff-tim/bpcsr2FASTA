@@ -9,19 +9,19 @@
 //!   `input/format/graph_index.rs`), never compressed
 //!
 //! With `zip`, every file is gzip compressed (`.gz` appended). `peptides.fasta.gz` and
-//! `metadata.bin.gz` consist of one gzip member per output batch (see `gzip.rs`);
+//! `metadata.bin.gz` consist of one gzip member per output batch (see [`encode`]);
 //! gzip readers that stop after the first member (Python's `gzip` reads all) would see
 //! only a part.
 
 use std::{
     fmt::Write,
     fs::{self, create_dir_all},
+    io::Write as _,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result};
-
-use super::encode;
+use flate2::{Compression, write::GzEncoder};
 
 /// Output file names in the output directory; `.gz` is appended with `--zip`.
 pub const PEPTIDES_FILE: &str = "peptides.fasta";
@@ -49,4 +49,23 @@ pub fn write_accessions(outdir: &Path, accessions: &[String], zip: Option<u32>) 
     }
     fs::write(&path, encode(csv.into_bytes(), zip)?)
         .with_context(|| format!("writing {}", path.display()))
+}
+
+/// `bytes` as they go into the file: plain, or one complete gzip member at level `zip`.
+/// Every buffer becomes a gzip member of its own, so senders compress in parallel and the
+/// file is their concatenation.
+pub fn encode(bytes: Vec<u8>, zip: Option<u32>) -> Result<Vec<u8>> {
+    match zip {
+        Some(level) => gzip_member(&bytes, level),
+        None => Ok(bytes),
+    }
+}
+
+fn gzip_member(bytes: &[u8], level: u32) -> Result<Vec<u8>> {
+    let mut enc = GzEncoder::new(
+        Vec::with_capacity(bytes.len() / 3 + 64),
+        Compression::new(level),
+    );
+    enc.write_all(bytes)?;
+    Ok(enc.finish()?)
 }

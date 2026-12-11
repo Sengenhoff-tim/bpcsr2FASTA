@@ -1,11 +1,12 @@
-//! The bucketed table itself, see the module docs.
+//! The bucketed table itself (see the module docs), its geometry ([`TableConfig`]) and
+//! counters ([`TableStats`]).
 
 use std::mem;
 
 use anyhow::Result;
 
-use super::{AccBytes, Entry, SeqBytes, TableConfig, TableStats, table_entry::contains_acc};
-use crate::model::encode_acc;
+use super::{AccBytes, Entry, SeqBytes, table_entry::contains_acc};
+use crate::{config::tuning::FIXED_SHARE_PERCENT, model::encode_acc};
 
 pub struct DedupTable {
     cfg: TableConfig,
@@ -217,5 +218,67 @@ impl DedupTable {
         self.heap = 0;
         self.cursor = 0;
         Ok(())
+    }
+}
+
+/// Table geometry derived from a memory budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableConfig {
+    pub n_buckets: usize,
+    pub bucket_size: usize,
+    pub heap_budget: usize,
+}
+
+impl TableConfig {
+    /// Memory of one slot: 16-bit tag plus entry.
+    pub const SLOT_BYTES: usize = size_of::<u16>() + size_of::<Entry>();
+
+    /// Derives the bucket count from a memory budget: [`FIXED_SHARE_PERCENT`] for the slot
+    /// array, the remainder for heap overflow.
+    pub fn from_budget(budget: usize, bucket_size: usize) -> Self {
+        let bucket_size = bucket_size.clamp(1, u8::MAX as usize);
+        let fixed = budget / 100 * FIXED_SHARE_PERCENT;
+        Self {
+            n_buckets: (fixed / (bucket_size * Self::SLOT_BYTES)).max(1),
+            bucket_size,
+            heap_budget: budget - fixed,
+        }
+    }
+
+    /// Memory of the slot array.
+    pub fn fixed_bytes(&self) -> usize {
+        self.n_buckets * self.bucket_size * Self::SLOT_BYTES
+    }
+}
+
+/// Insert, hit and eviction counts of a table.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TableStats {
+    pub inserted: u64,
+    pub hits: u64,
+    /// all evictions
+    pub evicted: u64,
+    /// evictions for the heap budget (part of `evicted`); the rest replaced an entry of a
+    /// full bucket
+    pub evicted_heap: u64,
+}
+
+impl TableStats {
+    /// Adds `other` field by field.
+    pub fn add(&mut self, other: TableStats) {
+        self.inserted += other.inserted;
+        self.hits += other.hits;
+        self.evicted += other.evicted;
+        self.evicted_heap += other.evicted_heap;
+    }
+
+    /// The counts since `before`.
+    pub fn since(&self, before: TableStats) -> TableStats {
+        TableStats {
+            inserted: self.inserted - before.inserted,
+            hits: self.hits - before.hits,
+            evicted: self.evicted - before.evicted,
+            evicted_heap: self.evicted_heap - before.evicted_heap,
+        }
     }
 }

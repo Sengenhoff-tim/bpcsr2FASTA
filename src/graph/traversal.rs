@@ -1,10 +1,35 @@
+//! The single-threaded depth-first search over a graph: its limits and queries
+//! ([`TraversalContext`]), the state per path step ([`PathState`]), and the search itself.
+
 use std::ops::Range;
 
 use anyhow::Result;
 
-use super::{PathState, TraversalContext};
+use crate::{
+    graph::{Edge, ProteinGraph, ROOT},
+    model::QueryIndex,
+};
 
-use crate::graph::{Edge, ProteinGraph, ROOT};
+/// Limits and query intervals a traversal checks against.
+#[derive(Debug, Clone)]
+pub struct TraversalContext {
+    pub max_variants: u16,
+    pub max_ptms: u16,
+    pub max_missed_cleavages: u16,
+    pub queries: QueryIndex,
+}
+
+/// State after stepping onto a node; a path is a list of these.
+#[derive(Debug, Clone, Copy)]
+pub struct PathState {
+    /// word offset of the node block in the graph arena
+    pub node: u32,
+    pub var: u16,
+    /// variable modifications so far
+    pub ptms: u16,
+    pub cleaves: u16,
+    pub tv: i64,
+}
 
 impl ProteinGraph {
     /// Returns the state after stepping over `edge`, or `None` if the edge is pruned.

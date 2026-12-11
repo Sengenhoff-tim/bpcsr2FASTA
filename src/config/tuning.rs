@@ -3,7 +3,7 @@
 //! measured" marks the candidates for tuning, with what would justify a change.
 //!
 //! Not here:
-//! - user choices are CLI arguments (`config/params/cli.rs`), with their defaults next to the
+//! - user choices are CLI arguments (`config/cli.rs`), with their defaults next to the
 //!   help text;
 //! - system-dependent values are detected at runtime (processors, file handles);
 //! - file formats and names live in their format module, encodings next to the code that

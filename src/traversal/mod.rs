@@ -11,16 +11,26 @@
 //! in that order, and the writers finish the pass (complete entries to the output, the
 //! rest to the pass' shard files).
 //!
-//! `plan/` sizes the pass and holds its messages and routing. The thread bodies sit next
-//! to the orchestrator: `reader.rs`, `worker.rs`, and `writer.rs` (each writer feeds one
+//! `sizing.rs` holds the parameters and the sizes derived from them, `job.rs` and
+//! `batch.rs` the messages from the reader to the workers and from the workers to the
+//! writers. The thread bodies sit next to the orchestrator: `reader.rs`, `worker.rs`
+//! (which also routes each peptide to its writer), and `writer.rs` (each writer feeds one
 //! dedup partition).
+mod batch;
+mod job;
 mod pass;
-mod plan;
 mod reader;
+mod sizing;
 mod stages;
 mod worker;
 mod writer;
 
-pub(crate) use pass::Traversal;
-pub use plan::ProcessParams;
-pub(crate) use plan::{MemBuffer, PassReport, TraversalJob};
+pub(crate) use batch::MemBuffer;
+#[cfg(test)]
+pub(crate) use batch::MemRecord;
+pub(crate) use job::TraversalJob;
+pub(crate) use pass::{PassReport, Traversal};
+pub use sizing::ProcessParams;
+
+#[cfg(test)]
+mod tests;

@@ -8,10 +8,9 @@ use std::{
 use anyhow::{Result, anyhow, ensure};
 use tracing::debug;
 
-use super::reader::read_graphs;
-use super::{PassReport, ProcessParams, plan::Sizing, stages};
+use super::{ProcessParams, reader::read_graphs, sizing::Sizing, stages};
 use crate::{
-    dedup::{Partition, Spiller},
+    dedup::{Partition, PartitionReport, Spiller, TableStats},
     graph::{MAX_PTMS, MAX_VARIANTS, TraversalContext},
     input::BpcsrFile,
     model::{Interval, QueryIndex},
@@ -155,5 +154,25 @@ impl Traversal {
             report.add(r);
         }
         Ok(report)
+    }
+}
+
+/// Outcome of one pass, summed over all writers.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PassReport {
+    /// graphs read
+    pub graphs: usize,
+    /// whether shard files were written for this pass
+    pub spilled: bool,
+    /// peptides written directly to the output
+    pub direct: u64,
+    pub stats: TableStats,
+}
+
+impl PassReport {
+    pub(crate) fn add(&mut self, writer: PartitionReport) {
+        self.spilled |= writer.spilled;
+        self.direct += writer.direct;
+        self.stats.add(writer.stats);
     }
 }

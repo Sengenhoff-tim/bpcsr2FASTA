@@ -150,13 +150,13 @@ next to the orchestrator that spawns them. Unit tests are in a `tests.rs` per di
 | Directory | Orchestrator | Contents |
 |---|---|---|
 | `src/run.rs` | `run` | a whole run: passes, accessions, graph index, merge, output |
-| `config/` | `load.rs` | CLI, queries, run parameters; `tuning.rs`: internal tunables with their reasons |
+| `config/` | `load.rs` | `cli.rs`, `queries.rs`, `run_params.rs`; `tuning.rs`: internal tunables with their reasons |
 | `model/` | – | domain types: mass intervals, residue codes, accession ids |
 | `support/` | – | logging, thread spawning |
-| `input/` | `source.rs` | the `.bpcsr`: `format/` parsing, `names/` accessions, `read_ahead.rs` thread |
-| `graph/` | `protein_graph.rs` | one graph: `layout/` arena, `search/` depth-first search |
-| `traversal/` | `pass.rs` | one pass: `plan/` sizing, jobs, routing; `reader.rs`, `worker.rs`, `writer.rs` threads |
+| `input/` | `source.rs` | the `.bpcsr`: `format/` parsing, `accessions.rs` names, `read_ahead.rs` thread |
+| `graph/` | `protein_graph.rs` | one graph: `layout/` arena, `traversal.rs` depth-first search |
+| `traversal/` | `pass.rs` | one pass: `sizing.rs`, `job.rs`, `batch.rs`; `reader.rs`, `worker.rs` (routing), `writer.rs` threads |
 | `dedup/` | `partition.rs` | one writer's partition: `table/` dedup table, `spill/` shard files |
-| `merge/` | `shards.rs` | dedup of the spilled shards at the end; `shard_worker.rs` threads |
-| `output/` | `sink.rs` | output files: `format/` names, formats, gzip; `file_stream.rs` file writer threads |
+| `merge/` | `shards.rs` | dedup of the spilled shards at the end: shard worker threads, `group.rs` |
+| `output/` | `sink.rs` | output files: `format/` names, formats and gzip, batches, run record; `file_stream.rs` file writer threads |
 | `recover/` | `recovery.rs` | `recover_metadata`: paths that spell a peptide |

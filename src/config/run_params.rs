@@ -2,10 +2,10 @@ use std::path::PathBuf;
 
 use tracing::info;
 
-use crate::support::count;
-
 use crate::{
     config::tuning::{BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT},
+    output::OutputStats,
+    support::count,
     traversal::ProcessParams,
 };
 
@@ -106,4 +106,15 @@ pub struct EndOfTraversal {
     pub free_tables: bool,
     /// memory for the shard dedup
     pub dedup_budget: u64,
+}
+
+/// Summary of a whole run.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RunReport {
+    pub intervals: usize,
+    /// traversal passes over all graphs
+    pub passes: usize,
+    /// whether entries were spilled to disk and deduplicated from there
+    pub spilled: bool,
+    pub output: OutputStats,
 }

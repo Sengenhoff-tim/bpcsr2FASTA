@@ -2,11 +2,13 @@
 
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender};
+use xxhash_rust::xxh64::xxh64;
 
 use crate::{
+    config::tuning::SEED,
     graph::TraversalContext,
     model::pack_codes_into,
-    traversal::{MemBuffer, TraversalJob, plan::route},
+    traversal::{MemBuffer, TraversalJob},
 };
 
 /// Traverses jobs and batches the results per writer. When the job channel closes (the
@@ -61,4 +63,20 @@ pub fn worker_loop(
 /// An empty batch buffer from the pool; blocks while the writers are behind.
 fn take_empty(rx_reuse: &Receiver<MemBuffer>) -> Result<MemBuffer> {
     rx_reuse.recv().context("all writer threads stopped early")
+}
+
+/// Hash of a packed sequence, and the writer it goes to (of `n_writers`). Every copy of a
+/// sequence must reach the same writer, so the route depends on the sequence alone. The
+/// writer's table reuses the hash (bucket and tag), so it is computed once here.
+#[inline]
+fn route(sequence: &[u8], n_writers: usize) -> (u64, usize) {
+    let hash = xxh64(sequence, SEED);
+    (hash, writer_of(hash, n_writers))
+}
+
+/// Routes a sequence hash to its writer by its low bits; the table picks the bucket by
+/// the top bits and the tag from bits 16..32.
+#[inline]
+fn writer_of(hash: u64, n_writers: usize) -> usize {
+    (hash % n_writers as u64) as usize
 }
