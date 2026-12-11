@@ -5,8 +5,11 @@
 - `nice -n 19 cargo … -j 2`; tests with `RUST_TEST_THREADS=2` (unit + small integration
   only); no release builds, no timing runs, no large-file experiments until it is done.
 - One commit per step on `dev-dfs`; build, clippy and tests green after each.
-- First: copy this plan into the repo (`refactor_plan.md`, linked from `todo.md`). The
-  temporary probe stays deleted.
+- Done: the plan is in the repo (`refactor_plan.md`, linked from `todo.md`, commit
+  `4c12855`). That copy still says "all fixtures in one file": replace it with this
+  version (hybrid constants, arguments for user choices, runtime defaults instead) in the first commit, and change the todo.md
+  link text the same way. The temporary probe stays
+  deleted.
 
 ## Part 1: todos, in the current layout (before the moves, so nothing deleted gets moved)
 
@@ -86,9 +89,11 @@ Prerequisites:
    instead of a `Sender`, so it can be unit-tested without threads.
 4. **`threads/`** holds only thread bodies: receive from a channel, call the logic, send.
    Spawning and failure handling go through one helper (see `support/`).
-5. **Tests** go in `tests.rs` per directory, next to the code they test. All fixtures live in
-   one central file, `tests/common/fixture.rs`, included via `#[path]`.
-6. **Exceptions:** pure type libraries (`model/`, `support/`) have no orchestrator; their
+5. **Tests** go in `tests.rs` per directory, next to the code they test. The shared fixture
+   stays in `tests/common/fixture.rs`, included via `#[path]`.
+6. **Program constants:** internal tunables in one file, user choices as arguments,
+   system-dependent values detected at runtime (see below).
+7. **Exceptions:** pure type libraries (`model/`, `support/`) have no orchestrator; their
    `mod.rs` doc lists the contents instead.
 
 ## Target layout (old → new)
@@ -182,6 +187,80 @@ Dependency direction (enforced by review, not tooling), "uses":
 
 Nothing but `run.rs` uses `traversal` or `merge`.
 
+## Program constants: hybrid, arguments for user choices, runtime defaults for system values
+
+Three homes, chosen by who decides the value:
+
+1. **User decisions → CLI arguments** (value depends on the user's machine or goals, and a
+   user can reason about it):
+   - new `--zip_level` (output gzip level, default 3; replaces `OUTPUT_GZIP_LEVEL`);
+   - already arguments: `--max_file_handles`, `--bucket_size`, `--avail_memory`, limits, bounds.
+2. **System-dependent values → detected at runtime as the default, argument overrides:**
+   - `--avail_processors`: default `std::thread::available_parallelism()` (respects CPU
+     affinity and cgroup quotas) instead of 1;
+   - file handles: already 80% of `RLIMIT_NOFILE`, clamp 64–8192; the fallbacks (512 if the
+     query fails, 2048 on Windows) stay as documented fallback constants;
+   - not detected: `--avail_memory` stays required (free memory inside a container is not the
+     host's, Nextflow passes it, and a wrong guess means OOM); read-ahead block size stays a
+     constant (4 MiB matches the kernel read-ahead and was measured; device detection is
+     fragile and matters only cold).
+3. **Internal tunables → `src/config/tuning.rs`** (pipeline plumbing nobody can choose from
+   outside; promoted to an argument only if a measurement shows it needs per-machine tuning):
+   memory shares (tables 80%, batches ≤ 5%, shard dedup 70%; today inline in
+   `run_params.rs`), `FIXED_SHARE_PERCENT`, `EXPANSION_ESTIMATE`, writers per thread, job queue
+   depth per thread, root edges per job (B), `MIN/MAX_BATCH_BYTES`, `OUTPUT_BATCH_BYTES`
+   (defined twice today), output queue 64, file stream queue 8, read-ahead `BLOCK_SIZE`/`DEPTH`,
+   spill zstd level, `PROGRESS_INTERVAL`, `SEED`, `GIB`.
+
+Not in `tuning.rs`:
+- **Format constants are defined once in their format module**, and `recover` and the tests
+  import them from there: file names and `output_path` + `FASTA_LINE_LEN` in
+  `output/format/files.rs`; `GRAPH_INDEX_FILE` + `MAGIC` in `input/format/graph_index.rs`;
+  `ACC_BYTES` and `WEIGHT_FACTOR` in `model/`; spill `HEADER_LEN` in `dedup/spill/records.rs`;
+  `NO_POSITION`, `VARMOD` in `input/format/`.
+- **Encodings stay local** (values follow from the encode/decode code next to them): edge bit
+  layout (`COUNT_BITS`, shifts, `COUNT_CAP`, derived `MAX_VARIANTS`/`MAX_PTMS`), node block
+  layout (`HDR_WORDS`, `SEQ_LEN_BYTES`, `PDBS_SHIFT`, `MAX_NODE_*`), `ROOT`, residue tables,
+  `DIGIT_PAIRS`, `SLOT_BYTES`.
+- CLI defaults stay in the clap attributes, next to their help text.
+
+**Every constant, central or local, gets a doc comment:** what it controls, and why this value.
+Cite the measurement where one exists (e.g. read-ahead 4 MiB blocks match the kernel read-ahead,
+reading 154 → 86 s; `FIXED_SHARE_PERCENT` 95: 1.3% of test6 sequences outgrow their slot,
+0 heap evictions in production; gzip level 3 shrinks the output 3–4×; `ACC_BYTES` 4: fixed u32
+ids, +25% metadata vs 2-byte ids on test6). Otherwise write "chosen, not measured" plus what
+would justify a change (writers per thread, queue depths, `OUTPUT_BATCH_BYTES`,
+`EXPANSION_ESTIMATE`, root edges per job): the comments then double as the list of tuning
+candidates. Constraints that must hold get said too (e.g. `SEED` must be the same for all
+workers and passes; `COUNT_CAP` must exceed `MAX_VARIANTS`/`MAX_PTMS`).
+
+- **Tunables (performance and memory):**
+  - memory shares: tables 80%, worker batches ≤ 5%, shard dedup 70% (today inline in
+    `run_params.rs`), `FIXED_SHARE_PERCENT` 95, `EXPANSION_ESTIMATE` 4;
+  - thread and queue sizing: writers per thread (2), job queue depth per thread (2), root
+    edges per job (64, from B);
+  - batches: `MIN/MAX_BATCH_BYTES`, `OUTPUT_BATCH_BYTES` (today defined twice, in `writer.rs`
+    and `dedup_workers.rs`);
+  - queues: output queue 64, file stream 8;
+  - read-ahead: `BLOCK_SIZE`, `DEPTH`;
+  - compression: `OUTPUT_GZIP_LEVEL` 3, spill zstd level 1;
+  - file handles: 80% of `RLIMIT_NOFILE`, clamp 64–8192, fallbacks 512 / 2048 (today inline
+    in `sizing.rs`);
+  - logging: `PROGRESS_INTERVAL`;
+  - hashing: `SEED`.
+- **File formats and names** (shared by writers and by `recover`/tests): `PEPTIDES_FILE`,
+  `METADATA_FILE`, `ACCESSIONS_FILE`, `GRAPH_INDEX_FILE`, index `MAGIC`, `FASTA_LINE_LEN`,
+  `ACC_BYTES`, spill record `HEADER_LEN`, `NO_POSITION`, `VARMOD`.
+- **Units:** `WEIGHT_FACTOR` (1e-9 Da), `GIB`.
+- **Stay local** (encodings whose values follow from the code next to them; moving them would
+  split encode from decode): edge bit layout (`COUNT_BITS`, shifts, `COUNT_CAP`, derived
+  `MAX_VARIANTS`/`MAX_PTMS`), node block layout (`HDR_WORDS`, `SEQ_LEN_BYTES`, `PDBS_SHIFT`,
+  `MAX_NODE_*`), `ROOT`, residue code tables (`AA_ALPHABET`, `CODE`, `FILLER`, `INVALID`),
+  `DIGIT_PAIRS`, `SLOT_BYTES`. The constants file re-exports the limits users see
+  (`MAX_VARIANTS`, `MAX_PTMS`) for the CLI.
+- CLI defaults (`max_vars` 3, `max_ptms` 3, bounds 100/10000, bucket size 16, …) stay in the
+  clap attributes, next to their help text.
+
 ## Simplifications that come with the moves
 
 - **Drop the `GraphSource` / `GraphStream` traits:** `BpcsrFile` is the only implementation
@@ -200,9 +279,6 @@ Nothing but `run.rs` uses `traversal` or `merge`.
 - **One spawn helper** (`support/threads.rs`) for the scoped pass threads, the output and file
   threads, the shard workers and read-ahead. Same policy everywhere: named thread, and a failure
   ends the process with the reason on stderr (today only the pass threads do this).
-- **File-format constants in one place:** output file names, the metadata layout and
-  `ACC_BYTES` in `output/format/files.rs` and `model/accession.rs`; `recover/read/` imports them
-  instead of re-deriving them.
 - **Public surface:** only what `main.rs`, `recover_metadata` and `tests/` use stays `pub`
   (`run`, `RunParams`, `RunReport`, `config::{load, LogLevel}`, `input::open_graphs`, output
   file names and `output_path`, `recover::{recover, Limits}`, `model::{Interval, …}`,
@@ -211,6 +287,9 @@ Nothing but `run.rs` uses `traversal` or `merge`.
 
 ## Order of work (each step its own commit; build, clippy and tests green after each)
 
+0. **Constants:** create `config/tuning.rs`, move each format constant to its single home, add
+   the justification comments, add `--zip_level`, and default `--avail_processors` to
+   `available_parallelism()` (README updated). No other value changes.
 1. **Pure moves**, one stage per commit (`git mv` keeps history; only `use` paths change), in
    dependency order: `model` + `support` → `input` → `graph` → `dedup` → `merge` → `output` →
    `traversal` → `recover` → `config` + `run.rs`. Delete `pipeline/`, `shared/`,
@@ -219,13 +298,9 @@ Nothing but `run.rs` uses `traversal` or `merge`.
    spawn helper.
 3. **Simplifications:** drop the traits, `WriterWrapper`, `bin_writer` and `graph/output.rs`;
    narrow `pub`.
-4. **Tests:** move `src/tests/{graph,io,shared}` into per-directory `tests.rs`. All fixtures go
-   into one central file, `tests/common/fixture.rs`: the random graph generator, the
-   reference traversal, `QUALIFIERS`, and the hand-built graphs that today live inside test
-   files (`hand_graph` in `test_recover.rs`, the two-route graph of `limits_prune_paths`,
-   the edge/node builders of `test_arena_layout.rs`). The unit tests include it once via a
-   crate-level `#[cfg(test)] pub(crate) mod fixture` (`#[path]`); the integration tests via
-   `mod common`.
+4. **Tests:** move `src/tests/{graph,io,shared}` into per-directory `tests.rs`, and point the
+   fixture `#[path]` at `tests/common/fixture.rs` from `graph/search/tests.rs` (and wherever
+   else it is used).
 5. **Docs:** every `mod.rs` doc names its orchestrator and subdirectories; `lib.rs` carries the
    stage diagram (moved from `orchestrator/mod.rs`); README gets a short "Code layout" section;
    todo paths are updated.

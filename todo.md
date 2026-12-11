@@ -185,7 +185,8 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
 ## Low: simplifications, little effect on run time
 
 - [ ] **Code layout refactor**: see `refactor_plan.md` (stages, a logic-free `mod.rs` and an
-  orchestrator per directory, threads apart from logic, all fixtures in one file).
+  orchestrator per directory, threads apart from logic, tunables in one file, user choices as
+  arguments, system values detected at runtime).
 
 - [ ] **Replace frontier + dispatchers by root-edge chunks** (decided 11 Dec). The only reason
   to split a graph is the tail where everyone waits for a last big graph. Big graphs are big
