@@ -9,7 +9,7 @@ read-ahead 4 MiB), both under samply with `--log_level debug`:
 | Startup + table init | 7 s | 2.8 s init | – |
 | Reading + traversal | 86 s | 160.7 s | reading, see 2 (cold page cache?) |
 | Drain to the output | 76 s | 28.5 s | compressing in the senders: writers drained in 17.8–27.6 s, of that ≤ 3.1 s waiting for the output |
-| Freeing the tables | 7 s | 7.2 s | still paid: the run spills (3.2M of 912M entries evicted), so the tables are freed for the shard dedup, see 1 |
+| Freeing the tables | 7 s | 7.2 s | still paid then: the run spills (3.2M of 912M entries evicted); now skipped when the spill fits next to the tables (Done) |
 | Shard dedup | 16 s | 5.9 s | – |
 | Total | 3:11 | 3:25 | |
 
@@ -23,15 +23,10 @@ The disk of this VM (`dd`, direct I/O: reads 61 MB/s, writes 441 MB/s) bounds re
 
 ## 1. End of the run
 
-- [ ] **Profile the drain with `--zip`** (`profile_release_zip.json.gz`): how much of the
+- [ ] **Profile the drain with `--zip`** (needs measurement) (`profile_release_zip.json.gz`): how much of the
   28.5 s is deflate in `OutputSender::format` vs formatting; whether the 64 writers or the
   queue to the output (≤ 3.1 s waiting) are the limit. A faster deflate backend
   (`flate2` with `zlib-rs`) or level 1 would be the next levers.
-- [ ] **Freeing the tables still costs 7 s**: production always spills a little (0.35%
-  evicted), so the skip (see Done) never applies there. The shard dedup only needs memory
-  for the spill (768 small files, 5.9 s), far less than the 70% it is budgeted. Options:
-  size the shard dedup budget from the spilled bytes and leak the tables whenever that fits
-  next to them; or drop the tables on a background thread while the shard dedup runs.
 - Without `--zip` nothing is left on this VM: 42 GB at the disk's write speed.
 
 ## 2. Reading the input
@@ -57,31 +52,32 @@ ends 0.1 s after the last graph: with full digestion and dense queries (38k rang
 reading: "graphs read" is 3.9–4.5 s from 159 MB to 1,465 MB, while parsing grows with the pdbs
 (2 `read_i64` per slot + a sort per node), so the reader just blocks on the bounded graph
 channel and follows the workers; 1 pdb is slower than 2 because coarser pdbs prune less. With
-fewer pdbs the threading below (B, writers, 4T threads on T cores) starts to matter. Cold on this disk (~100–190 MB/s) size is what counts: 16.3 GB → ~1.8–2.3 GB at 1–2
+fewer pdbs the threading below (writers, 3T threads on T cores) starts to matter. Cold on this disk (~100–190 MB/s) size is what counts: 16.3 GB → ~1.8–2.3 GB at 1–2
 pdbs, reading ~86–160 s → ~10–23 s (estimate). Pipeline: `protgraph_elbpcsr_pdb` (production
 30, pipeline default 100).
 
-- [ ] **Sparse queries**: 5k with 1 vs 30 pdbs against ~1% of the ranges (and a narrow
+- [ ] **Sparse queries** (needs measurement): 5k with 1 vs 30 pdbs against ~1% of the ranges (and a narrow
   targeted set). With wide gaps between queries, coarse pdbs prune less and the traversal
   could enumerate nearly every path below the upper bound. Decides between 1 and 2–5.
-- [ ] **Cold reading on production size**: full production input at 2–5 pdbs vs 30, page cache
+- [ ] **Cold reading on production size** (needs measurement): full production input at 2–5 pdbs vs 30, page cache
   dropped (root) or a file not read recently; confirms the estimate above. Also the protgraph
   build time at full size.
-- [ ] **Variant-rich / trypsin graphs**: repeat on a partition with the densest variant
+- [ ] **Variant-rich / trypsin graphs** (needs measurement): repeat on a partition with the densest variant
   proteins (P35555 465 variants, Q12809, P51787) and on a trypsin build (merged nodes, fewer
   edges to the end), where remaining-weight intervals are less continuous.
-- [ ] Then set `protgraph_elbpcsr_pdb` in the pipeline (expected 2–5).
+- [ ] Then set `protgraph_elbpcsr_pdb` in the pipeline (expected 2–5; other repo).
 
-- [ ] Split the 154 s → 86 s gain between the kernel read-ahead (`blockdev --setra 8192`, most
+- [ ] (needs measurement) Split the 154 s → 86 s gain between the kernel read-ahead (`blockdev --setra 8192`, most
   of it per observation) and the `ReadAhead` thread: run commit `63f25bb` (no thread) with the
   kernel setting. The kernel setting does not survive a reboot (udev rule).
-- [ ] **Reading took 160.7 s at 15:47 vs 86 s at 14:12**, same read-ahead (4 MiB, checked).
+- [ ] (needs measurement) **Reading took 160.7 s at 15:47 vs 86 s at 14:12**, same read-ahead (4 MiB, checked).
   Unconfirmed guess: at 14:12 part of the 16.3 GB input was still in the page cache from the
   12:58 run; at 15:47 runs in between had allocated 80–88 GB and evicted it (~100 MB/s cold
   vs ~190 MB/s). Measure both explicitly: cold (`echo 3 > /proc/sys/vm/drop_caches` as root)
   and warm (`cat database.bpcsr > /dev/null` first). Until then compare only phases that
   don't read.
-- If the disk stays the limit, the input must get smaller: see 5 (gzipped input).
+- If the disk stays the limit, the input must get smaller: fewer pdbs, or gzip it (read
+  directly since 11 Dec).
 
 ## 3. Variant counts depend on the variant order in the input (correctness)
 
@@ -102,9 +98,9 @@ combined edge differ. Deletion chains behave the same way.
   by a variant, all in order, 0 reversed. Not affected now, but 12,501 of 137,478 VARIANT lines
   are out of position order elsewhere (7,030 proteins). So a sample deletion added in the wrong
   place would be undercounted silently.
-- [ ] **`sp_embl_builder`: write the VARIANT entries of each protein sorted by start position.**
+- [ ] **`sp_embl_builder` (other repo): write the VARIANT entries of each protein sorted by start position.**
   Fixes VC and the annotation.
-- [ ] Check in the pipeline (or at reader start): warn if a protein's VARIANT entries are not
+- [ ] (other repo) Check in the pipeline (or at reader start): warn if a protein's VARIANT entries are not
   sorted, since the reader can't detect it (the missing qualifier is absent from `QU` too).
 - Longest chain of adjacent variants in production: 3 (6 proteins). Full production
   `.bpcsr` (93.5M edges): VC 0: 93,238,834; 1: 283,302; 2: 315; 3: 15; nothing higher.
@@ -150,7 +146,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   - Checked on the 1k `-vm` build (one wide 1–5000 Da query): `--max_ptms 0` = output of the
     build without `-vm`; 254 = previous binary; outputs at 0 ⊆ 1 ⊆ 2; the peptides dropped
     at 2 have 3 Ms.
-- [ ] **protgraph limitation: adjacent Ms are never oxidized together.** `_apply_varmod`
+- [ ] **protgraph limitation (other repo): adjacent Ms are never oxidized together.** `_apply_varmod`
   (`annotate_ptms.py`) clones all M nodes in one batch and links each clone only to the
   *original* neighbours (in-edges from the original predecessor, out-edges to the original
   successor), so there is no clone → clone edge. In MM only one M can be oxidized; DDMMMPIDLGEK
@@ -161,7 +157,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   - Check with `recover_metadata` on a `-vm` run: a peptide with MM should list a path with
     `PTMS = 2` covering both.
   - Until then such peptides are missing at those masses whatever `--max_ptms` allows.
-- [ ] **protgraph bug: a clone's in-edges lose their qualifiers.** `_apply_varmod` gives each
+- [ ] **protgraph bug (other repo): a clone's in-edges lose their qualifiers.** `_apply_varmod` gives each
   clone in-edge `[VARMOD]` only instead of the in-edge's qualifiers plus VARMOD, and mods run
   after variants and digestion (`graph_generator`: features → digest → `annotate_ptms`). So an
   oxidized M reached over a variant edge (V → M, or a deletion skipping onto an M) has VC 0: it
@@ -171,48 +167,19 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   - Fix upstream: clone in-edge qualifiers = in-edge qualifiers + VARMOD (same as the
     out-edges, which do copy theirs). Not repairable in the reader: the original edge can't be
     matched reliably (variant nodes have no position).
-- [ ] Check `NPEPTERM`/`CPEPTERM` mods: they add nodes with an empty sequence. (Recovery
-  already passes such nodes; the traversal treats them like any node.)
-- [ ] `recover_metadata` needs the run's queries and limits for EMITTED: write the run
-  parameters into the outdir so it can read them itself.
-- [ ] `SPOS` is unknown when a path starts on a variant node (protgraph sets no `PO` there);
-  could be derived from the edge qualifier's location.
-
-## 5. Gzipped `.bpcsr` input (only where reading is disk-bound, as on this VM)
-
-- [ ] Less to read; one decompression thread delivers several hundred MB/s.
-
 ## Low: simplifications, little effect on run time
 
 - [ ] **Code layout refactor**: see `refactor_plan.md` (stages, a logic-free `mod.rs` and an
   orchestrator per directory, threads apart from logic, tunables in one file, user choices as
   arguments, system values detected at runtime).
 
-- [ ] **Replace frontier + dispatchers by root-edge chunks** (decided 11 Dec). The only reason
-  to split a graph is the tail where everyone waits for a last big graph. Big graphs are big
-  because they have many starts (full digestion: the root links to every start, a start reaches
-  ≤ ~31–90 residues), and every graph with ≥ 10·T root edges stops the BFS at the root: on 5k
-  the frontier was jobs ≈ root degree (median 770, p10 358, max 6,329). The BFS only goes deeper
-  on small graphs, where it over-splits (≥ 320 jobs for < 1 ms of work, more with more
-  threads); a single start never explodes (few variant/mod sites per window).
-  - Job = `(Arc<graph>, root edge range)`, a fixed chunk of ~64 starts (independent of T): a
-    35k-residue graph → ~550 jobs, a small graph → 1. The reader thread creates the jobs (one
-    header word per graph) and sends them straight to the job queue; a worker steps over each
-    root edge with `process_edge`, then `traverse_depth_first` as now.
-  - Removes `frontier.rs`, `dispatcher.rs`, `spawn_dispatchers`, the graph channel,
-    `jobs_per_graph`, T threads and a path `Vec` per job (~50M jobs on production, dispatchers
-    ~200 CPU-s). No wall-time gain while reading is the limit; it matters once fewer pdbs make
-    reading fast (5k warm: graphs read 3.9 s, traversal done 4.0 s).
-  - First measure the tail risk of not splitting at all with the probe (single-threaded time of
-    the largest graph; 20k, variant-rich proteins, `-vm` with high limits), then A/B against
-    the current pipeline on the 20k build.
 - [ ] Revisit 2T writers: writers use ~8 CPU-s each (formatting included), ~5% busy over a
   160 s pass, so 2T adds no insert throughput; fewer writers mainly shrink the batch pool
   (2T² + 2T buffers) and the 2T partial batches each worker keeps. Floor: ≥ T writers, since
   the end-of-pass drain (format + deflate, 28.5 s with `--zip`) runs one thread per writer.
-  Measure warm on the 20k build together with B, where the traversal is the limit and
-  4T + 5 threads (T dispatchers, T workers, 2T writers, …) share T cores.
-- [ ] Optional: fold the 2 output file threads into the output thread. Little gain either
+  Needs measurement: warm on the 20k build, where the traversal is the limit and
+  3T + 5 threads (T workers, 2T writers, …) share T cores.
+- [ ] Optional (needs measurement): fold the 2 output file threads into the output thread. Little gain either
   way: without them the output thread copies 42 GB into the page cache (~10–20 s of one core),
   less than the disk time; they only keep one file's writeback stall off the other.
 
@@ -236,6 +203,24 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   40 GB (freeing at exit). Only test-size runs pay this.
 
 ## Done
+
+- [x] **Root-edge jobs instead of frontier + dispatchers** (11 Dec, `79868b3`): the reader
+  splits each graph into jobs of 64 root edges (`TraversalJob::split`) and sends them straight
+  to the job queue; a worker steps over each root edge with `process_edge`, then runs the DFS.
+  `frontier.rs`, `dispatcher.rs`, the graph channel, T threads and `jobs_per_graph` are gone.
+  A/B timing on the 20k build pending (benchmark running).
+- [x] **Tables leaked when the spill fits next to them** (11 Dec, `27d869c`): the spilled shard
+  bytes × `EXPANSION_ESTIMATE` are compared with memory minus the table budget; if they fit, the
+  tables stay allocated and the shard dedup gets that remainder.
+- [x] **Run parameters in the outdir** (11 Dec, `4bb84cb`): `run_params.txt` (limits and merged
+  intervals, exact); `recover_metadata` uses them unless flags or `-q` override.
+- [x] **SPOS/EPOS for nodes without a position** (11 Dec, `623510b`): taken from the first
+  located top-level feature of the in-edge's qualifiers.
+- [x] **`NPEPTERM`/`CPEPTERM` nodes** (11 Dec, `b03988e`): traversal test with a residue-less
+  node in the path; it is passed like any node.
+- [x] **Gzipped `.bpcsr` input** (11 Dec): detected by the gzip magic, decompressed in the
+  read-ahead thread (multi-member). `graphs.idx` offsets count decompressed bytes;
+  `recover_metadata` reads gzipped input forward only.
 
 - [x] **Recoverable construction info** (10 Dec): every run writes `graphs.idx` (offset of each
   graph in the `.bpcsr`, 12 B per graph); `recover_metadata` reads the graphs of selected
