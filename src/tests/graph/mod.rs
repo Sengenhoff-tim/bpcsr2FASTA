@@ -4,5 +4,5 @@ use crate::process_graphs::utilities::Interval;
 pub(crate) mod fixture;
 mod test_arena_layout;
 mod test_conversion;
-mod test_traversal;
 mod test_recover;
+mod test_traversal;

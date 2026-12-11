@@ -30,21 +30,28 @@ pub fn worker_loop(
         .collect::<Result<_>>()?;
     let mut sequence_buffer: Vec<u8> = Vec::new();
     let mut codes: Vec<u8> = Vec::new();
+    let mut path = Vec::new();
 
-    for mut job in rx_jobs {
+    for job in rx_jobs {
         let graph = &job.graph;
         let acc = graph.acc_id();
-        graph.traverse_depth_first(ctx, &mut job.path, &mut codes, &mut |_, codes| {
-            pack_codes_into(&mut sequence_buffer, codes.iter().copied());
-            let hash = xxh64(&sequence_buffer, SEED);
-            let idx = writer_of(hash, n_writers);
-            batches[idx].push(hash, acc, &sequence_buffer);
-            if batches[idx].byte_len() >= batch_target_size {
-                let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);
-                txs_writer[idx].send(full).context("writer gone")?;
-            }
-            Ok(())
-        })?;
+        graph.traverse_root_edges(
+            ctx,
+            job.root_edges,
+            &mut path,
+            &mut codes,
+            &mut |_, codes| {
+                pack_codes_into(&mut sequence_buffer, codes.iter().copied());
+                let hash = xxh64(&sequence_buffer, SEED);
+                let idx = writer_of(hash, n_writers);
+                batches[idx].push(hash, acc, &sequence_buffer);
+                if batches[idx].byte_len() >= batch_target_size {
+                    let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);
+                    txs_writer[idx].send(full).context("writer gone")?;
+                }
+                Ok(())
+            },
+        )?;
     }
 
     for (batch, tx) in batches.into_iter().zip(&txs_writer) {

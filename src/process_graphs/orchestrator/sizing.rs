@@ -12,10 +12,10 @@ const MIN_BATCH_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Sizing {
-    /// workers and dispatchers
+    /// workers
     pub threads: usize,
     pub n_writers: usize,
-    /// bound of the graph and job channels
+    /// bound of the job channel
     pub queue_depth: usize,
     /// batch buffers: one per worker and writer, plus a spare per writer in flight
     pub pool_size: usize,

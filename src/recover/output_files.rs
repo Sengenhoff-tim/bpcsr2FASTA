@@ -62,7 +62,10 @@ impl RunOutput {
             let (id, name) = line
                 .split_once(',')
                 .with_context(|| format!("{ACCESSIONS_FILE}: bad line {line:?}"))?;
-            ensure!(id.parse::<usize>()? == i, "{ACCESSIONS_FILE}: ids out of order");
+            ensure!(
+                id.parse::<usize>()? == i,
+                "{ACCESSIONS_FILE}: ids out of order"
+            );
             names.push(name.to_string());
         }
         Ok(names)
@@ -146,7 +149,8 @@ impl RunOutput {
 
 fn check_width(r: &mut impl Read) -> Result<()> {
     let mut width = [0u8];
-    r.read_exact(&mut width).context("reading metadata id width")?;
+    r.read_exact(&mut width)
+        .context("reading metadata id width")?;
     ensure!(
         width[0] as usize == ACC_BYTES,
         "metadata id width {} (expected {ACC_BYTES})",
@@ -157,7 +161,8 @@ fn check_width(r: &mut impl Read) -> Result<()> {
 
 fn read_ids(r: &mut impl Read, n: u64, buf: &mut Vec<u8>) -> Result<()> {
     buf.resize(n as usize * ACC_BYTES, 0);
-    r.read_exact(buf).context("metadata ends before the peptide's ids")
+    r.read_exact(buf)
+        .context("metadata ends before the peptide's ids")
 }
 
 fn skip(r: &mut impl Read, n: u64) -> Result<()> {

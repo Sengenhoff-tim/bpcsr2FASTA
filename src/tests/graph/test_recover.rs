@@ -13,7 +13,9 @@ use crate::{
 #[test]
 fn every_indexed_offset_starts_its_graph_with_all_sections() {
     let mut rng = StdRng::seed_from_u64(11);
-    let mut graphs: Vec<_> = (0..6).map(|i| random_graph(&mut rng, 3 + 9 * i, 1 + i % 3)).collect();
+    let mut graphs: Vec<_> = (0..6)
+        .map(|i| random_graph(&mut rng, 3 + 9 * i, 1 + i % 3))
+        .collect();
     for (k, g) in graphs.iter_mut().enumerate() {
         for (e, q) in g.qualifiers.iter_mut().enumerate() {
             *q = match (k + e) % 3 {
@@ -49,9 +51,18 @@ fn every_indexed_offset_starts_its_graph_with_all_sections() {
         assert_eq!(g.accessions, tg.accessions);
         assert_eq!(g.edge_ends, tg.edge_ends);
         assert_eq!(g.targets, tg.targets);
-        assert_eq!(g.seqs, tg.seqs.iter().map(|s| s.as_bytes().to_vec()).collect::<Vec<_>>());
+        assert_eq!(
+            g.seqs,
+            tg.seqs
+                .iter()
+                .map(|s| s.as_bytes().to_vec())
+                .collect::<Vec<_>>()
+        );
         assert_eq!(g.mono_weight, tg.weights);
-        assert_eq!(g.cleaved, tg.cleaved.iter().map(|&c| c != 0).collect::<Vec<_>>());
+        assert_eq!(
+            g.cleaved,
+            tg.cleaved.iter().map(|&c| c != 0).collect::<Vec<_>>()
+        );
         assert_eq!(g.qualifiers, tg.qualifiers);
         assert_eq!(g.var_count, tg.vc);
         // the fixture writes position i and isoform position i + 7
@@ -120,7 +131,10 @@ fn paths_spell_the_peptide_and_describe_its_construction() {
         assert_eq!(c.accession, "P1-2");
         assert_eq!(c.variants, 1);
         assert_eq!((c.start, c.end), (Some(1), Some(7)));
-        assert!(c.qualifiers.contains(&"VARIANT[4:5,TI -> W, VAR_1]".to_string()));
+        assert!(
+            c.qualifiers
+                .contains(&"VARIANT[4:5,TI -> W, VAR_1]".to_string())
+        );
     }
 
     // a path must end at the terminal with the whole peptide used

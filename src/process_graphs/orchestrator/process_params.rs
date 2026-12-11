@@ -14,6 +14,4 @@ pub struct ProcessParams {
     pub batch_budget: usize,
     /// open spill files over all writers; defaults to 80% of the process limit
     pub max_handles: Option<u32>,
-    /// frontier jobs per graph
-    pub jobs_per_graph: usize,
 }

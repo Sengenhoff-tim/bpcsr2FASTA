@@ -28,6 +28,11 @@ impl ProteinGraph {
         self.terminal
     }
 
+    /// Edges of the root: one per peptide start.
+    pub fn root_edge_count(&self) -> usize {
+        self.node(ROOT).edges().len()
+    }
+
     #[inline]
     pub fn node(&self, offset: u32) -> Node<'_> {
         Node::at(&self.arena, offset)

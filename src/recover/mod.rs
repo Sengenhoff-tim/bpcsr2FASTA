@@ -66,8 +66,7 @@ pub fn recover(outdir: &Path, ids: &BTreeSet<u64>, graphs: Option<&Path>) -> Res
         }
     }
 
-    let mut file =
-        File::open(source).with_context(|| format!("opening {}", source.display()))?;
+    let mut file = File::open(source).with_context(|| format!("opening {}", source.display()))?;
     let mut found: Vec<Vec<Construction>> = vec![Vec::new(); peptides.len()];
     for (offset, users) in work {
         file.seek(SeekFrom::Start(offset))?;

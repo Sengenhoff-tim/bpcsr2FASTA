@@ -2,16 +2,19 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use crossbeam_channel::Sender;
-use tracing::info;
+use tracing::{debug, info};
 
-use crate::process_graphs::{graph::ProteinGraph, io::GraphSource};
+use crate::process_graphs::{
+    io::GraphSource,
+    utilities::{ROOT_EDGES_PER_JOB, TraversalJob},
+};
 
 /// Time between two progress lines in the log.
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Reads all graphs of `source` from the start and sends them downstream. Returns the
-/// number of graphs read.
-pub fn read_graphs(source: &dyn GraphSource, tx_graphs: Sender<ProteinGraph>) -> Result<usize> {
+/// Reads all graphs of `source` from the start, splits each into jobs of root edges and
+/// sends them to the workers. Returns the number of graphs read.
+pub fn read_graphs(source: &dyn GraphSource, tx_jobs: Sender<TraversalJob>) -> Result<usize> {
     let mut graphs = source.graphs()?;
     let mut n = 0usize;
     // the failing graph's own accession may not be readable, so name the previous one
@@ -35,7 +38,16 @@ pub fn read_graphs(source: &dyn GraphSource, tx_graphs: Sender<ProteinGraph>) ->
                 source.accessions().display(id)
             );
         }
-        tx_graphs.send(graph).context("dispatchers gone")?;
+        let mut jobs = 0usize;
+        for job in TraversalJob::split(graph, ROOT_EDGES_PER_JOB) {
+            tx_jobs.send(job).context("workers gone")?;
+            jobs += 1;
+        }
+        // ids count up in file order, so the id doubles as progress
+        debug!(
+            "JOBS for accession {id} ({}): {jobs}",
+            source.accessions().display(id)
+        );
     }
     Ok(n)
 }

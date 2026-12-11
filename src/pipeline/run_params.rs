@@ -39,7 +39,6 @@ impl RunParams {
                 table_budget: share(80),
                 batch_budget: share(5),
                 max_handles: cli.max_handles,
-                jobs_per_graph: 10 * cli.avail_processors,
             },
             dedup_budget: memory / 100 * 70,
             exit_after_run: true,

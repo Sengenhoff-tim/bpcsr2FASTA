@@ -101,7 +101,7 @@ impl<'a> Node<'a> {
     }
 
     #[inline]
-    pub fn edges(self) -> impl Iterator<Item = Edge> + 'a {
+    pub fn edges(self) -> impl ExactSizeIterator<Item = Edge> + 'a {
         let base = HDR_WORDS + 2 * self.n_pdbs;
         self.block[base..base + self.n_edges]
             .iter()

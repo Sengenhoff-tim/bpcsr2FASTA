@@ -70,17 +70,26 @@ impl FullGraph {
 
 /// Reads the graph starting at the current position of `reader` (its accession count).
 pub fn read_full_graph<R: BufRead>(reader: &mut R) -> Result<FullGraph> {
-    let num_acc = reader.read_u32::<BigEndian>().context("reading accession count")?;
-    let n_nodes = reader.read_u32::<BigEndian>().context("reading node count")? as usize;
-    let n_edges = reader.read_u32::<BigEndian>().context("reading edge count")? as usize;
-    let n_pdbs = reader.read_u32::<BigEndian>().context("reading pdb count")? as usize;
+    let num_acc = reader
+        .read_u32::<BigEndian>()
+        .context("reading accession count")?;
+    let n_nodes = reader
+        .read_u32::<BigEndian>()
+        .context("reading node count")? as usize;
+    let n_edges = reader
+        .read_u32::<BigEndian>()
+        .context("reading edge count")? as usize;
+    let n_pdbs = reader
+        .read_u32::<BigEndian>()
+        .context("reading pdb count")? as usize;
     ensure!(n_nodes > 0, "graph has no nodes");
 
     let mut scratch = Vec::new();
     let mut cstrings = |reader: &mut R, n: usize, what: &str| -> Result<Vec<Vec<u8>>> {
         (0..n)
             .map(|_| {
-                read_cstring_into(reader, &mut scratch).with_context(|| format!("reading {what}"))?;
+                read_cstring_into(reader, &mut scratch)
+                    .with_context(|| format!("reading {what}"))?;
                 Ok(scratch.clone())
             })
             .collect()
@@ -104,7 +113,9 @@ pub fn read_full_graph<R: BufRead>(reader: &mut R) -> Result<FullGraph> {
     );
     let seqs = cstrings(reader, n_nodes, "sequences")?;
     let mut position = vec![0u16; n_nodes];
-    reader.read_u16_into::<BigEndian>(&mut position).context("reading positions")?;
+    reader
+        .read_u16_into::<BigEndian>(&mut position)
+        .context("reading positions")?;
     let iso_index = read_bytes(reader, n_nodes).context("reading isoform indices")?;
     let mut iso_position = vec![0u16; n_nodes];
     reader

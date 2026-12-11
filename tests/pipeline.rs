@@ -58,7 +58,6 @@ fn params(
             table_budget,
             batch_budget: 0,
             max_handles: Some(8),
-            jobs_per_graph: 3,
         },
         dedup_budget: 64 << 20,
     }

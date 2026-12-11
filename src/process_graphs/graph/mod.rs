@@ -1,7 +1,6 @@
 //! Protein graph stored as a node block arena.
 mod builder;
 mod edge;
-mod frontier;
 mod node;
 #[cfg(test)]
 mod output;

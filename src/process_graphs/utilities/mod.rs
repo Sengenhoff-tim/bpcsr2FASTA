@@ -8,5 +8,5 @@ mod path_state;
 pub use aa_pack::{encode_residue, pack_codes_into, unpack_into};
 pub use context::TraversalContext;
 pub use interval::{Interval, IntervalVecExt, WEIGHT_FACTOR, split_intervals};
-pub use messages::TraversalJob;
+pub use messages::{ROOT_EDGES_PER_JOB, TraversalJob};
 pub use path_state::PathState;

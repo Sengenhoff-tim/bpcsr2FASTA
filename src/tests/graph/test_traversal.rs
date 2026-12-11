@@ -10,8 +10,8 @@ use crate::{
     process_graphs::{
         graph::{MAX_PTMS, MAX_VARIANTS, ProteinGraph},
         utilities::{
-            Interval, IntervalVecExt, PathState, TraversalContext, WEIGHT_FACTOR, pack_codes_into,
-            unpack_into,
+            Interval, IntervalVecExt, PathState, TraversalContext, TraversalJob, WEIGHT_FACTOR,
+            pack_codes_into, unpack_into,
         },
     },
 };
@@ -80,15 +80,30 @@ fn arena_peptides(graph: &ProteinGraph, ctx: &TraversalContext) -> Vec<String> {
     out
 }
 
-/// Same, but split into frontier jobs first as the dispatcher does.
-fn arena_peptides_via_frontier(
+/// Same, but split into jobs of `per_job` root edges as the reader does.
+fn arena_peptides_via_jobs(
     graph: ProteinGraph,
     ctx: &TraversalContext,
-    jobs: usize,
+    per_job: usize,
 ) -> Vec<String> {
     let mut out = Vec::new();
-    for mut path in graph.build_frontier(ctx, jobs) {
-        collect(&graph, ctx, &mut path, &mut out);
+    let (mut path, mut codes, mut letters) = (Vec::new(), Vec::new(), Vec::new());
+    let mut packed = Vec::new();
+    for job in TraversalJob::split(graph, per_job) {
+        job.graph
+            .traverse_root_edges(
+                ctx,
+                job.root_edges,
+                &mut path,
+                &mut codes,
+                &mut |_, codes| {
+                    pack_codes_into(&mut packed, codes.iter().copied());
+                    unpack_into(&mut letters, packed.iter().copied());
+                    out.push(String::from_utf8(letters.clone()).unwrap());
+                    Ok(())
+                },
+            )
+            .unwrap();
     }
     out.sort();
     out
@@ -139,9 +154,9 @@ fn traversal_matches_reference_on_random_graphs() {
         let graph = to_graph(&tg);
         assert_eq!(arena_peptides(&graph, &ctx), expected, "round {round}");
         assert_eq!(
-            arena_peptides_via_frontier(graph, &ctx, rng.random_range(1..20)),
+            arena_peptides_via_jobs(graph, &ctx, rng.random_range(1..20)),
             expected,
-            "round {round} (frontier)"
+            "round {round} (jobs)"
         );
         total += expected.len();
     }
@@ -250,5 +265,22 @@ fn traversal_matches_reference_on_real_files() {
             test_graphs.len(),
             found
         );
+    }
+}
+
+#[test]
+fn jobs_cover_every_root_edge_once() {
+    let mut rng = StdRng::seed_from_u64(3);
+    for n_nodes in [2, 5, 12, 40] {
+        let tg = random_graph(&mut rng, n_nodes, 2);
+        let n = to_graph(&tg).root_edge_count();
+        for per_job in [1, 2, 3, n.max(1), n + 5] {
+            let ranges: Vec<_> = TraversalJob::split(to_graph(&tg), per_job)
+                .map(|job| job.root_edges)
+                .collect();
+            let covered: Vec<usize> = ranges.iter().flat_map(|r| r.clone()).collect();
+            assert_eq!(covered, (0..n).collect::<Vec<_>>(), "per_job {per_job}");
+            assert!(ranges.iter().all(|r| !r.is_empty() && r.len() <= per_job));
+        }
     }
 }

@@ -30,7 +30,6 @@ pub struct ProcessPipeline {
     max_vars: u16,
     max_ptms: u16,
     max_cleavages: u16,
-    jobs_per_graph: usize,
     sizing: Sizing,
     source: Arc<dyn GraphSource>,
     tx_out: OutputSender,
@@ -81,7 +80,6 @@ impl ProcessPipeline {
             max_vars: params.max_vars,
             max_ptms: params.max_ptms,
             max_cleavages: params.max_cleavages,
-            jobs_per_graph: params.jobs_per_graph,
             sizing,
             source,
             tx_out,
@@ -112,7 +110,7 @@ impl ProcessPipeline {
     /// and a sequence must not match intervals of two different passes.
     ///
     /// The coordinator reads the graphs itself. Closing the graph channel lets every
-    /// stage run dry in order: dispatchers, then workers (sending their partial batches),
+    /// stage run dry in order: workers (sending their partial batches),
     /// then writers (draining their tables).
     pub fn run_pass(&mut self, intervals: &[Interval]) -> Result<PassReport> {
         let ctx = TraversalContext {
@@ -121,7 +119,7 @@ impl ProcessPipeline {
             max_missed_cleavages: self.max_cleavages,
             intervals: intervals.into(),
         };
-        let (sizing, jobs_per_graph) = (&self.sizing, self.jobs_per_graph);
+        let sizing = &self.sizing;
         let (source, tx_out, writers) = (&*self.source, &self.tx_out, &mut self.writers);
 
         let start = Instant::now();
@@ -130,19 +128,10 @@ impl ProcessPipeline {
             let (txs_writer, writer_handles) = stages::spawn_writers(s, writers, tx_reuse, tx_out)?;
             let (tx_jobs, worker_handles) =
                 stages::spawn_workers(s, sizing, &ctx, txs_writer, rx_reuse)?;
-            let (tx_graphs, dispatcher_handles) = stages::spawn_dispatchers(
-                s,
-                sizing,
-                &ctx,
-                jobs_per_graph,
-                source.accessions(),
-                tx_jobs,
-            )?;
 
-            // a read error closes the graph channel as well, so the pass runs dry first
-            let read = read_graphs(source, tx_graphs);
+            // a read error closes the job channel as well, so the pass runs dry first
+            let read = read_graphs(source, tx_jobs);
             let read_s = start.elapsed().as_secs_f64();
-            let dispatched = join_all(dispatcher_handles);
             let traversed = join_all(worker_handles);
             let traversed_s = start.elapsed().as_secs_f64();
             let reports = join_all(writer_handles);
@@ -154,7 +143,6 @@ impl ProcessPipeline {
                 start.elapsed().as_secs_f64()
             );
             let n_graphs = read?;
-            dispatched?;
             traversed?;
             Ok((n_graphs, reports?))
         })?;

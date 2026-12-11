@@ -1,8 +1,10 @@
+use std::ops::Range;
+
 use anyhow::Result;
 
 use crate::process_graphs::utilities::{PathState, TraversalContext};
 
-use super::{Edge, ProteinGraph};
+use super::{Edge, ProteinGraph, protein_graph::ROOT};
 
 impl ProteinGraph {
     /// Returns the state after stepping over `edge`, or `None` if the edge is pruned.
@@ -42,7 +44,36 @@ impl ProteinGraph {
             })
     }
 
-    /// Continues `path` (the root or a frontier path) depth first and calls `on_complete`
+    /// Traverses the paths that start with the root edges `root_edges` (indices into the
+    /// root's edges) and calls `on_complete` with every completed path and its residue codes.
+    /// `path` and `codes` are scratch space.
+    pub fn traverse_root_edges(
+        &self,
+        ctx: &TraversalContext,
+        root_edges: Range<usize>,
+        path: &mut Vec<PathState>,
+        codes: &mut Vec<u8>,
+        on_complete: &mut impl FnMut(&[PathState], &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let root = PathState {
+            node: ROOT,
+            var: 0,
+            ptms: 0,
+            cleaves: 0,
+            tv: 0,
+        };
+        let edges = self.node(ROOT).edges();
+        for edge in edges.skip(root_edges.start).take(root_edges.len()) {
+            if let Some(next) = self.process_edge(edge, ctx, &root) {
+                path.clear();
+                path.extend([root, next]);
+                self.traverse_depth_first(ctx, path, codes, on_complete)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Continues `path` (starting at the root) depth first and calls `on_complete`
     /// with every completed path and its residue codes (unpacked, one per residue).
     ///
     /// The codes are kept in step with the path: a node's residues are appended when the

@@ -26,7 +26,7 @@ pub trait GraphStream {
 /// names up front, or learns them while the graphs are read.
 #[derive(Debug, Default)]
 pub struct AccessionNames {
-    /// names of ids `0..len`; the reader appends, the dispatchers read for their log
+    /// names of ids `0..len`; the reader appends and reads for its log
     names: RwLock<Vec<String>>,
 }
 
