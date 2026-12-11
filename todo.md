@@ -209,7 +209,13 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   splits each graph into jobs of 64 root edges (`TraversalJob::split`) and sends them straight
   to the job queue; a worker steps over each root edge with `process_edge`, then runs the DFS.
   `frontier.rs`, `dispatcher.rs`, the graph channel, T threads and `jobs_per_graph` are gone.
-  A/B timing on the 20k build pending (benchmark running).
+  A/B timing on the 20k build: traversal done at 33.0 s vs 31.8 s with the frontier (noise).
+- [x] **Big graphs also cut below the root** (11 Dec): graphs with ≥ 4096 root edges
+  (`DEEP_SPLIT_MIN_ROOT_EDGES`) get one job per out-edge of each branching start, so one heavy
+  start does not run alone at the end of a pass. Static, in the reader: no worker sends jobs.
+- [x] **Query index for the pdb check** (11 Dec): `QueryIndex` maps 1 Da buckets to the first
+  query reaching them; the binary search it replaces was 33% of worker time with the
+  production query file.
 - [x] **Tables leaked when the spill fits next to them** (11 Dec, `27d869c`): the spilled shard
   bytes × `EXPANSION_ESTIMATE` are compared with memory minus the table budget; if they fit, the
   tables stay allocated and the shard dedup gets that remainder.

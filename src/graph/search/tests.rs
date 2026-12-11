@@ -5,7 +5,7 @@ use std::{io::Cursor, path::PathBuf};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 use crate::{
-    graph::{MAX_PTMS, MAX_VARIANTS, PathState, ProteinGraph, TraversalContext},
+    graph::{MAX_PTMS, MAX_VARIANTS, PathState, ProteinGraph, ROOT, TraversalContext},
     input::{AccessionTable, read_single_graph},
     model::{Interval, IntervalVecExt, QueryIndex, WEIGHT_FACTOR, pack_codes_into, unpack_into},
     test_common::fixture::{
@@ -78,20 +78,22 @@ fn arena_peptides(graph: &ProteinGraph, ctx: &TraversalContext) -> Vec<String> {
     out
 }
 
-/// Same, but split into jobs of `per_job` root edges as the reader does.
+/// Same, but split into jobs as the reader does (cut below the root from `deep` root edges).
 fn arena_peptides_via_jobs(
     graph: ProteinGraph,
     ctx: &TraversalContext,
     per_job: usize,
+    deep: usize,
 ) -> Vec<String> {
     let mut out = Vec::new();
     let (mut path, mut codes, mut letters) = (Vec::new(), Vec::new(), Vec::new());
     let mut packed = Vec::new();
-    for job in TraversalJob::split(graph, per_job) {
+    for job in TraversalJob::split(graph, per_job, deep) {
         job.graph
             .traverse_root_edges(
                 ctx,
                 job.root_edges,
+                job.inner,
                 &mut path,
                 &mut codes,
                 &mut |_, codes| {
@@ -157,10 +159,12 @@ fn traversal_matches_reference_on_random_graphs() {
         );
         let graph = to_graph(&tg);
         assert_eq!(arena_peptides(&graph, &ctx), expected, "round {round}");
+        let per_job = rng.random_range(1..20);
+        let deep = [0, 3, usize::MAX][round % 3];
         assert_eq!(
-            arena_peptides_via_jobs(graph, &ctx, rng.random_range(1..20)),
+            arena_peptides_via_jobs(graph, &ctx, per_job, deep),
             expected,
-            "round {round} (jobs)"
+            "round {round} (jobs of {per_job}, deep from {deep})"
         );
         total += expected.len();
     }
@@ -273,18 +277,53 @@ fn traversal_matches_reference_on_real_files() {
 }
 
 #[test]
-fn jobs_cover_every_root_edge_once() {
+fn jobs_cover_every_path_start_once() {
     let mut rng = StdRng::seed_from_u64(3);
     for n_nodes in [2, 5, 12, 40] {
         let tg = random_graph(&mut rng, n_nodes, 2);
-        let n = to_graph(&tg).root_edge_count();
-        for per_job in [1, 2, 3, n.max(1), n + 5] {
-            let ranges: Vec<_> = TraversalJob::split(to_graph(&tg), per_job)
-                .map(|job| job.root_edges)
+        let graph = to_graph(&tg);
+        let n = graph.root_edge_count();
+        let branches: Vec<usize> = graph
+            .node(ROOT)
+            .edges()
+            .map(|e| graph.node(e.target()).edges().len())
+            .collect();
+        for deep in [0, usize::MAX] {
+            // every root edge once, or (when cut deeper) each of its out-edges once
+            let expected: Vec<(usize, Option<usize>)> = (0..n)
+                .flat_map(|i| match branches[i] {
+                    b if deep == 0 && b >= 2 => (0..b).map(|j| (i, Some(j))).collect(),
+                    _ => vec![(i, None)],
+                })
                 .collect();
-            let covered: Vec<usize> = ranges.iter().flat_map(|r| r.clone()).collect();
-            assert_eq!(covered, (0..n).collect::<Vec<_>>(), "per_job {per_job}");
-            assert!(ranges.iter().all(|r| !r.is_empty() && r.len() <= per_job));
+            for per_job in [1, 2, 3, n.max(1), n + 5] {
+                let jobs = TraversalJob::split(to_graph(&tg), per_job, deep);
+                assert!(jobs.iter().all(|job| {
+                    let r = &job.root_edges;
+                    !r.is_empty()
+                        && r.len() <= per_job
+                        && job
+                            .inner
+                            .as_ref()
+                            .is_none_or(|j| r.len() == 1 && !j.is_empty())
+                }));
+                let mut covered: Vec<(usize, Option<usize>)> = jobs
+                    .iter()
+                    .flat_map(|job| match &job.inner {
+                        None => job
+                            .root_edges
+                            .clone()
+                            .map(|i| (i, None))
+                            .collect::<Vec<_>>(),
+                        Some(inner) => inner
+                            .clone()
+                            .map(|j| (job.root_edges.start, Some(j)))
+                            .collect(),
+                    })
+                    .collect();
+                covered.sort();
+                assert_eq!(covered, expected, "per_job {per_job}, deep from {deep}");
+            }
         }
     }
 }

@@ -46,11 +46,13 @@ impl ProteinGraph {
 
     /// Traverses the paths that start with the root edges `root_edges` (indices into the
     /// root's edges) and calls `on_complete` with every completed path and its residue codes.
-    /// `path` and `codes` are scratch space.
+    /// With `inner`, only the paths continuing over those out-edges (indices) of the root
+    /// edge's target are traversed. `path` and `codes` are scratch space.
     pub fn traverse_root_edges(
         &self,
         ctx: &TraversalContext,
         root_edges: Range<usize>,
+        inner: Option<Range<usize>>,
         path: &mut Vec<PathState>,
         codes: &mut Vec<u8>,
         on_complete: &mut impl FnMut(&[PathState], &[u8]) -> Result<()>,
@@ -64,10 +66,22 @@ impl ProteinGraph {
         };
         let edges = self.node(ROOT).edges();
         for edge in edges.skip(root_edges.start).take(root_edges.len()) {
-            if let Some(next) = self.process_edge(edge, ctx, &root) {
+            let Some(next) = self.process_edge(edge, ctx, &root) else {
+                continue;
+            };
+            let Some(inner) = &inner else {
                 path.clear();
                 path.extend([root, next]);
                 self.traverse_depth_first(ctx, path, codes, on_complete)?;
+                continue;
+            };
+            let edges = self.node(next.node).edges();
+            for edge in edges.skip(inner.start).take(inner.len()) {
+                if let Some(after) = self.process_edge(edge, ctx, &next) {
+                    path.clear();
+                    path.extend([root, next, after]);
+                    self.traverse_depth_first(ctx, path, codes, on_complete)?;
+                }
             }
         }
         Ok(())

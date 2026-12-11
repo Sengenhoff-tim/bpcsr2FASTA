@@ -6,9 +6,9 @@
 //!
 //! `pass.rs` is the orchestrator (`Traversal`): it keeps the dedup partitions between
 //! passes and, per pass, spawns and wires the threads (`stages.rs`) and joins them. The
-//! reader splits every graph into jobs of root edges. A pass ends by closing the channels:
-//! when the reader is done, workers and writers run dry in that order, and the writers
-//! finish the pass (complete entries to the output, the rest to the pass' shard files).
+//! reader splits every graph into jobs of root edges, big graphs also below the root. A
+//! pass ends by closing the channels: when the reader is done, workers and writers run dry
+//! in that order, and the writers finish the pass (complete entries to the output, the rest to the pass' shard files).
 //!
 //! `plan/` sizes the pass and holds its messages and routing; `threads/` holds the thread
 //! bodies: reader, workers, and writers that feed a dedup partition each.

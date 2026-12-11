@@ -32,6 +32,7 @@ pub fn worker_loop(
         graph.traverse_root_edges(
             ctx,
             job.root_edges,
+            job.inner,
             &mut path,
             &mut codes,
             &mut |_, codes| {

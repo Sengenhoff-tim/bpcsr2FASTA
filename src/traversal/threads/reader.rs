@@ -5,12 +5,13 @@ use crossbeam_channel::Sender;
 use tracing::{debug, info};
 
 use crate::{
-    config::tuning::{PROGRESS_INTERVAL, ROOT_EDGES_PER_JOB},
+    config::tuning::{DEEP_SPLIT_MIN_ROOT_EDGES, PROGRESS_INTERVAL, ROOT_EDGES_PER_JOB},
     input::BpcsrFile,
     traversal::TraversalJob,
 };
 
-/// Reads all graphs of `source` from the start, splits each into jobs of root edges and
+/// Reads all graphs of `source` from the start, splits each into jobs (root edges, and
+/// for big graphs their out-edges) and
 /// sends them to the workers. Returns the number of graphs read.
 pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<usize> {
     let mut graphs = source.graphs()?;
@@ -39,7 +40,7 @@ pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<
             );
         }
         let mut jobs = 0usize;
-        for job in TraversalJob::split(graph, ROOT_EDGES_PER_JOB) {
+        for job in TraversalJob::split(graph, ROOT_EDGES_PER_JOB, DEEP_SPLIT_MIN_ROOT_EDGES) {
             tx_jobs
                 .send(job)
                 .context("all worker threads stopped early")?;

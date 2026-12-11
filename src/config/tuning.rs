@@ -46,11 +46,16 @@ pub const WRITERS_PER_THREAD: usize = 2;
 pub const JOBS_PER_THREAD: usize = 2;
 /// Root edges per traversal job. The only reason to split a graph is the end of a pass,
 /// where every worker would otherwise wait for one last big graph. Big graphs are big
-/// because they have many starts (the root links to every peptide start), so splitting at
-/// the root is enough: a 35k-residue graph gives ~550 jobs, a small graph one. Chosen, not
-/// measured: smaller means more jobs (an `Arc` clone and a channel send each), larger a
-/// longer tail.
+/// mostly because they have many starts (the root links to every peptide start): a
+/// 35k-residue graph gives ~550 jobs, a small graph one. Chosen, not measured: smaller
+/// means more jobs (an `Arc` clone and a channel send each), larger a longer tail.
 pub const ROOT_EDGES_PER_JOB: usize = 64;
+/// Graphs with at least this many root edges are also cut below the root: one job per
+/// out-edge of each branching start, so a single heavy start (variant-dense, high
+/// `--max_vars`/`--max_cleavages`) does not run on one core while the others wait at the
+/// end of the pass. Small graphs stay cut at the root only, to keep the job count low.
+/// Chosen, not measured: ~the longest 1–2% of proteins.
+pub const DEEP_SPLIT_MIN_ROOT_EDGES: usize = 4096;
 /// Shard file paths queued per shard dedup worker. Chosen, not measured: the paths are
 /// cheap, a worker only needs the next one ready.
 pub const SHARD_PATHS_PER_WORKER: usize = 2;
