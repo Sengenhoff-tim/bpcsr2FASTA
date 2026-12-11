@@ -8,7 +8,7 @@
 //! word 1             n_edges (bits 0..32) | n_pdbs (bits 32..64)
 //! 2 * n_pdbs         pdb intervals, (lower, upper) as i64, sorted by lower
 //! n_edges            edges, one per word, see [`Edge`]
-//! ⌈(4 + seq_len)/8⌉  seq_len (u32), then residue codes (see `aa_pack`), one per byte;
+//! ⌈(4 + seq_len)/8⌉  seq_len (u32), then residue codes (see `model/residues.rs`), one per byte;
 //!                    bytes in little-endian order within each word
 //! ```
 //!

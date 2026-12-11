@@ -1,3 +1,10 @@
+> **Status (11 Dec): done.** Deviations: the moves were one commit (interim re-exports per
+> stage would have been throwaway work); `recover/recovery.rs` and `merge/shards.rs` instead
+> of `recover.rs`/`merge.rs` (clippy `module_inception`); `stages.rs` stays next to
+> `pass.rs` as the pass's thread wiring; only the pass threads end the process on failure,
+> the output, file and shard threads still return their error on join; `ProcessPipeline`
+> is `traversal::Traversal`, `Writer` is `dedup::Partition`.
+
 # Apply the open todos, then restructure by pipeline stage
 
 ## Part 0: execution rules while the 20k pdb benchmark runs

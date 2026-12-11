@@ -1,5 +1,5 @@
 //! The `.bpcsr` input. `source.rs` is the orchestrator: it opens the file and hands out a
-//! stream of graphs per pass. [`format`] parses the binary format, [`names`] interns the
+//! stream of graphs per pass. `format/` parses the binary format, `names/` interns the
 //! accessions, `threads/` reads ahead of the parser.
 mod format;
 mod names;

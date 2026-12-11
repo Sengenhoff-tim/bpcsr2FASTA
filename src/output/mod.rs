@@ -1,5 +1,5 @@
 //! The output files. `sink.rs` is the orchestrator: it numbers, formats and reorders the
-//! batches and owns the output thread. [`format`] holds the file names and formats,
+//! batches and owns the output thread. `format/` holds the file names and formats,
 //! `threads/` the file writer threads.
 mod format;
 mod sink;

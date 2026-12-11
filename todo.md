@@ -136,7 +136,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
 - [x] **`--max_ptms`** (11 Dec, default 3, ≤ 254). M oxidation alone grows little (+15–29%
   peptides), but mods on common residues (phospho S/T/Y, deamidation N/Q) would blow up like
   `max_vars 6` (5k: 13.5× peptides, 11× time); set it to the search engine's max variable mods.
-  - `VARMOD` features in `QU` are counted per edge while reading (`shared::qualifiers`:
+  - `VARMOD` features in `QU` are counted per edge while reading (`input/format/qualifiers.rs`:
     `&` at top level, `OR[alt|alt]` with `,` inside, min over alternatives like protgraph's
     `_count_feature`); `recover::paths` uses the same counter (it ignored `OR` before).
   - Per edge, not per node: exact whatever protgraph does to in-edges later. The edge is now one
@@ -169,10 +169,6 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
     matched reliably (variant nodes have no position).
 ## Low: simplifications, little effect on run time
 
-- [ ] **Code layout refactor**: see `refactor_plan.md` (stages, a logic-free `mod.rs` and an
-  orchestrator per directory, threads apart from logic, tunables in one file, user choices as
-  arguments, system values detected at runtime).
-
 - [ ] Revisit 2T writers: writers use ~8 CPU-s each (formatting included), ~5% busy over a
   160 s pass, so 2T adds no insert throughput; fewer writers mainly shrink the batch pool
   (2T² + 2T buffers) and the 2T partial batches each worker keeps. Floor: ≥ T writers, since
@@ -204,6 +200,11 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
 
 ## Done
 
+- [x] **Code layout refactor** (11 Dec, see `refactor_plan.md` and the README's "Code
+  layout"): a directory per stage with a logic-free `mod.rs` and an orchestrator; thread
+  bodies in `threads/`, apart from the logic; tunables in `config/tuning.rs` with their
+  reasons, `--zip_level`, the thread count detected by default; GraphSource/GraphStream,
+  WriterWrapper and bin_writer dropped; narrow `pub`; unit tests per directory.
 - [x] **Root-edge jobs instead of frontier + dispatchers** (11 Dec, `79868b3`): the reader
   splits each graph into jobs of 64 root edges (`TraversalJob::split`) and sends them straight
   to the job queue; a worker steps over each root edge with `process_edge`, then runs the DFS.
@@ -238,7 +239,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   member of its own (`OutputSender::format`); the file threads only write. test6 with `-z`
   (32 threads, 20 GB): 3.6–3.7 s → 2.4–2.7 s, decompressed output identical, `gzip -t` ok,
   size about the same. An empty `peptides.fasta.gz` gets one empty member.
-- [x] Tables are not freed at the end when nothing spilled (`ProcessPipeline::finish`,
+- [x] Tables are not freed at the end when nothing spilled (`Traversal::finish`,
   `RunParams::exit_after_run`, set by the binary only): test6 with `--avail_memory 100`
   (no `-z`): 16.7–18.7 s → 10.1–10.6 s.
 - [x] Parallel output (`OutputSender`): each batch reserves its id range from a shared
@@ -249,7 +250,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   Steps on production: `writeln!` headers (86% of the output thread) → `push_decimal`, drain
   102 s → 81 s; then the copy (92% `memcpy`, ~520 MB/s on one core) → parallel output, drain
   76 s, output thread 0.7 CPU-s, disk-bound. Chunk pools of the file threads removed.
-- [x] `ReadAhead` (`shared/read_ahead.rs`): a thread reads the input in 4 MiB blocks (4 ahead)
+- [x] `ReadAhead` (`input/threads/read_ahead.rs`): a thread reads the input in 4 MiB blocks (4 ahead)
   while the parser works; replaces the 8 KiB `BufReader`.
   Together with the kernel read-ahead (4 MiB): reading 154 s → 86 s.
 - [x] Pass timing at `--log_level debug`: `PASS timing` (graphs read, traversal done, writers
@@ -268,7 +269,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   `--unstable-presymbolicate`); results above.
 - [x] Per-pass scoped pipeline (`std::thread::scope`), writers keep their tables between
   passes. test6: wall 7.3–8.1 s → 5.2–5.4 s, sys ~65 s → 11 s.
-- [x] Thread failures end the process (`stages::exit_on`: reason to stderr, then log, exit
+- [x] Thread failures end the process (`support/threads.rs`, `exit_on`: reason to stderr, then log, exit
   code 1); `panic = "abort"` in dev/release. Test: `writer_failure_exits_with_the_reason`.
 - [x] Buckets keep no order; only a full bucket replaces an entry (slot picked by hash bits
   8..16). Default `--bucket_size` 16. Slots initialized up front, in parallel (init 2.1–4.5 s

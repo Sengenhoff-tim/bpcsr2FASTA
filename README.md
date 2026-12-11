@@ -129,3 +129,23 @@ bpcsr_to_fasta \
   --avail_memory 32 \
   --bucket_size 16
 ```
+## Code layout
+
+One directory per pipeline stage. Each `mod.rs` holds only docs, `mod` lines and
+re-exports, and names the stage's orchestrator, the file that shows its flow top-down.
+Business logic sits in subdirectories and is single-threaded; thread bodies sit in a
+`threads/` subdirectory. Unit tests are in a `tests.rs` per directory.
+
+| Directory | Orchestrator | Contents |
+|---|---|---|
+| `src/run.rs` | `run` | a whole run: passes, accessions, graph index, merge, output |
+| `config/` | `load.rs` | CLI, queries, run parameters; `tuning.rs`: internal tunables with their reasons |
+| `model/` | – | domain types: mass intervals, residue codes, accession ids |
+| `support/` | – | logging, thread spawning |
+| `input/` | `source.rs` | the `.bpcsr`: `format/` parsing, `names/` accessions, `threads/` read-ahead |
+| `graph/` | `protein_graph.rs` | one graph: `layout/` arena, `search/` depth-first search |
+| `traversal/` | `pass.rs` | one pass: `plan/` sizing, jobs, routing; `threads/` reader, workers, writers |
+| `dedup/` | `partition.rs` | one writer's partition: `table/` dedup table, `spill/` shard files |
+| `merge/` | `shards.rs` | dedup of the spilled shards at the end |
+| `output/` | `sink.rs` | output files: `format/` names, formats, gzip; `threads/` file writers |
+| `recover/` | `recovery.rs` | `recover_metadata`: paths that spell a peptide |

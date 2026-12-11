@@ -1,6 +1,6 @@
 //! One protein graph in memory. `protein_graph.rs` is the orchestrator: it builds the
-//! graph and is the entry point of the search. [`layout`] packs nodes and edges into one
-//! arena; [`search`] is the single-threaded depth-first search over it.
+//! graph and is the entry point of the search. `layout/` packs nodes and edges into one
+//! arena; `search/` is the single-threaded depth-first search over it.
 mod layout;
 mod protein_graph;
 mod search;

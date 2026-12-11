@@ -1,8 +1,17 @@
-//! One pass over all graphs. `pass.rs` is the orchestrator ([`Traversal`]): it keeps the
-//! dedup partitions between passes and, per pass, spawns and wires the threads
-//! (`stages.rs`) and joins them. [`plan`] sizes the pass and holds its messages and
-//! routing; `threads/` holds the thread bodies: the reader turns graphs into jobs, workers
-//! search them, writers feed a [`crate::dedup::Partition`] each.
+//! One pass over all graphs:
+//!
+//! ```text
+//! reader ─jobs─▶ workers ─batches─▶ writers (dedup partitions) ─▶ output / shard files
+//! ```
+//!
+//! `pass.rs` is the orchestrator (`Traversal`): it keeps the dedup partitions between
+//! passes and, per pass, spawns and wires the threads (`stages.rs`) and joins them. The
+//! reader splits every graph into jobs of root edges. A pass ends by closing the channels:
+//! when the reader is done, workers and writers run dry in that order, and the writers
+//! finish the pass (complete entries to the output, the rest to the pass' shard files).
+//!
+//! `plan/` sizes the pass and holds its messages and routing; `threads/` holds the thread
+//! bodies: reader, workers, and writers that feed a dedup partition each.
 mod pass;
 mod plan;
 mod stages;
