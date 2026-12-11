@@ -7,7 +7,7 @@ use rand::{RngExt, SeedableRng, rngs::StdRng};
 use crate::{
     graph::{MAX_PTMS, MAX_VARIANTS, PathState, ProteinGraph, TraversalContext},
     input::{AccessionTable, read_single_graph},
-    model::{Interval, IntervalVecExt, WEIGHT_FACTOR, pack_codes_into, unpack_into},
+    model::{Interval, IntervalVecExt, QueryIndex, WEIGHT_FACTOR, pack_codes_into, unpack_into},
     test_common::fixture::{
         PDB_SENTINEL, TestGraph, parse_bpcsr, random_graph, reference_peptides, write_bpcsr,
     },
@@ -38,7 +38,7 @@ fn ctx_ptms(
         max_variants: max_vars,
         max_ptms,
         max_missed_cleavages: max_cleavages,
-        intervals: queries.merge_and_sort().unwrap(),
+        queries: QueryIndex::new(queries.merge_and_sort().unwrap()),
     }
 }
 
@@ -148,7 +148,13 @@ fn traversal_matches_reference_on_random_graphs() {
         let max_cleavages = rng.random_range(0..4);
         let ctx = ctx_ptms(queries, max_vars, max_ptms, max_cleavages);
 
-        let expected = reference_peptides(&tg, &ctx.intervals, max_vars, max_ptms, max_cleavages);
+        let expected = reference_peptides(
+            &tg,
+            ctx.queries.intervals(),
+            max_vars,
+            max_ptms,
+            max_cleavages,
+        );
         let graph = to_graph(&tg);
         assert_eq!(arena_peptides(&graph, &ctx), expected, "round {round}");
         assert_eq!(
@@ -247,7 +253,7 @@ fn traversal_matches_reference_on_real_files() {
             std::io::Read::read_exact(&mut cur, &mut n_acc).unwrap();
             let graph = read_single_graph(u32::from_be_bytes(n_acc), &mut cur, &mut table).unwrap();
 
-            let expected = reference_peptides(tg, &ctx.intervals, 3, MAX_PTMS, 3);
+            let expected = reference_peptides(tg, ctx.queries.intervals(), 3, MAX_PTMS, 3);
             assert_eq!(
                 arena_peptides(&graph, &ctx),
                 expected,
@@ -333,7 +339,7 @@ fn residue_less_nodes_are_passed_like_any_node() {
             upper: mass,
         }];
         let ctx = ctx_ptms(q, 0, 2, 0);
-        let expected = reference_peptides(&tg, &ctx.intervals, 0, 2, 0);
+        let expected = reference_peptides(&tg, ctx.queries.intervals(), 0, 2, 0);
         assert_eq!(expected.len(), n, "mass {mass}");
         assert_eq!(arena_peptides(&g, &ctx), expected, "mass {mass}");
         assert!(expected.iter().all(|p| p == "PE"));

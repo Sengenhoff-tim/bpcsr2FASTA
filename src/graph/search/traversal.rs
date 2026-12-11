@@ -34,7 +34,7 @@ impl ProteinGraph {
         let node = self.node(target);
         let tv = current.tv + node.mono_weight();
 
-        node.has_overlapping_interval(&ctx.intervals, tv)
+        node.has_overlapping_interval(&ctx.queries, tv)
             .then_some(PathState {
                 node: target,
                 var,

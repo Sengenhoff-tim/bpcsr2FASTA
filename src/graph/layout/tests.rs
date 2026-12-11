@@ -2,7 +2,7 @@
 
 use crate::{
     graph::{COUNT_CAP, MAX_PTMS, MAX_VARIANTS, ProteinGraph, RawEdge, RawNode},
-    model::{Interval, encode_residue, pack_codes_into, unpack_into},
+    model::{Interval, QueryIndex, encode_residue, pack_codes_into, unpack_into},
 };
 
 fn codes(s: &str) -> Vec<u8> {
@@ -254,7 +254,7 @@ fn node_with_more_than_u16_pdbs() {
         lower: 699_993,
         upper: 699_994,
     }];
-    assert!(node.has_overlapping_interval(&q, 0));
+    assert!(hits(node, &q, 0));
 }
 
 #[test]
@@ -281,6 +281,21 @@ fn pack_codes_roundtrip() {
     }
     assert_eq!(encode_residue(b'_'), None);
     assert_eq!(encode_residue(b'a'), None);
+}
+
+/// The node's overlap check against `queries`, with the production index (one bucket for
+/// these small masses) and with narrow buckets (many); all must agree.
+fn hits(n: crate::graph::Node<'_>, queries: &[Interval], offset: i64) -> bool {
+    let result = n.has_overlapping_interval(&QueryIndex::new(queries.into()), offset);
+    for bucket in [1, 7, 50] {
+        let index = QueryIndex::with_bucket(queries.into(), bucket);
+        assert_eq!(
+            n.has_overlapping_interval(&index, offset),
+            result,
+            "bucket {bucket}"
+        );
+    }
+    result
 }
 
 /// Builds a root -> node -> terminal graph and checks the node's overlap test.
@@ -319,25 +334,25 @@ fn overlap_check_edge_cases() {
     let pdbs = [iv(10, 100), iv(20, 30), iv(200, 210)];
     overlap_node(&pdbs, |n| {
         // every query ends before the first pdb (early exit at the first pdb)
-        assert!(!n.has_overlapping_interval(&[iv(0, 5), iv(6, 9)], 0));
+        assert!(!hits(n, &[iv(0, 5), iv(6, 9)], 0));
         // queries run out between pdbs (early exit at a later pdb)
-        assert!(!n.has_overlapping_interval(&[iv(101, 150)], 0));
+        assert!(!hits(n, &[iv(101, 150)], 0));
         // every query starts after the last pdb ends
-        assert!(!n.has_overlapping_interval(&[iv(300, 400)], 0));
+        assert!(!hits(n, &[iv(300, 400)], 0));
         // query in the gap between pdbs
-        assert!(!n.has_overlapping_interval(&[iv(0, 5), iv(150, 160), iv(300, 400)], 0));
+        assert!(!hits(n, &[iv(0, 5), iv(150, 160), iv(300, 400)], 0));
         // hit only through the long first pdb, past the end of the second one
-        assert!(n.has_overlapping_interval(&[iv(50, 60)], 0));
+        assert!(hits(n, &[iv(50, 60)], 0));
         // touching bounds count as overlap
-        assert!(n.has_overlapping_interval(&[iv(210, 220)], 0));
-        assert!(n.has_overlapping_interval(&[iv(0, 10)], 0));
+        assert!(hits(n, &[iv(210, 220)], 0));
+        assert!(hits(n, &[iv(0, 10)], 0));
         // the offset shifts the queries down: 150..160 - 100 = 50..60 hits
-        assert!(n.has_overlapping_interval(&[iv(150, 160)], 100));
+        assert!(hits(n, &[iv(150, 160)], 100));
         // no queries
-        assert!(!n.has_overlapping_interval(&[], 0));
+        assert!(!hits(n, &[], 0));
     });
     overlap_node(&[], |n| {
-        assert!(!n.has_overlapping_interval(&[iv(0, 100)], 0));
+        assert!(!hits(n, &[iv(0, 100)], 0));
     });
 }
 
@@ -371,7 +386,7 @@ fn overlap_check_matches_brute_force() {
         });
         overlap_node(&pdbs, |n| {
             assert_eq!(
-                n.has_overlapping_interval(&queries, offset),
+                hits(n, &queries, offset),
                 expected,
                 "pdbs {pdbs:?} queries {queries:?} offset {offset}"
             );

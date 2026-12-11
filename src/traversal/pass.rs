@@ -14,7 +14,7 @@ use crate::{
     dedup::{Partition, Spiller},
     graph::{MAX_PTMS, MAX_VARIANTS, TraversalContext},
     input::BpcsrFile,
-    model::Interval,
+    model::{Interval, QueryIndex},
     output::OutputSender,
     support::join_all,
 };
@@ -116,7 +116,7 @@ impl Traversal {
             max_variants: self.max_vars,
             max_ptms: self.max_ptms,
             max_missed_cleavages: self.max_cleavages,
-            intervals: intervals.into(),
+            queries: QueryIndex::new(intervals.into()),
         };
         let sizing = &self.sizing;
         let (source, tx_out, partitions) = (&*self.source, &self.tx_out, &mut self.partitions);

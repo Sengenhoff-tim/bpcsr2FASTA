@@ -93,3 +93,28 @@ fn accession_lists_are_deduplicated() {
         [0, 2, 200, 1 << 20]
     );
 }
+
+#[test]
+fn query_index_starts_at_or_before_the_first_query_reaching_the_mass() {
+    use crate::model::QueryIndex;
+    let iv = |lower, upper| Interval { lower, upper };
+    // one query spanning many buckets, then two in one bucket
+    let queries = [iv(5, 42), iv(50, 51), iv(53, 54)];
+    let index = QueryIndex::with_bucket(queries.into(), 4);
+    for mass in -10..70 {
+        let first = queries.iter().position(|q| q.upper >= mass).unwrap_or(3);
+        let start = index.start(mass);
+        assert!(start <= first, "mass {mass}: start {start} past {first}");
+        // the index skips everything ending below the mass's bucket
+        assert!(queries[..start].iter().all(|q| q.upper < mass));
+    }
+    assert_eq!(index.start(1_000), 3);
+    let empty = QueryIndex::with_bucket(Box::new([]), 4);
+    assert_eq!(
+        (empty.start(-1), empty.start(0), empty.start(1_000)),
+        (0, 0, 0)
+    );
+    // production width (1 Da): these small masses all share bucket 0
+    let index = QueryIndex::new(queries.into());
+    assert_eq!((index.start(50), index.start(1_000_000_000_000)), (0, 3));
+}

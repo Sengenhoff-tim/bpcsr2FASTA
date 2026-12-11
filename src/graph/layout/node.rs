@@ -15,7 +15,7 @@
 //! The sequence length sits in the sequence section, which only output building reads,
 //! so traversal never touches it.
 
-use crate::model::Interval;
+use crate::model::{Interval, QueryIndex};
 
 use super::Edge;
 
@@ -121,28 +121,25 @@ impl<'a> Node<'a> {
     }
 
     /// True if any query interval, shifted by `offset`, overlaps a pdb interval of this node.
-    /// `intervals` must be sorted and disjoint (as produced by `merge_and_sort`), so they
-    /// are ordered by their upper bounds as well.
+    /// The queries are sorted and disjoint, so they are ordered by their upper bounds as
+    /// well; the node intervals are sorted by `lower`, so the first candidate query never
+    /// moves backwards. The index gives each pdb's first candidate in one read (see
+    /// [`QueryIndex`]); only the few queries of that bucket are stepped over.
     #[inline]
-    pub fn has_overlapping_interval(self, intervals: &[Interval], offset: i64) -> bool {
-        // Node intervals are sorted by `lower`, so the first candidate query never moves
-        // backwards: each binary search only has to cover the queries still left.
-        let mut rest = intervals;
-        for i in 0..self.n_pdbs {
-            let pdb = self.pdb(i);
-            // first query not ending before the node interval starts; usually that is
-            // still `rest[0]` (narrow pdbs below the next query), so check it before
-            // searching
-            let first = if rest.first().is_some_and(|q| q.upper - offset >= pdb.lower) {
-                0
-            } else {
-                rest.partition_point(|q| q.upper - offset < pdb.lower)
-            };
-            rest = &rest[first..];
-            match rest.first() {
+    pub fn has_overlapping_interval(self, queries: &QueryIndex, offset: i64) -> bool {
+        let q = queries.intervals();
+        let mut i = 0;
+        for p in 0..self.n_pdbs {
+            let pdb = self.pdb(p);
+            // unused pdb slots hold i64::MAX
+            i = i.max(queries.start(pdb.lower.saturating_add(offset)));
+            while i < q.len() && q[i].upper - offset < pdb.lower {
+                i += 1;
+            }
+            match q.get(i) {
                 // every query ends before this pdb, so it misses every later pdb too
                 None => return false,
-                Some(q) if q.lower - offset <= pdb.upper => return true,
+                Some(x) if x.lower - offset <= pdb.upper => return true,
                 Some(_) => {}
             }
         }
