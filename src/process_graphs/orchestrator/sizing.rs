@@ -1,14 +1,12 @@
 //! Thread counts, queue depths and buffer sizes derived from [`ProcessParams`].
 
+use crate::config::tuning::{
+    JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, WRITERS_PER_THREAD,
+};
 use tracing::debug;
 
 use super::ProcessParams;
 use crate::shared::TableConfig;
-
-/// Batch buffer size. Larger batches no longer reduce channel traffic noticeably.
-const MAX_BATCH_BYTES: usize = 256 * 1024;
-/// Floor for very high thread counts under a small memory cap.
-const MIN_BATCH_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Sizing {
@@ -28,14 +26,14 @@ pub(super) struct Sizing {
 impl Sizing {
     pub fn new(params: &ProcessParams) -> Self {
         let threads = params.threads.max(1);
-        let n_writers = 2 * threads;
+        let n_writers = WRITERS_PER_THREAD * threads;
         let pool_size = threads * n_writers + n_writers;
         let handles = params.max_handles.unwrap_or_else(sys_open_files) as usize;
         let n_shards = (handles / n_writers).max(1);
         Self {
             threads,
             n_writers,
-            queue_depth: threads * 2,
+            queue_depth: threads * JOBS_PER_THREAD,
             pool_size,
             // the pool grows with threads², so the budget only caps it
             batch_bytes: (params.batch_budget / pool_size).clamp(MIN_BATCH_BYTES, MAX_BATCH_BYTES),
@@ -60,18 +58,24 @@ impl Sizing {
     }
 }
 
-/// 80% of the process' file handle limit.
+/// [`FILE_HANDLE_PERCENT`] of the process' file handle limit.
 #[cfg(unix)]
 fn sys_open_files() -> u32 {
     use nix::sys::resource::{Resource, getrlimit};
 
+    use crate::config::tuning::{
+        FALLBACK_FILE_HANDLES, FILE_HANDLE_PERCENT, MAX_FILE_HANDLES, MIN_FILE_HANDLES,
+    };
+
     match getrlimit(Resource::RLIMIT_NOFILE) {
-        Ok((soft, _)) => (soft * 8 / 10).clamp(64, 8192) as u32,
-        Err(_) => 512,
+        Ok((soft, _)) => {
+            (soft * FILE_HANDLE_PERCENT / 100).clamp(MIN_FILE_HANDLES, MAX_FILE_HANDLES) as u32
+        }
+        Err(_) => FALLBACK_FILE_HANDLES,
     }
 }
 
 #[cfg(windows)]
 fn sys_open_files() -> u32 {
-    2048
+    crate::config::tuning::WINDOWS_FILE_HANDLES
 }

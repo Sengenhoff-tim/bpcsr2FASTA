@@ -1,16 +1,11 @@
-use std::time::{Duration, Instant};
+use crate::config::tuning::{PROGRESS_INTERVAL, ROOT_EDGES_PER_JOB};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use crossbeam_channel::Sender;
 use tracing::{debug, info};
 
-use crate::process_graphs::{
-    io::GraphSource,
-    utilities::{ROOT_EDGES_PER_JOB, TraversalJob},
-};
-
-/// Time between two progress lines in the log.
-const PROGRESS_INTERVAL: Duration = Duration::from_secs(60);
+use crate::process_graphs::{io::GraphSource, utilities::TraversalJob};
 
 /// Reads all graphs of `source` from the start, splits each into jobs of root edges and
 /// sends them to the workers. Returns the number of graphs read.

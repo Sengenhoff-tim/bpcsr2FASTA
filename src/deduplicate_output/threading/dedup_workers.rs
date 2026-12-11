@@ -1,3 +1,4 @@
+use crate::config::tuning::OUTPUT_BATCH_BYTES;
 use std::{collections::HashMap, fs, mem, path::PathBuf};
 
 use anyhow::{Context, Result};
@@ -7,8 +8,6 @@ use crate::{
     deduplicate_output::OutputSender,
     shared::{DiskBuffer, OutputBatch, dedup_accs},
 };
-
-const OUTPUT_BATCH_BYTES: usize = 1 << 20;
 
 /// Deduplicates whole shard files: every copy of a sequence of an interval is in the
 /// same shard, so merging the accession lists per sequence (without repeats) gives the

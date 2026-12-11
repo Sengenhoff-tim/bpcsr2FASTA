@@ -46,7 +46,7 @@ fn params(
 ) -> RunParams {
     RunParams {
         outdir: outdir.to_path_buf(),
-        zip,
+        zip: zip.then_some(3),
         passes: 1,
         exit_after_run: false,
         process: ProcessParams {

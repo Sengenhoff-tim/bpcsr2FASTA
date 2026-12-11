@@ -1,0 +1,111 @@
+//! Internal tunables: values of the pipeline's plumbing that a user cannot reasonably choose
+//! from outside. Each says what it controls and why it has this value; "chosen, not
+//! measured" marks the candidates for tuning, with what would justify a change.
+//!
+//! Not here:
+//! - user choices are CLI arguments (`parameters/cli.rs`), with their defaults next to the
+//!   help text;
+//! - system-dependent values are detected at runtime (processors, file handles);
+//! - file formats and names live in their format module, encodings next to the code that
+//!   encodes and decodes them.
+
+use std::time::Duration;
+
+/// Bytes per GiB, the unit of `--avail_memory`.
+pub const GIB: u64 = 1 << 30;
+
+// ---- memory shares of `--avail_memory` ----
+
+/// Share for the dedup tables during traversal. The rest is headroom for the worker
+/// batches, graphs in flight, spill encoders and allocator overhead. Production runs at
+/// 110 GB stayed below the limit with it; chosen, not measured further.
+pub const TABLE_MEMORY_PERCENT: u64 = 80;
+/// Upper bound for the worker batch buffers during traversal. The pool grows with
+/// threads², so this only caps it on many threads (see `MIN/MAX_BATCH_BYTES`).
+pub const BATCH_MEMORY_PERCENT: u64 = 5;
+/// Share for the final dedup of the spilled shards once the tables are freed. Chosen, not
+/// measured: leaves room for the output buffers and allocator overhead.
+pub const SHARD_DEDUP_MEMORY_PERCENT: u64 = 70;
+/// Share of a table's budget used for its fixed slot array; the rest is the heap for
+/// entries that outgrow their slot. Few do: 1.3% of the test6 sequences (> 38 residues, or
+/// lists of > 8 accessions), and production had 0 heap-budget evictions.
+pub const FIXED_SHARE_PERCENT: usize = 95;
+/// Rough ratio of the shard dedup's peak memory (decompressed shard plus grouping) to the
+/// compressed shard file size. Chosen, not measured: a measured peak per compressed byte
+/// would replace it. Decides whether the tables can stay allocated beside the shard dedup.
+pub const EXPANSION_ESTIMATE: u64 = 4;
+
+// ---- threads and queues ----
+
+/// Writers (dedup partitions) per worker thread. Chosen, not measured: writers are ~5% busy
+/// on production, so fewer would do for inserting; but the end-of-pass drain (format and
+/// gzip) runs one thread per writer, so it should stay ≥ 1.
+pub const WRITERS_PER_THREAD: usize = 2;
+/// Jobs queued per worker thread between the reader and the workers. Chosen, not measured:
+/// enough that no worker waits while the reader parses the next graph.
+pub const JOBS_PER_THREAD: usize = 2;
+/// Root edges per traversal job. The only reason to split a graph is the end of a pass,
+/// where every worker would otherwise wait for one last big graph. Big graphs are big
+/// because they have many starts (the root links to every peptide start), so splitting at
+/// the root is enough: a 35k-residue graph gives ~550 jobs, a small graph one. Chosen, not
+/// measured: smaller means more jobs (an `Arc` clone and a channel send each), larger a
+/// longer tail.
+pub const ROOT_EDGES_PER_JOB: usize = 64;
+/// Shard file paths queued per shard dedup worker. Chosen, not measured: the paths are
+/// cheap, a worker only needs the next one ready.
+pub const SHARD_PATHS_PER_WORKER: usize = 2;
+/// Formatted batches queued for the output thread, which only reorders them by id. Chosen,
+/// not measured: deep enough that senders rarely wait (≤ 3.1 s of 28.5 s drain on
+/// production with `--zip`).
+pub const OUTPUT_QUEUE_DEPTH: usize = 64;
+/// Buffers queued for each output file thread. Chosen, not measured: keeps one file's
+/// writeback stall off the other.
+pub const FILE_QUEUE_DEPTH: usize = 8;
+
+// ---- batches ----
+
+/// Largest worker batch buffer: larger batches no longer reduce channel traffic noticeably.
+pub const MAX_BATCH_BYTES: usize = 256 * 1024;
+/// Smallest worker batch buffer, the floor for many threads under a small memory cap.
+pub const MIN_BATCH_BYTES: usize = 16 * 1024;
+/// Bytes (packed sequences and accession ids) per output batch at the end of a pass and in the shard dedup. Chosen, not
+/// measured: large enough that a gzip member per batch costs little in size, small enough
+/// that many batches spread the formatting over the senders.
+pub const OUTPUT_BATCH_BYTES: usize = 1 << 20;
+
+// ---- reading the input ----
+
+/// Bytes per read from the input. 4 MiB matches the kernel read-ahead set on the
+/// production VM; together they cut reading from 154 s to 86 s. Device detection would be
+/// fragile and matters only for cold reads.
+pub const READ_AHEAD_BLOCK_BYTES: usize = 4 << 20;
+/// Blocks read ahead of the parser. Chosen, not measured.
+pub const READ_AHEAD_DEPTH: usize = 4;
+
+// ---- spilling and file handles ----
+
+/// zstd level of the temporary spill files: written once and read once, so speed beats
+/// size.
+pub const SPILL_ZSTD_LEVEL: i32 = 1;
+/// Share of the process' file handle limit (`RLIMIT_NOFILE`) used for spill shards, when
+/// `--max_file_handles` is not given; the rest stays for the input, output and logs.
+pub const FILE_HANDLE_PERCENT: u64 = 80;
+/// Bounds of the detected handle count: at least a few shards per writer, and not more
+/// than any run needs.
+pub const MIN_FILE_HANDLES: u64 = 64;
+pub const MAX_FILE_HANDLES: u64 = 8192;
+/// File handles assumed when the limit cannot be queried: below the common default soft
+/// limit of 1024.
+pub const FALLBACK_FILE_HANDLES: u32 = 512;
+/// File handles on Windows, which has no comparable per-process limit for the handles Rust
+/// opens. Chosen, not measured.
+pub const WINDOWS_FILE_HANDLES: u32 = 2048;
+
+// ---- logging and hashing ----
+
+/// Time between two progress lines in the log.
+pub const PROGRESS_INTERVAL: Duration = Duration::from_secs(60);
+/// Seed of the sequence hash that routes a peptide to its writer and picks its bucket.
+/// Must be the same for all workers and passes, or one sequence lands in two writers and is
+/// not deduplicated. Any value works.
+pub const SEED: u64 = 0x1203012301203;

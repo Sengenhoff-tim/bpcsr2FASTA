@@ -137,7 +137,7 @@ fn write_out_of_order_to(
     zip: bool,
 ) -> (Vec<u8>, Vec<u8>) {
     let dir = tempdir().unwrap();
-    let sink = OutputSink::spawn(dir.path(), zip).unwrap();
+    let sink = OutputSink::spawn(dir.path(), zip.then_some(3)).unwrap();
     let sender = sink.sender();
     // ids are reserved in batch order...
     let mut formatted: Vec<Option<FormattedBatch>> = batches

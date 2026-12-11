@@ -1,5 +1,6 @@
 /// Code 0 is the filler. Residues use codes 1..=20.
 const FILLER: u8 = 0;
+/// Code of bytes that are no residue; outside the 5-bit codes.
 const INVALID: u8 = u8::MAX;
 
 /// Index = 5-bit code. 0 is the filler and is never emitted as a residue.

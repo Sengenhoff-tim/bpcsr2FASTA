@@ -1,5 +1,6 @@
 //! Final dedup of the shard files of all intervals that spilled.
 
+use crate::config::tuning::{EXPANSION_ESTIMATE, SHARD_PATHS_PER_WORKER};
 use std::{fs::read_dir, path::PathBuf, thread};
 
 use anyhow::{Result, anyhow, bail};
@@ -7,11 +8,6 @@ use crossbeam_channel::bounded;
 use tracing::{debug, warn};
 
 use crate::deduplicate_output::{OutputSender, threading::shard_worker};
-
-/// Rough ratio of decompressed shard plus grouping overhead to compressed file size.
-/// Chosen, not measured: a measured peak of the shard dedup per compressed byte would
-/// replace it.
-const EXPANSION_ESTIMATE: u64 = 4;
 
 /// Estimated memory to deduplicate all shard files under `dirs` at once.
 pub fn spill_need(dirs: &[PathBuf]) -> Result<u64> {
@@ -67,7 +63,7 @@ pub fn dedup_spilled(
     }
     debug!("DEDUP {} shard files with {} workers", files.len(), workers);
 
-    let (tx_paths, rx_paths) = bounded::<PathBuf>(workers * 2);
+    let (tx_paths, rx_paths) = bounded::<PathBuf>(workers * SHARD_PATHS_PER_WORKER);
     let handles: Vec<_> = (0..workers)
         .map(|_| {
             let (rx, tx) = (rx_paths.clone(), tx_out.clone());

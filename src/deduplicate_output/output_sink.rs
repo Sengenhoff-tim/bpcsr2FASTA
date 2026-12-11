@@ -10,6 +10,7 @@
 //! file. Concatenated gzip members are one valid gzip file (`gunzip`, `zcat` and
 //! `MultiGzDecoder` read all of them), so compression runs on all senders in parallel.
 
+use crate::config::tuning::OUTPUT_QUEUE_DEPTH;
 use std::{
     collections::BTreeMap,
     fs::{File, create_dir_all},
@@ -26,16 +27,12 @@ use anyhow::{Context, Result, anyhow, ensure};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use flate2::{Compression, write::GzEncoder};
 
-use super::{
-    METADATA_FILE, OUTPUT_GZIP_LEVEL, PEPTIDES_FILE, file_stream::FileStream, output_path,
-};
+use super::{METADATA_FILE, PEPTIDES_FILE, file_stream::FileStream, output_path};
 use crate::{
     process_graphs::utilities::unpack_into,
     shared::{ACC_BYTES, OutputBatch},
 };
 
-/// Formatted batches queued for the output thread.
-const QUEUE_DEPTH: usize = 64;
 /// Residues per line of `peptides.fasta`.
 pub const FASTA_LINE_LEN: usize = 60;
 
@@ -61,7 +58,8 @@ pub struct FormattedBatch {
 pub struct OutputSender {
     tx: Sender<FormattedBatch>,
     next_id: Arc<AtomicU64>,
-    zip: bool,
+    /// gzip level, if zipped
+    zip: Option<u32>,
 }
 
 impl OutputSender {
@@ -116,11 +114,7 @@ impl OutputSender {
 
     /// `bytes` as they go into the file: a gzip member of their own with `zip`.
     fn encode(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
-        if self.zip {
-            gzip_member(&bytes)
-        } else {
-            Ok(bytes)
-        }
+        encode(bytes, self.zip)
     }
 
     /// Sends a batch from [`Self::format`]; blocks while the output queue is full.
@@ -136,17 +130,18 @@ pub struct OutputSink {
 }
 
 impl OutputSink {
-    pub fn spawn(outdir: &Path, zip: bool) -> Result<Self> {
+    /// `zip`: the gzip level, if the output is zipped.
+    pub fn spawn(outdir: &Path, zip: Option<u32>) -> Result<Self> {
         create_dir_all(outdir)?;
         let create = |name| {
-            let path = output_path(outdir, name, zip);
+            let path = output_path(outdir, name, zip.is_some());
             File::create(&path).with_context(|| format!("creating {}", path.display()))
         };
         // batches arrive compressed already; the file threads only write
         let peptides = FileStream::open(create(PEPTIDES_FILE)?)?;
         let metadata = FileStream::open(create(METADATA_FILE)?)?;
 
-        let (tx, rx) = bounded::<FormattedBatch>(QUEUE_DEPTH);
+        let (tx, rx) = bounded::<FormattedBatch>(OUTPUT_QUEUE_DEPTH);
         let handle = thread::Builder::new()
             .name("output".into())
             .spawn(move || sink_loop(rx, peptides, metadata, zip))?;
@@ -177,9 +172,9 @@ fn sink_loop(
     rx: Receiver<FormattedBatch>,
     peptides: FileStream,
     metadata: FileStream,
-    zip: bool,
+    zip: Option<u32>,
 ) -> Result<OutputStats> {
-    let encode = |bytes: Vec<u8>| if zip { gzip_member(&bytes) } else { Ok(bytes) };
+    let encode = |bytes: Vec<u8>| encode(bytes, zip);
     // bytes per id, kept for readers of the variable-width format
     metadata.write(encode(vec![ACC_BYTES as u8])?)?;
 
@@ -215,12 +210,18 @@ fn sink_loop(
     })
 }
 
-/// `bytes` as one complete gzip member.
-fn gzip_member(bytes: &[u8]) -> Result<Vec<u8>> {
-    // level 3 shrinks the formatted output ~3-4x
+/// `bytes` as they go into the file: plain, or one complete gzip member at level `zip`.
+fn encode(bytes: Vec<u8>, zip: Option<u32>) -> Result<Vec<u8>> {
+    match zip {
+        Some(level) => gzip_member(&bytes, level),
+        None => Ok(bytes),
+    }
+}
+
+fn gzip_member(bytes: &[u8], level: u32) -> Result<Vec<u8>> {
     let mut enc = GzEncoder::new(
         Vec::with_capacity(bytes.len() / 3 + 64),
-        Compression::new(OUTPUT_GZIP_LEVEL),
+        Compression::new(level),
     );
     enc.write_all(bytes)?;
     Ok(enc.finish()?)

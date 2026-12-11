@@ -1,17 +1,13 @@
 //! Reads an input in large blocks on a background thread, so that waiting for the disk
 //! overlaps with parsing the previous block instead of alternating with it.
 
+use crate::config::tuning::{READ_AHEAD_BLOCK_BYTES, READ_AHEAD_DEPTH};
 use std::{
     io::{self, BufRead, Read},
     thread,
 };
 
 use crossbeam_channel::{Receiver, Sender, bounded};
-
-/// Bytes per read from the input.
-const BLOCK_SIZE: usize = 4 << 20;
-/// Blocks read ahead of the parser.
-const DEPTH: usize = 4;
 
 /// A [`BufRead`] over `inner` that is filled by a reader thread. The thread stops at the end
 /// of the input, after the first read error (passed on to the parser), or once this
@@ -25,12 +21,12 @@ pub struct ReadAhead {
 
 impl ReadAhead {
     pub fn new<R: Read + Send + 'static>(inner: R) -> io::Result<Self> {
-        let (tx_full, rx_full) = bounded(DEPTH);
+        let (tx_full, rx_full) = bounded(READ_AHEAD_DEPTH);
         // the parser's block and the ones in flight all come back here
-        let (tx_empty, rx_empty) = bounded(DEPTH + 2);
-        for _ in 0..DEPTH + 1 {
+        let (tx_empty, rx_empty) = bounded(READ_AHEAD_DEPTH + 2);
+        for _ in 0..READ_AHEAD_DEPTH + 1 {
             tx_empty
-                .send(Vec::with_capacity(BLOCK_SIZE))
+                .send(Vec::with_capacity(READ_AHEAD_BLOCK_BYTES))
                 .expect("pool has room");
         }
         thread::Builder::new()
@@ -55,7 +51,7 @@ fn read_blocks<R: Read>(
         block.clear();
         match inner
             .by_ref()
-            .take(BLOCK_SIZE as u64)
+            .take(READ_AHEAD_BLOCK_BYTES as u64)
             .read_to_end(&mut block)
         {
             // end of input: dropping `tx_full` tells the parser

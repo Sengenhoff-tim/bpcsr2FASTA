@@ -1,5 +1,6 @@
 //! Reads protein graphs produced by ProtGraph (`.bpcsr`), finds all peptides within
 //! the queried mass intervals and writes them deduplicated.
+pub mod config;
 pub mod convert_graphs;
 pub mod deduplicate_output;
 pub mod parameters;

@@ -6,6 +6,7 @@
 
 use super::Node;
 
+/// Word offset of the root node, the first block of the arena.
 pub const ROOT: u32 = 0;
 
 pub struct ProteinGraph {

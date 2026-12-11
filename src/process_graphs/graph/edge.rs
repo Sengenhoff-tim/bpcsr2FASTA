@@ -7,10 +7,14 @@
 
 use anyhow::{Result, bail};
 
+/// Bits per count. 8 bits fit both counts beside a 32-bit target and the cleave flag in one
+/// word; real graphs need far less (production: VC ≤ 3).
 const COUNT_BITS: u32 = 8;
 const COUNT_MASK: u64 = (1 << COUNT_BITS) - 1;
+/// Bit 0 is the cleave flag, the counts follow.
 const VARIANTS_SHIFT: u32 = 1;
 const PTMS_SHIFT: u32 = VARIANTS_SHIFT + COUNT_BITS;
+/// The target takes the upper half of the word.
 const TARGET_SHIFT: u32 = 32;
 /// Edge targets are stored with 32 bits (32 GiB of arena per graph).
 pub const MAX_OFFSET: usize = u32::MAX as usize;

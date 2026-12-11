@@ -1,6 +1,7 @@
 //! Spill files of one writer: entries evicted from its dedup table, sharded by bucket, one
 //! set of files per pass (`tmp/p{pass}/w{writer}/shard_{s}.zst`).
 
+use crate::config::tuning::SPILL_ZSTD_LEVEL;
 use std::{
     fs::{File, create_dir_all},
     io::{BufWriter, Write},
@@ -15,8 +16,6 @@ use crate::{
     shared::{Entry, write_record},
 };
 
-/// zstd level of the temporary spill files: written once, read once, so speed beats size.
-const ENCODER_LEVEL: i32 = 1;
 /// A shard file. Records go straight into the zstd encoder, which buffers its input
 /// and compresses in blocks; the file below is buffered as well.
 type Shard = Encoder<'static, BufWriter<File>>;
@@ -55,7 +54,7 @@ impl Spiller {
             let shards = (0..self.n_shards)
                 .map(|s| {
                     let file = open_writer(&dir.join(format!("shard_{s:x}.zst")))?;
-                    Ok(Encoder::new(file, ENCODER_LEVEL)?)
+                    Ok(Encoder::new(file, SPILL_ZSTD_LEVEL)?)
                 })
                 .collect::<Result<Vec<_>>>()?;
             self.shards = Some(shards);

@@ -5,6 +5,7 @@
 //! complete and go straight to the output; entries of evicting buckets are spilled as
 //! well, so the final shard dedup can merge them with their evicted copies.
 
+use crate::config::tuning::OUTPUT_BATCH_BYTES;
 use std::{
     mem,
     path::Path,
@@ -20,9 +21,6 @@ use crate::{
     deduplicate_output::OutputSender,
     shared::{DedupTable, MemBuffer, OutputBatch, TableConfig, TableStats},
 };
-
-/// Size of the output batches sent at the end of a pass.
-const OUTPUT_BATCH_BYTES: usize = 1 << 20;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WriterReport {

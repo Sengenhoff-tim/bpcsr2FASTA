@@ -1,3 +1,4 @@
+use crate::config::tuning::SEED;
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender};
 use xxhash_rust::xxh64::xxh64;
@@ -6,8 +7,6 @@ use crate::{
     process_graphs::utilities::{TraversalContext, TraversalJob, pack_codes_into},
     shared::MemBuffer,
 };
-
-pub const SEED: u64 = 0x1203012301203;
 
 /// Routes a sequence hash to its writer. Every copy of a sequence goes to the same writer.
 #[inline]

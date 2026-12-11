@@ -1,11 +1,7 @@
 //! Table geometry derived from a memory budget.
 
 use super::Entry;
-
-/// Share of the budget used for the fixed slot array; the rest is the heap budget. Few
-/// entries outgrow their slot (on real data ~1% of the sequences, > 38 residues, and
-/// lists of > 8 accessions are rare), so the heap needs little.
-const FIXED_SHARE_PERCENT: usize = 95;
+use crate::config::tuning::FIXED_SHARE_PERCENT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableConfig {

@@ -20,7 +20,9 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 
+/// Name of the graph index in the output directory.
 pub const GRAPH_INDEX_FILE: &str = "graphs.idx";
+/// File signature; the last byte is the format version.
 const MAGIC: [u8; 6] = *b"PGIDX\x01";
 
 /// Start of one graph in the source `.bpcsr`.

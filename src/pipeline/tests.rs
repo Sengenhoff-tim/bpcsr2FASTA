@@ -1,15 +1,14 @@
+use crate::config::tuning::GIB;
 use std::path::PathBuf;
 
 use super::{EndOfTraversal, RunParams};
 use crate::process_graphs::ProcessParams;
 
-const GIB: u64 = 1 << 30;
-
 /// 100 GiB, 80 GiB of it for the tables.
 fn params(exit_after_run: bool) -> RunParams {
     RunParams {
         outdir: PathBuf::new(),
-        zip: false,
+        zip: None,
         passes: 1,
         process: ProcessParams {
             threads: 1,

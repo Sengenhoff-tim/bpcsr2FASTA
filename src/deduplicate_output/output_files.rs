@@ -24,11 +24,11 @@ use flate2::{Compression, write::GzEncoder};
 
 use super::io::WriterWrapper;
 
-/// gzip level of the output files with `--zip` (default would be 6).
-pub const OUTPUT_GZIP_LEVEL: u32 = 3;
-
+/// Output file names in the output directory; `.gz` is appended with `--zip`.
 pub const PEPTIDES_FILE: &str = "peptides.fasta";
+/// Accession ids per peptide, in `peptides.fasta` order.
 pub const METADATA_FILE: &str = "metadata.bin";
+/// `id,accession` per accession id.
 pub const ACCESSIONS_FILE: &str = "accessions.csv";
 
 pub fn output_path(outdir: &Path, name: &str, zip: bool) -> PathBuf {
@@ -39,15 +39,14 @@ pub fn output_path(outdir: &Path, name: &str, zip: bool) -> PathBuf {
     }
 }
 
-/// Writes the accession table (`id,accession`).
-pub fn write_accessions(outdir: &Path, accessions: &[String], zip: bool) -> Result<()> {
+/// Writes the accession table (`id,accession`), gzipped at level `zip` if given.
+pub fn write_accessions(outdir: &Path, accessions: &[String], zip: Option<u32>) -> Result<()> {
     create_dir_all(outdir)?;
-    let path = output_path(outdir, ACCESSIONS_FILE, zip);
+    let path = output_path(outdir, ACCESSIONS_FILE, zip.is_some());
     let file = File::create(&path).with_context(|| format!("creating {}", path.display()))?;
-    let inner = if zip {
-        WriterWrapper::Compressed(GzEncoder::new(file, Compression::new(OUTPUT_GZIP_LEVEL)))
-    } else {
-        WriterWrapper::Uncompressed(file)
+    let inner = match zip {
+        Some(level) => WriterWrapper::Compressed(GzEncoder::new(file, Compression::new(level))),
+        None => WriterWrapper::Uncompressed(file),
     };
     let mut writer = BufWriter::new(inner);
     writeln!(writer, "id,accession")?;

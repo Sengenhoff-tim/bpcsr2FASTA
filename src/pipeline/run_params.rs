@@ -1,13 +1,17 @@
+use crate::config::tuning::{
+    BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT,
+};
 use std::path::PathBuf;
 
-use crate::{parameters::Cli, process_graphs::ProcessParams};
+use tracing::info;
 
-const GIB: u64 = 1024 * 1024 * 1024;
+use crate::{parameters::Cli, process_graphs::ProcessParams};
 
 #[derive(Debug, Clone)]
 pub struct RunParams {
     pub outdir: PathBuf,
-    pub zip: bool,
+    /// gzip level of the output files, if zipped
+    pub zip: Option<u32>,
     /// number of groups the query intervals are split into, one traversal pass each
     pub passes: usize,
     pub process: ProcessParams,
@@ -22,28 +26,27 @@ pub struct RunParams {
 }
 
 impl RunParams {
-    /// Splits `avail_memory`: 80% dedup tables and at most 5% worker batches during
-    /// traversal (the rest is headroom for graphs in flight, spill encoders and allocator
-    /// overhead); 70% for the final shard dedup (the tables are freed by then).
+    /// Splits `avail_memory` into the tables' and the batches' share during traversal and
+    /// the shard dedup's share at the end (see `config::tuning`).
     pub fn from_cli(cli: &Cli) -> Self {
         let memory = cli.avail_memory as u64 * GIB;
         let share = |percent: u64| (memory / 100 * percent) as usize;
         Self {
             outdir: cli.outdir_path.clone(),
-            zip: cli.zip,
+            zip: cli.zip.then_some(cli.zip_level),
             passes: cli.passes as usize,
             process: ProcessParams {
-                threads: cli.avail_processors,
+                threads: worker_threads(cli.avail_processors),
                 max_vars: cli.max_vars,
                 max_ptms: cli.max_ptms,
                 max_cleavages: cli.max_cleavages,
                 bucket_size: cli.bucket_size as usize,
-                table_budget: share(80),
-                batch_budget: share(5),
+                table_budget: share(TABLE_MEMORY_PERCENT),
+                batch_budget: share(BATCH_MEMORY_PERCENT),
                 max_handles: cli.max_handles,
             },
             memory,
-            dedup_budget: memory / 100 * 70,
+            dedup_budget: memory / 100 * SHARD_DEDUP_MEMORY_PERCENT,
             exit_after_run: true,
         }
     }
@@ -74,6 +77,21 @@ impl RunParams {
                 dedup_budget: beside_tables,
             },
             Some(_) => free_all,
+        }
+    }
+}
+
+/// `--avail_processors` if given, else the processors this process may use.
+fn worker_threads(arg: Option<u64>) -> usize {
+    match arg {
+        Some(n) => {
+            info!("THREADS: {n} (--avail_processors)");
+            n as usize
+        }
+        None => {
+            let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+            info!("THREADS: {n} (detected)");
+            n
         }
     }
 }

@@ -21,7 +21,8 @@ This tool processes protein graphs against mass range queries to identify matchi
 | Max missed cleavages | `-c` | `--max_missed_cleavages` | 3 | Maximum cleavage misses. For full digestion, this describes maximum peptide length |
 | Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da), clamps as sanity check |
 | Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da), clamps as sanity check |
-| Zip output | `-z` | `--zip` | false | Compress output files |
+| Zip output | `-z` | `--zip` | false | Gzip the output files (concatenated gzip members) |
+| Zip level | | `--zip_level` | 3 | gzip level (0–9) with `--zip`; 3 shrinks the output 3–4× |
 | Passes | `-p` | `--passes` | 1 | Split the query intervals into this many groups of roughly equal total width, one traversal of all graphs per group |
 | Log level | | `--log_level` | info | Detail of `exceptions.log`: `info` logs what the run did (input, passes, a progress line per minute, output, warnings); `debug` adds internals (table sizing, per-writer and eviction stats, one line per graph) |
 
@@ -29,12 +30,14 @@ This tool processes protein graphs against mass range queries to identify matchi
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `--avail_processors` | 1 | CPU cores for parallel processing |
+| `--avail_processors` | detected | Worker threads; by default the processors this process may use (CPU affinity and cgroup quota respected) |
 | `--avail_memory` | Required | Available RAM in GB; 80% is used for the in-memory dedup tables |
 | `--bucket_size` | 16 | Entries per bucket of the in-memory dedup tables |
 | `--max_file_handles` | 80% of RLIMIT_NOFILE, clamped 64–8192 (Windows: 2048) | Spill files open at once during traversal, over all writers |
 
-Queue depths and buffer sizes are derived from `--avail_processors` and `--avail_memory`.
+Queue depths and buffer sizes are derived from `--avail_processors` and `--avail_memory`; the
+fixed shares and sizes behind them, with the reason for each value, are in
+`src/config/tuning.rs`.
 
 ### How it works
 

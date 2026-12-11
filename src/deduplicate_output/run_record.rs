@@ -21,6 +21,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::process_graphs::utilities::Interval;
 
+/// Name of the run record in the output directory.
 pub const RUN_PARAMS_FILE: &str = "run_params.txt";
 
 /// What decides whether a path is emitted.

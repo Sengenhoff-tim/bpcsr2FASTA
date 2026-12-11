@@ -19,6 +19,7 @@ use crate::process_graphs::utilities::Interval;
 
 use super::Edge;
 
+/// Header words: weight, then both counts.
 pub(super) const HDR_WORDS: usize = 2;
 /// Bytes of the sequence length prefix.
 const SEQ_LEN_BYTES: usize = 4;
@@ -30,6 +31,7 @@ pub const MAX_NODE_PDBS: usize = u32::MAX as usize;
 /// Largest residue count of a node.
 pub const MAX_NODE_RESIDUES: usize = u32::MAX as usize;
 
+/// `n_pdbs` sits in the upper half of header word 1.
 const PDBS_SHIFT: u32 = 32;
 
 #[inline]

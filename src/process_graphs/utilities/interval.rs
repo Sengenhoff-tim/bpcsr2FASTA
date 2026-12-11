@@ -1,7 +1,10 @@
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
-pub const WEIGHT_FACTOR: i64 = 1000000000;
+/// Masses are integers in units of 1e-9 Da, as protgraph writes them with its default
+/// mass factor (`--mass_dict_factor 1000000000`). Integer masses give
+/// exact sums; query bounds in Da are exact up to 9 decimals.
+pub const WEIGHT_FACTOR: i64 = 1_000_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub struct Interval {

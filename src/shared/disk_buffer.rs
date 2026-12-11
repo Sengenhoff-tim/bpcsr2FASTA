@@ -11,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 
 use super::ACC_BYTES;
 
+/// Bytes of a record header: `seq_len` and `n_acc`.
 const HEADER_LEN: usize = 8;
 
 /// Writes one shard record to `out`. `accs` holds whole stored ids.

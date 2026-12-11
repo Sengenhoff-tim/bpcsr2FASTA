@@ -1,6 +1,7 @@
 //! An output file written by its own thread. The bytes arrive in their final form
 //! (compressed by the senders with `zip`, see `output_sink`).
 
+use crate::config::tuning::FILE_QUEUE_DEPTH;
 use std::{
     fs::File,
     io::{BufWriter, Write},
@@ -10,9 +11,6 @@ use std::{
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender, bounded};
 
-/// Buffers queued for the file thread.
-const QUEUE_DEPTH: usize = 8;
-
 /// Takes owned buffers and writes them in order on a file thread, without copying.
 pub struct FileStream {
     tx: Sender<Vec<u8>>,
@@ -21,7 +19,7 @@ pub struct FileStream {
 
 impl FileStream {
     pub fn open(file: File) -> Result<Self> {
-        let (tx, rx) = bounded::<Vec<u8>>(QUEUE_DEPTH);
+        let (tx, rx) = bounded::<Vec<u8>>(FILE_QUEUE_DEPTH);
         let handle = thread::Builder::new()
             .name("output file".into())
             .spawn(move || write_loop(rx, file))?;

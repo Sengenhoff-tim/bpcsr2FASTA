@@ -41,8 +41,21 @@ pub struct Cli {
     )]
     pub outdir_path: PathBuf,
 
-    #[arg(short = 'z', long = "zip", value_name = "U8", help = "Zip output")]
+    #[arg(
+        short = 'z',
+        long = "zip",
+        help = "Gzip the output files (as concatenated gzip members, readable by any gzip tool)"
+    )]
     pub zip: bool,
+
+    #[arg(
+        long = "zip_level",
+        value_name = "0-9",
+        default_value_t = 3,
+        value_parser = clap::value_parser!(u32).range(0..=9),
+        help = "gzip level with --zip. 3 shrinks the output 3-4x; higher levels compress more but take longer at the end of each pass. Defaults to 3."
+    )]
+    pub zip_level: u32,
 
     // functional arguments
     #[arg(
@@ -122,10 +135,10 @@ pub struct Cli {
     #[arg(
         long = "avail_processors",
         value_name = "U64",
-        default_value_t = 1,
-        help = "Number of available processors"
+        value_parser = clap::value_parser!(u64).range(1..),
+        help = "Number of worker threads. Defaults to the processors this process may use (CPU affinity and cgroup quota respected)."
     )]
-    pub avail_processors: usize,
+    pub avail_processors: Option<u64>,
 
     #[arg(
         long = "avail_memory",

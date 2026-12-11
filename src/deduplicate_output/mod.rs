@@ -8,7 +8,7 @@ mod shard_dedup;
 mod threading;
 
 pub use output_files::{
-    ACCESSIONS_FILE, METADATA_FILE, OUTPUT_GZIP_LEVEL, PEPTIDES_FILE, output_path, write_accessions,
+    ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, output_path, write_accessions,
 };
 #[cfg(test)]
 pub(crate) use output_sink::push_decimal;
