@@ -53,8 +53,11 @@ warm page cache, 3 runs each):
 
 Peptide output identical for every pdb count (pdbs only prune). Even with 1 pdb the traversal
 ends 0.1 s after the last graph: with full digestion and dense queries (38k ranges, ~36% of
-500–5000 Da) coarse intervals prune as well as fine ones. Warm, reading is bound by parsing, not
-bytes; cold on this disk (~100–190 MB/s) size is what counts: 16.3 GB → ~1.8–2.3 GB at 1–2
+500–5000 Da) coarse intervals prune as well as fine ones. Warm, the traversal is the limit, not
+reading: "graphs read" is 3.9–4.5 s from 159 MB to 1,465 MB, while parsing grows with the pdbs
+(2 `read_i64` per slot + a sort per node), so the reader just blocks on the bounded graph
+channel and follows the workers; 1 pdb is slower than 2 because coarser pdbs prune less. With
+fewer pdbs the threading below (B, writers, 4T threads on T cores) starts to matter. Cold on this disk (~100–190 MB/s) size is what counts: 16.3 GB → ~1.8–2.3 GB at 1–2
 pdbs, reading ~86–160 s → ~10–23 s (estimate). Pipeline: `protgraph_elbpcsr_pdb` (production
 30, pipeline default 100).
 
@@ -181,12 +184,36 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
 
 ## Low: simplifications, little effect on run time
 
-- [ ] Fold dispatchers into workers: one stage less (dispatchers use ~200 CPU-s in total, but
-  everyone waits on the reader). Workers then both produce and consume jobs, so the job
-  queue must not be able to deadlock (unbounded, or keep own jobs first).
-- [ ] Revisit 2T writers: writers use ~8 CPU-s each (formatting included); fewer writers
-  mainly shrink the batch pool (2T² + 2T buffers). Measure together with the dispatcher
-  change.
+- [ ] **Code layout refactor**: see `refactor_plan.md` (stages, a logic-free `mod.rs` and an
+  orchestrator per directory, threads apart from logic, all fixtures in one file).
+
+- [ ] **Replace frontier + dispatchers by root-edge chunks** (decided 11 Dec). The only reason
+  to split a graph is the tail where everyone waits for a last big graph. Big graphs are big
+  because they have many starts (full digestion: the root links to every start, a start reaches
+  ≤ ~31–90 residues), and every graph with ≥ 10·T root edges stops the BFS at the root: on 5k
+  the frontier was jobs ≈ root degree (median 770, p10 358, max 6,329). The BFS only goes deeper
+  on small graphs, where it over-splits (≥ 320 jobs for < 1 ms of work, more with more
+  threads); a single start never explodes (few variant/mod sites per window).
+  - Job = `(Arc<graph>, root edge range)`, a fixed chunk of ~64 starts (independent of T): a
+    35k-residue graph → ~550 jobs, a small graph → 1. The reader thread creates the jobs (one
+    header word per graph) and sends them straight to the job queue; a worker steps over each
+    root edge with `process_edge`, then `traverse_depth_first` as now.
+  - Removes `frontier.rs`, `dispatcher.rs`, `spawn_dispatchers`, the graph channel,
+    `jobs_per_graph`, T threads and a path `Vec` per job (~50M jobs on production, dispatchers
+    ~200 CPU-s). No wall-time gain while reading is the limit; it matters once fewer pdbs make
+    reading fast (5k warm: graphs read 3.9 s, traversal done 4.0 s).
+  - First measure the tail risk of not splitting at all with the probe (single-threaded time of
+    the largest graph; 20k, variant-rich proteins, `-vm` with high limits), then A/B against
+    the current pipeline on the 20k build.
+- [ ] Revisit 2T writers: writers use ~8 CPU-s each (formatting included), ~5% busy over a
+  160 s pass, so 2T adds no insert throughput; fewer writers mainly shrink the batch pool
+  (2T² + 2T buffers) and the 2T partial batches each worker keeps. Floor: ≥ T writers, since
+  the end-of-pass drain (format + deflate, 28.5 s with `--zip`) runs one thread per writer.
+  Measure warm on the 20k build together with B, where the traversal is the limit and
+  4T + 5 threads (T dispatchers, T workers, 2T writers, …) share T cores.
+- [ ] Optional: fold the 2 output file threads into the output thread. Little gain either
+  way: without them the output thread copies 42 GB into the page cache (~10–20 s of one core),
+  less than the disk time; they only keep one file's writeback stall off the other.
 
 ## Unimportant (parked)
 
