@@ -1,0 +1,122 @@
+use std::ops::Range;
+
+use anyhow::Result;
+
+use super::{PathState, TraversalContext};
+
+use crate::graph::{Edge, ProteinGraph, ROOT};
+
+impl ProteinGraph {
+    /// Returns the state after stepping over `edge`, or `None` if the edge is pruned.
+    #[inline]
+    pub fn process_edge(
+        &self,
+        edge: Edge,
+        ctx: &TraversalContext,
+        current: &PathState,
+    ) -> Option<PathState> {
+        let cleaves = current.cleaves + edge.cleaves();
+        if cleaves > ctx.max_missed_cleavages {
+            return None;
+        }
+
+        let var = current.var + edge.variants();
+        if var > ctx.max_variants {
+            return None;
+        }
+
+        let ptms = current.ptms + edge.ptms();
+        if ptms > ctx.max_ptms {
+            return None;
+        }
+
+        let target = edge.target();
+        let node = self.node(target);
+        let tv = current.tv + node.mono_weight();
+
+        node.has_overlapping_interval(&ctx.intervals, tv)
+            .then_some(PathState {
+                node: target,
+                var,
+                ptms,
+                cleaves,
+                tv,
+            })
+    }
+
+    /// Traverses the paths that start with the root edges `root_edges` (indices into the
+    /// root's edges) and calls `on_complete` with every completed path and its residue codes.
+    /// `path` and `codes` are scratch space.
+    pub fn traverse_root_edges(
+        &self,
+        ctx: &TraversalContext,
+        root_edges: Range<usize>,
+        path: &mut Vec<PathState>,
+        codes: &mut Vec<u8>,
+        on_complete: &mut impl FnMut(&[PathState], &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let root = PathState {
+            node: ROOT,
+            var: 0,
+            ptms: 0,
+            cleaves: 0,
+            tv: 0,
+        };
+        let edges = self.node(ROOT).edges();
+        for edge in edges.skip(root_edges.start).take(root_edges.len()) {
+            if let Some(next) = self.process_edge(edge, ctx, &root) {
+                path.clear();
+                path.extend([root, next]);
+                self.traverse_depth_first(ctx, path, codes, on_complete)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Continues `path` (starting at the root) depth first and calls `on_complete`
+    /// with every completed path and its residue codes (unpacked, one per residue).
+    ///
+    /// The codes are kept in step with the path: a node's residues are appended when the
+    /// search steps onto it and cut off when it backtracks, so each node is read once per
+    /// visit instead of once per completed path through it. `codes` is scratch space.
+    pub fn traverse_depth_first(
+        &self,
+        ctx: &TraversalContext,
+        path: &mut Vec<PathState>,
+        codes: &mut Vec<u8>,
+        on_complete: &mut impl FnMut(&[PathState], &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        // root and terminal have no residues, so every node of the path can be appended
+        codes.clear();
+        for state in path.iter() {
+            codes.extend(self.node(state.node).seq());
+        }
+        self.dfs(ctx, path, codes, on_complete)
+    }
+
+    fn dfs(
+        &self,
+        ctx: &TraversalContext,
+        path: &mut Vec<PathState>,
+        codes: &mut Vec<u8>,
+        on_complete: &mut impl FnMut(&[PathState], &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let current = *path.last().expect("path must contain at least the root");
+
+        if current.node == self.terminal() {
+            return on_complete(path, codes);
+        }
+
+        for edge in self.node(current.node).edges() {
+            if let Some(next) = self.process_edge(edge, ctx, &current) {
+                let len = codes.len();
+                codes.extend(self.node(next.node).seq());
+                path.push(next);
+                self.dfs(ctx, path, codes, on_complete)?;
+                path.pop();
+                codes.truncate(len);
+            }
+        }
+        Ok(())
+    }
+}

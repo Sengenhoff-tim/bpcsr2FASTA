@@ -1,13 +1,30 @@
-//! Reads protein graphs produced by ProtGraph (`.bpcsr`), finds all peptides within
-//! the queried mass intervals and writes them deduplicated.
+//! Reads protein graphs produced by ProtGraph (`.bpcsr`), finds all peptides within the
+//! queried mass intervals and writes them deduplicated.
+//!
+//! [`run()`] (`run.rs`) is the orchestrator of a run. The stages, in data order:
+//! - [`input`]: the `.bpcsr` file, read again in every pass;
+//! - [`graph`]: one protein graph in memory and the single-threaded search over it;
+//! - [`traversal`]: one pass over all graphs, the threads that read, search and route;
+//! - [`dedup`]: one writer's in-memory dedup table and its spill to disk;
+//! - [`merge`]: the dedup of the spilled shards at the end of the run;
+//! - [`output`]: the output files;
+//! - [`recover`]: `recover_metadata`'s side: how an output peptide was built.
+//!
+//! Shared by all: [`config`] (CLI, run parameters, tunables), [`model`] (domain types) and
+//! [`support`] (logging).
 pub mod config;
-pub mod convert_graphs;
-pub mod deduplicate_output;
-pub mod parameters;
-pub mod pipeline;
-pub mod process_graphs;
+pub mod dedup;
+pub mod graph;
+pub mod input;
+pub mod merge;
+pub mod model;
+pub mod output;
 pub mod recover;
-pub mod shared;
+mod run;
+pub mod support;
+pub mod traversal;
+
+pub use run::run;
 
 #[cfg(test)]
 mod tests;

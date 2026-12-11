@@ -1,6 +1,6 @@
 //! Partitioning of the query intervals into passes.
 
-use crate::process_graphs::utilities::{Interval, split_intervals};
+use crate::model::{Interval, split_intervals};
 
 fn iv(lower: i64, upper: i64) -> Interval {
     Interval { lower, upper }

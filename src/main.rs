@@ -3,10 +3,10 @@ use mimalloc::MiMalloc;
 use tracing::{info, level_filters::LevelFilter};
 
 use bpcsr_to_fasta::{
-    convert_graphs::open_graphs,
-    parameters::{Config, LogLevel},
-    pipeline::{RunParams, run},
-    shared::{LoggingConfig, init_logging},
+    config::{Config, LogLevel, RunParams},
+    input::open_graphs,
+    run,
+    support::{LoggingConfig, init_logging},
 };
 
 #[global_allocator]

@@ -7,11 +7,8 @@ use tempfile::tempdir;
 
 use super::fixture::{ptm_count, random_graph, write_bpcsr};
 use crate::{
-    convert_graphs::{
-        BpcsrFile, open_graphs,
-        {AccessionTable, bpcsr_reader::read_single_graph},
-    },
-    process_graphs::{graph::ProteinGraph, io::GraphSource},
+    graph::ProteinGraph,
+    input::{AccessionTable, BpcsrFile, GraphSource, open_graphs, read_single_graph},
 };
 
 /// Reads every graph of an in-memory .bpcsr with the production reader.

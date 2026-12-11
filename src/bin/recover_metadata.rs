@@ -28,9 +28,9 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 
 use bpcsr_to_fasta::{
-    deduplicate_output::RunRecord,
-    parameters::io::read_query_csv::read_query_csv,
-    process_graphs::utilities::{Interval, IntervalVecExt, WEIGHT_FACTOR},
+    config::read_query_csv,
+    model::{Interval, IntervalVecExt, WEIGHT_FACTOR},
+    output::RunRecord,
     recover::{Limits, recover},
 };
 

@@ -5,13 +5,14 @@ use std::{fs, io::Read};
 use flate2::{bufread::GzDecoder, read::MultiGzDecoder};
 use tempfile::tempdir;
 
-use crate::deduplicate_output::{
-    FormattedBatch, METADATA_FILE, OutputSink, PEPTIDES_FILE, output_path, push_decimal,
-};
-use crate::process_graphs::utilities::{encode_residue, pack_codes_into};
-use crate::shared::{
-    ACC_BYTES, DiskBuffer, DiskRecord, MemBuffer, MemRecord, OutputBatch, decode_accs, dedup_accs,
-    encode_acc,
+use crate::{
+    dedup::{DiskBuffer, DiskRecord},
+    model::{ACC_BYTES, decode_accs, dedup_accs, encode_acc, encode_residue, pack_codes_into},
+    output::{
+        FormattedBatch, METADATA_FILE, OutputBatch, OutputSink, PEPTIDES_FILE, output_path,
+        push_decimal,
+    },
+    traversal::{MemBuffer, MemRecord},
 };
 
 #[test]

@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use xxhash_rust::xxh64::xxh64;
 
-use crate::shared::{ACC_BYTES, DedupTable, Entry, TableConfig, decode_accs};
+use crate::{
+    dedup::{DedupTable, Entry, TableConfig},
+    model::{ACC_BYTES, decode_accs},
+};
 
 fn cfg(n_buckets: usize, bucket_size: usize, heap_budget: usize) -> TableConfig {
     TableConfig {

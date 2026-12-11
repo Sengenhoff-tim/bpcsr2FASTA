@@ -1,9 +1,8 @@
 //! Finds the paths of a graph that spell a peptide and describes how each was built.
 
-use super::full_graph::{FullGraph, NO_POSITION};
 use crate::{
-    process_graphs::utilities::Interval,
-    shared::qualifiers::{count_varmods, first_location},
+    input::{FullGraph, NO_POSITION, count_varmods, first_location},
+    model::Interval,
 };
 
 /// How one path builds the peptide. Counts follow the reader's traversal: over all edges of

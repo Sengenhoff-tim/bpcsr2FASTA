@@ -1,3 +1,3 @@
-pub use bpcsr_to_fasta::process_graphs::utilities::Interval;
+pub use bpcsr_to_fasta::model::Interval;
 
 pub mod fixture;

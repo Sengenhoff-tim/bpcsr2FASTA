@@ -8,14 +8,10 @@ use super::fixture::{
     PDB_SENTINEL, TestGraph, parse_bpcsr, random_graph, reference_peptides, write_bpcsr,
 };
 use crate::{
-    convert_graphs::{AccessionTable, bpcsr_reader::read_single_graph},
-    process_graphs::{
-        graph::{MAX_PTMS, MAX_VARIANTS, ProteinGraph},
-        utilities::{
-            Interval, IntervalVecExt, PathState, TraversalContext, TraversalJob, WEIGHT_FACTOR,
-            pack_codes_into, unpack_into,
-        },
-    },
+    graph::{MAX_PTMS, MAX_VARIANTS, PathState, ProteinGraph, TraversalContext},
+    input::{AccessionTable, read_single_graph},
+    model::{Interval, IntervalVecExt, WEIGHT_FACTOR, pack_codes_into, unpack_into},
+    traversal::TraversalJob,
 };
 
 fn to_graph(tg: &TestGraph) -> ProteinGraph {

@@ -16,15 +16,14 @@ use tempfile::tempdir;
 mod common;
 
 use bpcsr_to_fasta::{
-    convert_graphs::open_graphs,
-    deduplicate_output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RunRecord, output_path},
-    pipeline::{RunParams, RunReport, run},
-    process_graphs::{
-        MAX_PTMS as MAX_PTMS_SUPPORTED, MAX_VARIANTS, ProcessParams,
-        utilities::{Interval, IntervalVecExt},
-    },
+    config::{RunParams, RunReport},
+    graph::{MAX_PTMS as MAX_PTMS_SUPPORTED, MAX_VARIANTS},
+    input::{GRAPH_INDEX_FILE, open_graphs},
+    model::{ACC_BYTES, Interval, IntervalVecExt, decode_accs},
+    output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RunRecord, output_path},
     recover::{Limits, recover},
-    shared::{ACC_BYTES, GRAPH_INDEX_FILE, decode_accs},
+    run,
+    traversal::ProcessParams,
 };
 use common::fixture::{TestGraph, make_consistent, random_graph, reference_peptides, write_bpcsr};
 

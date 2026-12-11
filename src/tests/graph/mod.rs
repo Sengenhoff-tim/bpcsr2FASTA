@@ -1,4 +1,4 @@
-use crate::process_graphs::utilities::Interval;
+use crate::model::Interval;
 
 #[path = "../../../tests/common/fixture.rs"]
 pub(crate) mod fixture;

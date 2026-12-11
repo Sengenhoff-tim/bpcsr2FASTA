@@ -6,8 +6,8 @@ use rand::{SeedableRng, rngs::StdRng};
 
 use super::fixture::{random_graph, write_bpcsr};
 use crate::{
-    convert_graphs::bpcsr_reader::BpcsrGraphs,
-    recover::{FullGraph, describe, find_paths, full_graph::NO_POSITION, read_full_graph},
+    input::{BpcsrGraphs, FullGraph, NO_POSITION, read_full_graph},
+    recover::{describe, find_paths},
 };
 
 #[test]

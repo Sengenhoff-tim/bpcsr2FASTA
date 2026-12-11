@@ -4,8 +4,7 @@ use rand::Rng;
 use rand::RngExt;
 use tempfile::NamedTempFile;
 
-use crate::parameters::io::read_query_csv::read_query_csv;
-use crate::process_graphs::utilities::WEIGHT_FACTOR;
+use crate::{config::read_query_csv, model::WEIGHT_FACTOR};
 
 const N: usize = 200;
 const LOWER_BOUND: i64 = 10;

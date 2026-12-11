@@ -1,8 +1,8 @@
 //! Layout of the node block arena: accessors, word boundaries and limits.
 
-use crate::process_graphs::{
+use crate::{
     graph::{COUNT_CAP, MAX_PTMS, MAX_VARIANTS, ProteinGraph, RawEdge, RawNode},
-    utilities::{Interval, encode_residue, pack_codes_into, unpack_into},
+    model::{Interval, encode_residue, pack_codes_into, unpack_into},
 };
 
 fn codes(s: &str) -> Vec<u8> {
@@ -284,7 +284,7 @@ fn pack_codes_roundtrip() {
 }
 
 /// Builds a root -> node -> terminal graph and checks the node's overlap test.
-fn overlap_node(pdbs: &[Interval], check: impl Fn(crate::process_graphs::graph::Node<'_>)) {
+fn overlap_node(pdbs: &[Interval], check: impl Fn(crate::graph::Node<'_>)) {
     let nodes = [
         RawNode {
             mono_weight: 0,
