@@ -59,6 +59,7 @@ fn params(
             batch_budget: 0,
             max_handles: Some(8),
         },
+        memory: table_budget as u64 + (64 << 20),
         dedup_budget: 64 << 20,
     }
 }

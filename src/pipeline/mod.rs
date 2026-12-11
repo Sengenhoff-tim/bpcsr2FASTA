@@ -10,5 +10,8 @@ mod run_params;
 mod run_report;
 
 pub use run::run;
-pub use run_params::RunParams;
+pub use run_params::{EndOfTraversal, RunParams};
 pub use run_report::RunReport;
+
+#[cfg(test)]
+mod tests;

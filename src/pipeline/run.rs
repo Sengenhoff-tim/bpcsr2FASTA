@@ -5,7 +5,7 @@ use tracing::{debug, info, warn};
 
 use super::{RunParams, RunReport};
 use crate::{
-    deduplicate_output::{OutputSink, dedup_spilled, write_accessions},
+    deduplicate_output::{OutputSink, dedup_spilled, spill_need, write_accessions},
     process_graphs::{
         PassReport, ProcessPipeline,
         io::GraphSource,
@@ -40,8 +40,21 @@ pub fn run(
             spilled.push(pipeline.pass_dir(idx));
         }
     }
-    // the shard dedup needs the tables' memory; without it they may be left to the exit
-    pipeline.finish(!spilled.is_empty() || !params.exit_after_run);
+    let need = (!spilled.is_empty())
+        .then(|| spill_need(&spilled))
+        .transpose()?;
+    let end = params.end_of_traversal(need);
+    debug!(
+        "END of traversal: shard dedup needs ~{} MiB, {} the dedup tables, {} MiB for the shard dedup",
+        need.unwrap_or(0) >> 20,
+        if end.free_tables {
+            "freeing"
+        } else {
+            "leaking"
+        },
+        end.dedup_budget >> 20
+    );
+    pipeline.finish(end.free_tables);
     // after the traversal: a streamed .bpcsr learns the names while it is read
     let accessions = graphs.accessions().known();
     info!("{} accessions", accessions.len());
@@ -57,7 +70,7 @@ pub fn run(
         dedup_spilled(
             &spilled,
             params.process.threads,
-            params.dedup_budget,
+            end.dedup_budget,
             sink.sender(),
         )?;
     }

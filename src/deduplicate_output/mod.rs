@@ -12,4 +12,4 @@ pub use output_files::{
 #[cfg(test)]
 pub(crate) use output_sink::push_decimal;
 pub use output_sink::{FASTA_LINE_LEN, FormattedBatch, OutputSender, OutputSink, OutputStats};
-pub use shard_dedup::dedup_spilled;
+pub use shard_dedup::{dedup_spilled, spill_need};

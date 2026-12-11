@@ -9,7 +9,14 @@ use tracing::{debug, warn};
 use crate::deduplicate_output::{OutputSender, threading::shard_worker};
 
 /// Rough ratio of decompressed shard plus grouping overhead to compressed file size.
+/// Chosen, not measured: a measured peak of the shard dedup per compressed byte would
+/// replace it.
 const EXPANSION_ESTIMATE: u64 = 4;
+
+/// Estimated memory to deduplicate all shard files under `dirs` at once.
+pub fn spill_need(dirs: &[PathBuf]) -> Result<u64> {
+    Ok(shard_files(dirs)?.iter().map(|f| f.1).sum::<u64>() * EXPANSION_ESTIMATE)
+}
 
 /// Shard files (`*.zst`) of the given interval directories (`dir/w*/shard_*.zst`).
 fn shard_files(dirs: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>> {
