@@ -6,10 +6,7 @@ use std::{io::BufRead, ops::Range};
 use anyhow::{Context, Result, ensure};
 use byteorder::{BigEndian, ReadBytesExt};
 
-use super::{
-    binary_read::read_bytes, binary_read::read_cstring_into, binary_read::read_i64_vec,
-    binary_read::read_u32_vec, binary_read::skip_bytes,
-};
+use super::binary_read::{read_bytes, read_cstring_into, read_i64_vec, read_u32_vec, skip_bytes};
 
 /// Unset position (protgraph exports -1 as the largest u16).
 pub const NO_POSITION: u16 = u16::MAX;

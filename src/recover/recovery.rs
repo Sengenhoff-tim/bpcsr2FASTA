@@ -33,7 +33,8 @@ pub fn recover(outdir: &Path, ids: &BTreeSet<u64>, graphs: Option<&Path>) -> Res
         .len();
     ensure!(
         len == index.source_len,
-        "{} has {len} bytes, but was indexed with {}: not the input of this run",
+        "{} has {len} bytes, but the run's input had {}: not the input of this run \
+         (give the right one with -g)",
         source.display(),
         index.source_len
     );
@@ -50,7 +51,7 @@ pub fn recover(outdir: &Path, ids: &BTreeSet<u64>, graphs: Option<&Path>) -> Res
         for &acc in &p.acc_ids {
             let at = offsets
                 .get(&acc)
-                .with_context(|| format!("accession id {acc} not in {GRAPH_INDEX_FILE}"))?;
+                .with_context(|| format!("accession id {acc} is not in {GRAPH_INDEX_FILE}"))?;
             for &offset in at {
                 work.entry(offset).or_default().push((i, acc));
             }
@@ -61,14 +62,15 @@ pub fn recover(outdir: &Path, ids: &BTreeSet<u64>, graphs: Option<&Path>) -> Res
     let mut reader = GraphReader::open(source)?;
     let mut found: Vec<Vec<Construction>> = vec![Vec::new(); peptides.len()];
     for (offset, users) in work {
-        let g = reader
-            .graph_at(offset)
-            .with_context(|| format!("reading the graph at byte {offset}"))?;
+        let g = reader.graph_at(offset).with_context(|| {
+            format!("reading the graph at byte {offset} of {}", source.display())
+        })?;
         for (i, acc) in users {
             let name = names.get(acc as usize).map(String::as_str);
             ensure!(
                 g.accessions.first().map(String::as_str) == name,
-                "graph at byte {offset} is {:?}, expected accession {name:?}",
+                "the graph at byte {offset} is of accession {:?}, expected {name:?}: \
+                 the input changed since the run",
                 g.accessions.first()
             );
             let p = &peptides[i];

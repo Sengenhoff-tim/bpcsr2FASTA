@@ -1,6 +1,6 @@
 use std::{fs::File, path::PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use csv::Reader;
 use serde::Deserialize;
 
@@ -12,7 +12,17 @@ struct RawInterval {
     upper: f64,
 }
 
+/// Reads the query intervals (`lower,upper` in Da, with a header line), clamped to the
+/// global bounds `lower..upper` (Da).
 pub fn read_query_csv(path: &PathBuf, lower: i64, upper: i64) -> Result<Vec<Interval>> {
+    ensure!(
+        lower <= upper,
+        "--lower_bound {lower} is above --upper_bound {upper}"
+    );
+    read(path, lower, upper).with_context(|| format!("reading queries from {}", path.display()))
+}
+
+fn read(path: &PathBuf, lower: i64, upper: i64) -> Result<Vec<Interval>> {
     let file = File::open(path)?;
     let mut reader = Reader::from_reader(file);
 

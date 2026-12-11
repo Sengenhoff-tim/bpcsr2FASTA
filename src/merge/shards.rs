@@ -9,7 +9,7 @@ use tracing::{debug, warn};
 use crate::{
     config::tuning::{EXPANSION_ESTIMATE, SHARD_PATHS_PER_WORKER},
     output::OutputSender,
-    support::{join, spawn},
+    support::{count, join, spawn},
 };
 
 use super::threads::shard_worker;
@@ -57,16 +57,29 @@ pub fn dedup_spilled(
     let max_file = files[0].1;
     if max_file > memory_budget {
         bail!(
-            "shard {} ({max_file} bytes) does not fit into memory ({memory_budget} bytes)",
-            files[0].0.display()
+            "spill file {} ({} MiB) does not fit into the memory left for merging ({} MiB); \
+             raise --avail_memory or use more --passes",
+            files[0].0.display(),
+            max_file >> 20,
+            memory_budget >> 20
         );
     }
     let per_worker = (max_file * EXPANSION_ESTIMATE).max(1);
     let workers = ((memory_budget / per_worker) as usize).clamp(1, threads.max(1));
     if per_worker > memory_budget {
-        warn!("largest shard may not fit into memory after decompression; using one worker");
+        warn!(
+            "the largest spill file may not fit into memory once decompressed \
+             (~{} MiB of {} MiB); merging with one thread",
+            per_worker >> 20,
+            memory_budget >> 20
+        );
     }
-    debug!("DEDUP {} shard files with {} workers", files.len(), workers);
+    debug!(
+        "MERGE: {} ({} MiB compressed) with {}",
+        count(files.len(), "spill file"),
+        files.iter().map(|f| f.1).sum::<u64>() >> 20,
+        count(workers, "thread")
+    );
 
     let (tx_paths, rx_paths) = bounded::<PathBuf>(workers * SHARD_PATHS_PER_WORKER);
     let handles = (0..workers)
@@ -80,7 +93,7 @@ pub fn dedup_spilled(
     let mut send_err = None;
     for (path, _) in files {
         if let Err(e) = tx_paths.send(path) {
-            send_err = Some(anyhow!("shard workers stopped: {e}"));
+            send_err = Some(anyhow!("all merge threads stopped early: {e}"));
             break;
         }
     }

@@ -118,7 +118,9 @@ impl OutputSender {
 
     /// Sends a batch from [`Self::format`]; blocks while the output queue is full.
     pub fn send_formatted(&self, batch: FormattedBatch) -> Result<()> {
-        self.tx.send(batch).map_err(|_| anyhow!("output closed"))
+        self.tx
+            .send(batch)
+            .map_err(|_| anyhow!("output thread stopped early"))
     }
 }
 

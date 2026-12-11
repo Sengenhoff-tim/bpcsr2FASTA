@@ -9,7 +9,10 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
-use super::{CountingReader, binary_read::skip_bytes};
+use super::{
+    CountingReader,
+    binary_read::{note_truncation, skip_bytes},
+};
 use super::{FullGraph, read_full_graph};
 use crate::input::{is_gzip, open_bpcsr};
 
@@ -31,6 +34,10 @@ impl GraphReader {
     /// The graph starting at byte `offset`. With gzip input, offsets must come in
     /// ascending order.
     pub fn graph_at(&mut self, offset: u64) -> Result<FullGraph> {
+        self.read_at(offset).map_err(note_truncation)
+    }
+
+    fn read_at(&mut self, offset: u64) -> Result<FullGraph> {
         match self {
             Self::Plain(file) => {
                 file.seek(SeekFrom::Start(offset))?;
@@ -38,7 +45,10 @@ impl GraphReader {
             }
             Self::Gzip(stream) => {
                 let pos = stream.position();
-                ensure!(offset >= pos, "gzip input read backwards: {offset} < {pos}");
+                ensure!(
+                    offset >= pos,
+                    "gzipped input can only be read forward: byte {offset} is before {pos}"
+                );
                 skip_bytes(stream, (offset - pos) as usize)?;
                 read_full_graph(stream)
             }

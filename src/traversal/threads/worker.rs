@@ -40,7 +40,9 @@ pub fn worker_loop(
                 batches[idx].push(hash, acc, &sequence_buffer);
                 if batches[idx].byte_len() >= batch_target_size {
                     let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);
-                    txs_writer[idx].send(full).context("writer gone")?;
+                    txs_writer[idx]
+                        .send(full)
+                        .context("writer thread stopped early")?;
                 }
                 Ok(())
             },
@@ -49,7 +51,7 @@ pub fn worker_loop(
 
     for (batch, tx) in batches.into_iter().zip(&txs_writer) {
         if !batch.is_empty() {
-            tx.send(batch).context("writer gone")?;
+            tx.send(batch).context("writer thread stopped early")?;
         }
     }
     Ok(())
@@ -57,5 +59,5 @@ pub fn worker_loop(
 
 /// An empty batch buffer from the pool; blocks while the writers are behind.
 fn take_empty(rx_reuse: &Receiver<MemBuffer>) -> Result<MemBuffer> {
-    rx_reuse.recv().context("buffer pool closed")
+    rx_reuse.recv().context("all writer threads stopped early")
 }

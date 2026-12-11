@@ -13,6 +13,8 @@ use std::thread::{self, JoinHandle, Scope, ScopedJoinHandle};
 
 use anyhow::{Error, Result, anyhow};
 
+use super::report_error;
+
 pub type Handle<'s, T> = ScopedJoinHandle<'s, T>;
 
 /// Spawns `f` as a named thread of the pass. If `f` fails, the process exits.
@@ -28,11 +30,9 @@ pub fn spawn_scoped<'s, T: Send + 's>(
         .map_err(|e| anyhow!("failed to spawn thread {name}: {e}"))
 }
 
-/// Reports the failure of thread `name` and exits. The log is written by a background
-/// thread that `exit` doesn't wait for, so the reason goes to stderr first.
+/// Reports the failure of thread `name` and exits.
 fn exit_on(name: &str, e: &Error) -> ! {
-    eprintln!("error: {name}: {e:#}");
-    tracing::error!("{name}: {e:#}");
+    report_error(&anyhow!("{name} thread failed: {e:#}"));
     std::process::exit(1)
 }
 

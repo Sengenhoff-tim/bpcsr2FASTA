@@ -45,8 +45,8 @@ impl Sizing {
 
     pub fn log(&self) {
         debug!(
-            "dedup tables: {} writers x {} buckets x {} entries ({} MiB fixed, {} MiB heap each); \
-             batches: {} x {} KiB; spill: {} shards per writer",
+            "SIZING: {} writers x {} buckets x {} entries ({} MiB slots + {} MiB heap each); \
+             {} batch buffers x {} KiB; {} spill files per writer",
             self.n_writers,
             self.table.n_buckets,
             self.table.bucket_size,

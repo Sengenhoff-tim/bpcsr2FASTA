@@ -82,7 +82,17 @@ struct Args {
     output: Option<PathBuf>,
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    match try_main() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn try_main() -> Result<()> {
     let args = Args::parse();
 
     let mut ids: BTreeSet<u64> = args.ids.iter().copied().collect();
@@ -90,7 +100,10 @@ fn main() -> Result<()> {
         let text =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            ids.insert(line.parse().with_context(|| format!("bad id {line:?}"))?);
+            ids.insert(
+                line.parse()
+                    .with_context(|| format!("{}: {line:?} is not a peptide id", path.display()))?,
+            );
         }
     }
     if ids.is_empty() {

@@ -89,15 +89,15 @@ fn test_read_query_csv_clamps_out_of_range_values() {
 }
 
 #[test]
-#[should_panic]
-fn test_read_query_csv_panics_on_inverted_bounds() {
-    // Interval::clamp -> i64::clamp panics if min > max (assert!(min <= max) in std).
-    // Passing lower_bound > upper_bound should surface that panic.
+fn test_read_query_csv_rejects_inverted_bounds() {
     let mut file = NamedTempFile::new().expect("failed to create temp file");
     writeln!(file, "lower,upper").unwrap();
     writeln!(file, "50,60").unwrap();
     file.flush().unwrap();
 
     let path = file.path().to_path_buf();
-    let _ = read_query_csv(&path, UPPER_BOUND, LOWER_BOUND); // inverted on purpose
+    let err = read_query_csv(&path, UPPER_BOUND, LOWER_BOUND) // inverted on purpose
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("--lower_bound"), "{err}");
 }

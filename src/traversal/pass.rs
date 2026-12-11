@@ -64,11 +64,14 @@ impl Traversal {
                 .collect();
             handles
                 .into_iter()
-                .map(|h| h.join().map_err(|_| anyhow!("dedup table setup panicked")))
+                .map(|h| {
+                    h.join()
+                        .map_err(|_| anyhow!("allocating a dedup table panicked"))
+                })
                 .collect::<Result<Vec<_>>>()
         })?;
         debug!(
-            "dedup tables initialized in {:.2} s",
+            "SIZING: dedup tables allocated in {:.2} s",
             start.elapsed().as_secs_f64()
         );
         Ok(Self {

@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use tracing::info;
 
+use crate::support::count;
+
 use crate::{
     config::tuning::{BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT},
     traversal::ProcessParams,
@@ -87,12 +89,12 @@ impl RunParams {
 fn worker_threads(arg: Option<u64>) -> usize {
     match arg {
         Some(n) => {
-            info!("THREADS: {n} (--avail_processors)");
+            info!("CONFIG: {} (--avail_processors)", count(n, "worker thread"));
             n as usize
         }
         None => {
             let n = std::thread::available_parallelism().map_or(1, |n| n.get());
-            info!("THREADS: {n} (detected)");
+            info!("CONFIG: {} (detected)", count(n, "worker thread"));
             n
         }
     }

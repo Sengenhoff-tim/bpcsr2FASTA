@@ -4,13 +4,13 @@ use std::{io::Cursor, path::PathBuf};
 
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
-use crate::test_common::fixture::{
-    PDB_SENTINEL, TestGraph, parse_bpcsr, random_graph, reference_peptides, write_bpcsr,
-};
 use crate::{
     graph::{MAX_PTMS, MAX_VARIANTS, PathState, ProteinGraph, TraversalContext},
     input::{AccessionTable, read_single_graph},
     model::{Interval, IntervalVecExt, WEIGHT_FACTOR, pack_codes_into, unpack_into},
+    test_common::fixture::{
+        PDB_SENTINEL, TestGraph, parse_bpcsr, random_graph, reference_peptides, write_bpcsr,
+    },
     traversal::TraversalJob,
 };
 

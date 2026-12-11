@@ -20,7 +20,7 @@ use crate::graph::ProteinGraph;
 pub fn open_graphs(input: &Path) -> Result<Arc<BpcsrFile>> {
     let gzip = is_gzip(input)?;
     info!(
-        "INPUT {}{}",
+        "INPUT: {}{}",
         input.display(),
         if gzip { " (gzip)" } else { "" }
     );
@@ -65,12 +65,17 @@ pub struct BpcsrFile {
 impl BpcsrFile {
     /// Opens `path`; the accession names are learned while the graphs are read.
     pub fn open(path: &Path) -> Result<Self> {
-        File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        File::open(path).with_context(|| format!("opening input {}", path.display()))?;
         Ok(Self {
             path: path.to_path_buf(),
             accessions: AccessionNames::default(),
             locations: OnceLock::new(),
         })
+    }
+
+    /// The file's path.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Accession names indexed by the `acc_id` of the graphs, as far as read.

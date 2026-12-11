@@ -5,7 +5,7 @@ use std::io::BufRead;
 use anyhow::{Context, Result, bail, ensure};
 use byteorder::{BigEndian, ReadBytesExt};
 
-use super::{binary_read::read_cstring_into, binary_read::read_u32_vec};
+use super::binary_read::{read_cstring_into, read_u32_vec};
 use crate::model::{Interval, encode_residue};
 
 /// Nodes (NO): cumulative end offsets into the edge list, one per node.
@@ -73,7 +73,7 @@ pub fn read_pdbs<R: BufRead>(
     let mut all = Vec::new();
     let mut ends = Vec::with_capacity(n_nodes);
 
-    for _node in 0..n_nodes {
+    for node in 0..n_nodes {
         let start = all.len();
         for _slot in 0..n_pdbs {
             let lower = reader.read_i64::<BigEndian>()?;
@@ -84,7 +84,10 @@ pub fn read_pdbs<R: BufRead>(
                 continue;
             }
             if upper != i64::MAX && upper < lower {
-                bail!("Malformed input: upper:{} < lower:{}", upper, lower);
+                bail!(
+                    "pdb interval {} Da of node {node}: upper bound below lower bound",
+                    Interval { lower, upper }
+                );
             }
             all.push(Interval { lower, upper });
         }

@@ -44,8 +44,8 @@ pub fn writer_loop(
     })?;
     let stats = report.stats;
     debug!(
-        "writer {idx}: {} new, {} duplicates, {} evicted ({} for the heap budget), {} direct; \
-         drained in {:.1} s, {:.1} s of it waiting for the output",
+        "WRITER {idx}: {} new, {} duplicates, {} evicted ({} for the heap budget), {} to the \
+         output directly; drained in {:.1} s, {:.1} s of it waiting for the output queue",
         stats.inserted,
         stats.hits,
         stats.evicted,

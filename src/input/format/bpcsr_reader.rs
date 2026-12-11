@@ -6,11 +6,11 @@ use anyhow::{Context, Result, anyhow, ensure};
 use byteorder::{BigEndian, ReadBytesExt};
 
 use super::{
-    CountingReader, binary_read::read_bytes, binary_read::read_cstring_into,
-    binary_read::read_i64_vec, binary_read::skip_bytes, sections::read_edge_ends,
-    sections::read_pdbs, sections::read_sequences, sections::read_targets,
+    CountingReader,
+    binary_read::{read_bytes, read_cstring_into, read_i64_vec, skip_bytes},
+    sections::{read_edge_ends, read_pdbs, read_sequences, read_targets},
 };
-use super::{GraphLocation, count_varmods};
+use super::{GraphLocation, binary_read::note_truncation, count_varmods};
 use crate::{
     graph::{ProteinGraph, RawEdge, RawNode},
     input::AccessionTable,
@@ -40,7 +40,7 @@ impl<R: BufRead> BpcsrGraphs<R> {
             return Ok(None);
         };
         let graph = read_single_graph(num_acc, &mut self.reader, &mut self.accessions)
-            .with_context(|| format!("converting graph {}", self.count()))?;
+            .map_err(note_truncation)?;
         self.locations.push(GraphLocation {
             acc_id: graph.acc_id(),
             offset,
@@ -69,7 +69,7 @@ fn read_accession_count<R: BufRead>(reader: &mut R) -> Result<Option<u32>> {
     match reader.read_u32::<BigEndian>() {
         Ok(n) => Ok(Some(n)),
         Err(e) if e.kind() == ErrorKind::UnexpectedEof => Ok(None),
-        Err(e) => Err(anyhow!("Failed to read graph count: {}", e)),
+        Err(e) => Err(anyhow!(e).context("reading the accession count")),
     }
 }
 
@@ -103,7 +103,7 @@ fn read_header<R: BufRead>(num_acc: u32, reader: &mut R, scratch: &mut Vec<u8>) 
         n_nodes,
         n_edges,
         n_pdbs,
-        accession: accession.unwrap_or_else(|| "unknown".to_string()),
+        accession: accession.unwrap_or_else(|| "(none)".to_string()),
     })
 }
 
@@ -126,7 +126,7 @@ pub fn read_single_graph<R: BufRead>(
         acc_id,
         &mut scratch,
     )
-    .with_context(|| format!("reading graph of accession '{}'", header.accession))
+    .with_context(|| format!("accession {}", header.accession))
 }
 
 /// The sections after the accessions, in file order.

@@ -31,11 +31,7 @@ impl Interval {
 
     pub fn validate(&self) -> Result<&Self> {
         if self.lower > self.upper {
-            bail!(
-                "Invalid interval: lower ({}) > upper ({})",
-                self.lower,
-                self.upper
-            );
+            bail!("empty interval {self} Da: lower bound above upper bound");
         }
         Ok(self)
     }

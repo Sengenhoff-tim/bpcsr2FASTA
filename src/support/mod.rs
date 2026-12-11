@@ -3,5 +3,5 @@
 mod logging;
 mod threads;
 
-pub use logging::{LoggingConfig, init_logging};
+pub use logging::{LoggingConfig, count, init_logging, report_error};
 pub(crate) use threads::{Handle, join, join_all, spawn, spawn_scoped};

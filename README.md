@@ -56,6 +56,17 @@ fixed shares and sizes behind them, with the reason for each value, are in
 
 `<outdir>/tmp` is cleared at the start of a run and removed at the end.
 
+### Log and errors
+
+`exceptions.log` (in the working directory) has one line per event, each starting with a tag:
+`CONFIG`, `INPUT`, `QUERIES`, `PASS i/n`, `PROGRESS` (once a minute), `MERGE`, `OUTPUT` and
+`DONE` at `info`; `SIZING`, `WRITER`, `GRAPH`, `END` and `PASS timing` add internals at
+`debug`. Sizes are in MiB, times in seconds, masses in Da. Warnings also go to stderr.
+
+A failure ends the run with exit code 1 and one line on stderr (and in the log) that names
+what failed, from the outside in, e.g.
+`error: reading graph 1 of in.bpcsr: accession P29033: reading pdbs: unexpected end of file (truncated input?)`.
+
 ### Output
 
 | File | Content |

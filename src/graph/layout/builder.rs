@@ -5,8 +5,8 @@ use anyhow::{Result, ensure};
 use crate::{graph::ProteinGraph, model::Interval};
 
 use super::{
-    MAX_NODE_EDGES, MAX_NODE_PDBS, MAX_NODE_RESIDUES, MAX_OFFSET, RawEdge, node::block_words,
-    node::encode_counts, node::encode_seq,
+    MAX_NODE_EDGES, MAX_NODE_PDBS, MAX_NODE_RESIDUES, MAX_OFFSET, RawEdge,
+    node::{block_words, encode_counts, encode_seq},
 };
 
 /// Node as handed to [`ProteinGraph::build`]. Edge targets are node indices.

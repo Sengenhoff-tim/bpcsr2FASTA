@@ -20,10 +20,12 @@ pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<
     let mut next_progress = Instant::now() + PROGRESS_INTERVAL;
     while let Some(graph) = graphs.next_graph().with_context(|| match previous {
         Some(id) => format!(
-            "reading graph {n} (after accession {})",
+            "reading graph {} of {} (after accession {})",
+            n + 1,
+            source.path().display(),
             source.accessions().display(id)
         ),
-        None => format!("reading graph {n}"),
+        None => format!("reading graph 1 of {}", source.path().display()),
     })? {
         n += 1;
         let id = graph.acc_id();
@@ -32,18 +34,20 @@ pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<
             next_progress += PROGRESS_INTERVAL;
             // ids count up in file order
             info!(
-                "PROGRESS: {n} graphs read, at accession {id} ({})",
+                "PROGRESS: {n} graphs read, now at {}",
                 source.accessions().display(id)
             );
         }
         let mut jobs = 0usize;
         for job in TraversalJob::split(graph, ROOT_EDGES_PER_JOB) {
-            tx_jobs.send(job).context("workers gone")?;
+            tx_jobs
+                .send(job)
+                .context("all worker threads stopped early")?;
             jobs += 1;
         }
         // ids count up in file order, so the id doubles as progress
         debug!(
-            "JOBS for accession {id} ({}): {jobs}",
+            "GRAPH {} (id {id}): {jobs} jobs",
             source.accessions().display(id)
         );
     }

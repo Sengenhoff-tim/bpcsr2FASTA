@@ -5,10 +5,10 @@ use std::{fs, io::Cursor};
 use rand::{SeedableRng, rngs::StdRng};
 use tempfile::tempdir;
 
-use crate::test_common::fixture::{ptm_count, random_graph, write_bpcsr};
 use crate::{
     graph::ProteinGraph,
     input::{AccessionTable, BpcsrFile, open_graphs, read_single_graph},
+    test_common::fixture::{ptm_count, random_graph, write_bpcsr},
 };
 
 /// Reads every graph of an in-memory .bpcsr with the production reader.

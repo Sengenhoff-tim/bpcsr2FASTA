@@ -32,7 +32,7 @@ impl FileStream {
     pub fn write(&self, bytes: Vec<u8>) -> Result<()> {
         self.tx
             .send(bytes)
-            .map_err(|_| anyhow!("file writer stopped"))
+            .map_err(|_| anyhow!("output file thread stopped early"))
     }
 
     /// Waits until everything is written and the file is finished.

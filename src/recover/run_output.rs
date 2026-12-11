@@ -41,7 +41,10 @@ impl RunOutput {
                 });
             }
         }
-        bail!("no {PEPTIDES_FILE}[.gz] in {}", dir.display())
+        bail!(
+            "no {PEPTIDES_FILE} or {PEPTIDES_FILE}.gz in {}",
+            dir.display()
+        )
     }
 
     fn open_file(&self, name: &str) -> Result<Box<dyn BufRead>> {
@@ -61,10 +64,11 @@ impl RunOutput {
             let line = line?;
             let (id, name) = line
                 .split_once(',')
-                .with_context(|| format!("{ACCESSIONS_FILE}: bad line {line:?}"))?;
+                .with_context(|| format!("{ACCESSIONS_FILE}: line {line:?} is not id,accession"))?;
             ensure!(
                 id.parse::<usize>()? == i,
-                "{ACCESSIONS_FILE}: ids out of order"
+                "{ACCESSIONS_FILE}: id {id} on line {} (ids must count up from 0)",
+                i + 2
             );
             names.push(name.to_string());
         }
@@ -75,7 +79,7 @@ impl RunOutput {
     pub fn peptides(&self, ids: &BTreeSet<u64>) -> Result<Vec<Peptide>> {
         let found = self.sequences(ids)?;
         if let Some(missing) = ids.iter().find(|id| !found.contains_key(id)) {
-            bail!("{missing} is not a peptide id of {PEPTIDES_FILE} (ids are the s of >pg|s:c)");
+            bail!("{missing} is not a peptide id in {PEPTIDES_FILE} (ids are the s of >pg|s:c)");
         }
         let accs = self.acc_ids(&found)?;
         Ok(found
@@ -102,9 +106,9 @@ impl RunOutput {
                     break;
                 }
                 let header = std::str::from_utf8(header)?;
-                let (s, c) = header
-                    .split_once(':')
-                    .with_context(|| format!("bad header >pg|{header}"))?;
+                let (s, c) = header.split_once(':').with_context(|| {
+                    format!("{PEPTIDES_FILE}: header >pg|{header} is not >pg|s:c")
+                })?;
                 let id: u64 = s.parse()?;
                 if ids.contains(&id) {
                     current = Some((id, c.parse::<u64>()? + 1, Vec::new()));
@@ -150,10 +154,10 @@ impl RunOutput {
 fn check_width(r: &mut impl Read) -> Result<()> {
     let mut width = [0u8];
     r.read_exact(&mut width)
-        .context("reading metadata id width")?;
+        .with_context(|| format!("reading the id width of {METADATA_FILE}"))?;
     ensure!(
         width[0] as usize == ACC_BYTES,
-        "metadata id width {} (expected {ACC_BYTES})",
+        "{METADATA_FILE}: ids of {} bytes, expected {ACC_BYTES}",
         width[0]
     );
     Ok(())
@@ -162,11 +166,11 @@ fn check_width(r: &mut impl Read) -> Result<()> {
 fn read_ids(r: &mut impl Read, n: u64, buf: &mut Vec<u8>) -> Result<()> {
     buf.resize(n as usize * ACC_BYTES, 0);
     r.read_exact(buf)
-        .context("metadata ends before the peptide's ids")
+        .with_context(|| format!("{METADATA_FILE} ends before the peptide's ids"))
 }
 
 fn skip(r: &mut impl Read, n: u64) -> Result<()> {
     let skipped = io::copy(&mut r.take(n), &mut io::sink())?;
-    ensure!(skipped == n, "metadata ends early");
+    ensure!(skipped == n, "{METADATA_FILE} ends early");
     Ok(())
 }

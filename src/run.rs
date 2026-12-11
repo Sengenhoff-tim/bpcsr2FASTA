@@ -8,7 +8,8 @@ use crate::{
     input::{BpcsrFile, GRAPH_INDEX_FILE},
     merge::{dedup_spilled, spill_need},
     model::{Interval, split_intervals},
-    output::{OutputSink, RunRecord, write_accessions},
+    output::{ACCESSIONS_FILE, OutputSink, RunRecord, write_accessions},
+    support::count,
     traversal::{PassReport, Traversal},
 };
 
@@ -33,6 +34,9 @@ pub fn run(
     let mut spilled = Vec::new();
     for (idx, group) in groups.iter().enumerate() {
         let report = traversal.run_pass(group)?;
+        if idx == 0 && report.graphs == 0 {
+            warn!("the input {} holds no graphs", graphs.path().display());
+        }
         log_pass(idx, groups.len(), group, &report);
         if report.spilled {
             spilled.push(traversal.pass_dir(idx));
@@ -42,20 +46,26 @@ pub fn run(
         .then(|| spill_need(&spilled))
         .transpose()?;
     let end = params.end_of_traversal(need);
-    debug!(
-        "END of traversal: shard dedup needs ~{} MiB, {} the dedup tables, {} MiB for the shard dedup",
-        need.unwrap_or(0) >> 20,
-        if end.free_tables {
-            "freeing"
-        } else {
-            "leaking"
-        },
-        end.dedup_budget >> 20
-    );
+    match need {
+        None => debug!("END: nothing spilled, dedup tables left to the process exit"),
+        Some(need) => debug!(
+            "END: the spill merge needs ~{} MiB; dedup tables {}, {} MiB left for the merge",
+            need >> 20,
+            if end.free_tables {
+                "freed"
+            } else {
+                "left to the process exit"
+            },
+            end.dedup_budget >> 20
+        ),
+    }
     traversal.finish(end.free_tables);
     // after the traversal: a streamed .bpcsr learns the names while it is read
     let accessions = graphs.accessions().known();
-    info!("{} accessions", accessions.len());
+    info!(
+        "OUTPUT: {} to {ACCESSIONS_FILE}",
+        count(accessions.len(), "accession")
+    );
     write_accessions(&params.outdir, &accessions, params.zip)?;
     // lets `recover_metadata` tell which paths this run emitted
     RunRecord {
@@ -68,11 +78,17 @@ pub fn run(
     // lets `recover_metadata` read single graphs again later
     match graphs.graph_index()? {
         Some(index) => index.write(&params.outdir.join(GRAPH_INDEX_FILE))?,
-        None => warn!("no graph index: the graphs were not read to the end"),
+        None => warn!(
+            "no {GRAPH_INDEX_FILE} written: the input was not read to the end, so \
+             recover_metadata can't be used on this output"
+        ),
     }
 
     if !spilled.is_empty() {
-        info!("DEDUP of {} spilled passes", spilled.len());
+        info!(
+            "MERGE: deduplicating the spill files of {}",
+            count(spilled.len(), "pass")
+        );
         dedup_spilled(
             &spilled,
             params.process.threads,
@@ -97,21 +113,23 @@ fn log_pass(idx: usize, n_passes: usize, group: &[Interval], report: &PassReport
         upper: group[group.len() - 1].upper,
     };
     info!(
-        "PASS {}/{n_passes} over {} intervals ({span} Da): {} graphs, {} matching paths{}",
+        "PASS {}/{n_passes}: {} in {span} Da, {}, {} found{}",
         idx + 1,
-        group.len(),
-        report.graphs,
-        report.stats.inserted + report.stats.hits,
+        count(group.len(), "interval"),
+        count(report.graphs, "graph"),
+        count(report.stats.inserted + report.stats.hits, "peptide"),
         if report.spilled {
-            ", partly spilled to disk"
+            " (dedup tables full, part spilled to disk)"
         } else {
             ""
         }
     );
     debug!(
-        "PASS {}/{n_passes} dedup tables: {} unique in memory, {} evicted ({} for the heap budget), {} written directly",
+        "PASS {}/{n_passes}: {} new and {} duplicate peptides; {} evicted to disk ({} for the \
+         heap budget), {} written to the output directly",
         idx + 1,
         report.stats.inserted,
+        report.stats.hits,
         report.stats.evicted,
         report.stats.evicted_heap,
         report.direct,
