@@ -7,7 +7,7 @@ mod queries;
 mod run_params;
 pub mod tuning;
 
-pub use cli::{Cli, DEFAULT_LIMIT, LogLevel};
+pub use cli::{Cli, DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_UPPER_BOUND, LogLevel};
 pub use load::Config;
 pub use queries::read_query_csv;
 pub use run_params::{EndOfTraversal, RunParams, RunReport};

@@ -28,7 +28,7 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 
 use bpcsr_to_fasta::{
-    config::{DEFAULT_LIMIT, read_query_csv},
+    config::{DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_UPPER_BOUND, read_query_csv},
     model::{Interval, IntervalVecExt},
     output::RunRecord,
     recover::{Limits, recover},
@@ -57,24 +57,30 @@ struct Args {
     #[arg(short = 'q', long = "queries", value_name = "PATH")]
     queries: Option<PathBuf>,
 
-    /// --max_vars for EMITTED (default: the run's, else 3)
-    #[arg(short = 'v', long = "max_vars")]
+    #[arg(
+        short = 'v', long = "max_vars",
+        help = format!("--max_vars for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
+    )]
     max_vars: Option<u32>,
 
-    /// --max_ptms for EMITTED (default: the run's, else 3)
-    #[arg(long = "max_ptms")]
+    #[arg(
+        long = "max_ptms",
+        help = format!("--max_ptms for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
+    )]
     max_ptms: Option<u32>,
 
-    /// --max_missed_cleavages for EMITTED (default: the run's, else 3)
-    #[arg(short = 'c', long = "max_missed_cleavages")]
+    #[arg(
+        short = 'c', long = "max_missed_cleavages",
+        help = format!("--max_missed_cleavages for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
+    )]
     max_missed_cleavages: Option<u32>,
 
     /// --lower_bound in Da for the --queries CSV
-    #[arg(short = 'l', long = "lower_bound", default_value_t = 100)]
+    #[arg(short = 'l', long = "lower_bound", default_value_t = DEFAULT_LOWER_BOUND)]
     lower_bound: i64,
 
     /// --upper_bound in Da for the --queries CSV
-    #[arg(short = 'u', long = "upper_bound", default_value_t = 10000)]
+    #[arg(short = 'u', long = "upper_bound", default_value_t = DEFAULT_UPPER_BOUND)]
     upper_bound: i64,
 
     /// Write the CSV here instead of stdout
