@@ -6,7 +6,8 @@
 //!
 //! - `ID`: header id `s` of `>pg|s:c`
 //! - `ACC`: accession of the isoform the path runs through
-//! - `SPOS`, `EPOS`: first and last residue position (isoform position if set; `?` unknown)
+//! - `SPOS`, `EPOS`: first and last residue position (isoform position if set; a variant
+//!   node takes the location of the feature on its in-edge; `?` unknown)
 //! - `MSSCLVG`, `VARS`: missed cleavages and variant count, as the run counts them
 //! - `PTMS`: variable modifications (`VARMOD` qualifiers, protgraph `-vm`)
 //! - `MASS`: Da

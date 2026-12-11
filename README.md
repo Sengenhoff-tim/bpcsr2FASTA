@@ -81,7 +81,7 @@ recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -l 500 -u 5000] [-
 |--------|---------|
 | `ID` | header id `s` of `>pg|s:c` (`--ids`, or `--ids_file` with one per line) |
 | `ACC` | accession of the isoform the path runs through |
-| `SPOS`, `EPOS` | first and last residue position (isoform position if set; `?` for variant nodes, which have none) |
+| `SPOS`, `EPOS` | first and last residue position (isoform position if set; for a variant node, which has none, the location of the `VARIANT`/`MUTAGEN`/`CONFLICT` on the edge entering it; `?` if unknown) |
 | `MSSCLVG`, `VARS` | missed cleavages and variant count, counted like the run |
 | `PTMS` | variable modifications (`VARMOD` qualifiers, protgraph `-vm`), counted like the run |
 | `MASS` | Da |

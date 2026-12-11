@@ -1,7 +1,10 @@
 //! Finds the paths of a graph that spell a peptide and describes how each was built.
 
 use super::full_graph::{FullGraph, NO_POSITION};
-use crate::{process_graphs::utilities::Interval, shared::qualifiers::count_varmods};
+use crate::{
+    process_graphs::utilities::Interval,
+    shared::qualifiers::{count_varmods, first_location},
+};
 
 /// How one path builds the peptide. Counts follow the reader's traversal: over all edges of
 /// the path, from the root to the terminal.
@@ -92,6 +95,7 @@ pub fn describe(g: &FullGraph, edges: &[usize]) -> Construction {
         qualifiers: Vec::new(),
     };
     let mut iso = 0u8;
+    // first and last residue node, each with the path edge entering it
     let mut first = None;
     let mut last = None;
     for &e in edges {
@@ -106,21 +110,26 @@ pub fn describe(g: &FullGraph, edges: &[usize]) -> Construction {
         }
         if !g.residues(target).is_empty() {
             iso = iso.max(g.iso_index[target]);
-            first.get_or_insert(target);
-            last = Some(target);
+            first.get_or_insert((target, e));
+            last = Some((target, e));
         }
     }
-    // isoform position where the node has one, else the canonical one
-    let pos = |n: usize| {
+    // isoform position where the node has one, else the canonical one; a variant node has
+    // neither, its residues start where the feature on its in-edge is located
+    let pos = |(n, in_edge): (usize, usize)| {
         let p = if g.iso_position[n] != NO_POSITION {
             g.iso_position[n]
         } else {
             g.position[n]
         };
-        (p != NO_POSITION).then_some(p as u32)
+        if p != NO_POSITION {
+            Some(p as u32)
+        } else {
+            first_location(g.qualifiers[in_edge].as_bytes())
+        }
     };
     c.start = first.and_then(pos);
-    c.end = last.and_then(|n| pos(n).map(|p| p + g.residues(n).len() as u32 - 1));
+    c.end = last.and_then(|l| pos(l).map(|p| p + g.residues(l.0).len() as u32 - 1));
     c.accession = g
         .accessions
         .get(iso as usize)

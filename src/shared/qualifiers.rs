@@ -24,6 +24,25 @@ pub fn count_varmods(qu: &[u8]) -> u32 {
     count_list(qu, b'&', VARMOD)
 }
 
+/// Feature types whose location is the reference position of the residues they put on a
+/// variant node (protgraph sets no position `PO` on such nodes).
+const LOCATED: [&[u8]; 3] = [b"VARIANT", b"MUTAGEN", b"CONFLICT"];
+
+/// Start (1-based) of the first top-level `VARIANT`, `MUTAGEN` or `CONFLICT` feature of
+/// `qu` (`TYPE[start:end,...]`); `None` if there is none or its start is unknown (`?`).
+/// Features inside an `OR` are skipped: which alternative applies is not known.
+pub fn first_location(qu: &[u8]) -> Option<u32> {
+    split_top(qu, b'&').find_map(|f| {
+        let open = f.iter().position(|&b| b == b'[')?;
+        if !LOCATED.contains(&&f[..open]) {
+            return None;
+        }
+        let rest = &f[open + 1..];
+        let end = rest.iter().position(|&b| b == b':' || b == b',')?;
+        std::str::from_utf8(&rest[..end]).ok()?.parse().ok()
+    })
+}
+
 /// Sum over the features of `s`, separated by `sep` at bracket level 0.
 fn count_list(s: &[u8], sep: u8, ty: &[u8]) -> u32 {
     split_top(s, sep).map(|f| count_feature(f, ty)).sum()
@@ -60,7 +79,19 @@ fn split_top(s: &[u8], sep: u8) -> impl Iterator<Item = &[u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::count_varmods;
+    use super::{count_varmods, first_location};
+
+    #[test]
+    fn first_location_of_a_located_feature() {
+        let loc = |s: &str| first_location(s.as_bytes());
+        assert_eq!(loc("VARIANT[69:69,V -> M, VAR_062028]"), Some(69));
+        assert_eq!(loc("VARMOD[5:5,M:16]&MUTAGEN[143:144,RW->A]"), Some(143));
+        assert_eq!(loc("CONFLICT[7:7,A -> C]&VARIANT[9:9,C -> D]"), Some(7));
+        assert_eq!(loc("VARIANT[?:12,Missing]"), None);
+        assert_eq!(loc("OR[VARIANT[1:1,A -> C]|VARIANT[2:2,A -> D]]"), None);
+        assert_eq!(loc("SIGNAL[1:22]"), None);
+        assert_eq!(loc(""), None);
+    }
 
     fn count(s: &str) -> u32 {
         count_varmods(s.as_bytes())

@@ -144,8 +144,24 @@ fn paths_spell_the_peptide_and_describe_its_construction() {
 }
 
 #[test]
+fn nodes_without_position_take_the_location_of_their_in_edge_feature() {
+    // PEP and DE lose their positions; the edges entering them carry located features
+    let mut g = hand_graph();
+    g.position[2] = NO_POSITION;
+    g.position[5] = NO_POSITION;
+    g.qualifiers[1] = "VARIANT[1:3,ABC -> PEP, VAR_9]".into(); // root -> PEP
+    g.qualifiers[6] = "VARMOD[5:5,M:16]&CONFLICT[6:7,DE -> DE]".into(); // W -> DE
+    // the path that enters PEP straight from the root (edge 1)
+    let paths = find_paths(&g, b"PEPWDE");
+    let direct = paths.iter().find(|p| p[0] == 1).unwrap();
+    let c = describe(&g, direct);
+    assert_eq!((c.start, c.end), (Some(1), Some(7)));
+}
+
+#[test]
 fn a_first_residue_node_without_position_gives_an_unknown_start() {
     // variant nodes have no position in protgraph's export; here the start node lacks one
+    // and its in-edge carries no located feature
     let mut g = hand_graph();
     g.position[2] = NO_POSITION;
     let c = describe(&g, &find_paths(&g, b"PEPWDE")[0]);
