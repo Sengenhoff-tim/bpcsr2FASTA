@@ -4,7 +4,9 @@ use std::{io::Cursor, path::PathBuf};
 
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
-use super::fixture::{TestGraph, parse_bpcsr, random_graph, reference_peptides, write_bpcsr};
+use super::fixture::{
+    PDB_SENTINEL, TestGraph, parse_bpcsr, random_graph, reference_peptides, write_bpcsr,
+};
 use crate::{
     convert_graphs::{AccessionTable, bpcsr_reader::read_single_graph},
     process_graphs::{
@@ -283,4 +285,71 @@ fn jobs_cover_every_root_edge_once() {
             assert!(ranges.iter().all(|r| !r.is_empty() && r.len() <= per_job));
         }
     }
+}
+
+#[test]
+fn residue_less_nodes_are_passed_like_any_node() {
+    // protgraph's terminal modifications (NPEPTERM/CPEPTERM) add nodes without residues:
+    // start -> "" (N-term mod, +42) -> PE -> "" (C-term mod, +7) -> end, and the plain
+    // start -> PE -> end. Weights stand in for masses; each node's pdbs hold the exact
+    // weights still to come after it, as in real graphs.
+    let exact = |rest: &[i64]| -> Vec<(i64, i64)> {
+        let mut slots: Vec<_> = rest.iter().map(|&w| (w, w)).collect();
+        slots.resize(4, PDB_SENTINEL);
+        slots
+    };
+    let tg = TestGraph {
+        accessions: vec!["P1".into()],
+        edge_ends: vec![2, 3, 5, 6, 6],
+        targets: vec![1, 2, 2, 3, 4, 4],
+        seqs: vec![
+            "__start__".into(),
+            "".into(),
+            "PE".into(),
+            "".into(),
+            "__end__".into(),
+        ],
+        weights: vec![0, 42, 100, 7, 0],
+        cleaved: vec![0; 6],
+        qualifiers: vec![
+            "VARMOD[1:1,NPEPTERM:42.0]".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "VARMOD[2:2,CPEPTERM:7.0]".into(),
+            "".into(),
+        ],
+        vc: vec![0; 6],
+        n_pdbs: 4,
+        pdbs: vec![
+            exact(&[100, 107, 142, 149]),
+            exact(&[100, 107]),
+            exact(&[0, 7]),
+            exact(&[0]),
+            exact(&[0]),
+        ],
+    };
+    let g = to_graph(&tg);
+    // every mass separately: 100, 107, 142, 149
+    for (mass, n) in [(100, 1), (107, 1), (142, 1), (149, 1), (101, 0)] {
+        let q = vec![Interval {
+            lower: mass,
+            upper: mass,
+        }];
+        let ctx = ctx_ptms(q, 0, 2, 0);
+        let expected = reference_peptides(&tg, &ctx.intervals, 0, 2, 0);
+        assert_eq!(expected.len(), n, "mass {mass}");
+        assert_eq!(arena_peptides(&g, &ctx), expected, "mass {mass}");
+        assert!(expected.iter().all(|p| p == "PE"));
+    }
+    // the modifications count against max_ptms
+    let all = vec![Interval {
+        lower: 0,
+        upper: 1000,
+    }];
+    assert_eq!(arena_peptides(&g, &ctx_ptms(all.clone(), 0, 0, 0)), ["PE"]);
+    assert_eq!(
+        arena_peptides(&g, &ctx_ptms(all, 0, 1, 0)),
+        ["PE", "PE", "PE"]
+    );
 }
