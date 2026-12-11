@@ -17,7 +17,7 @@ mod common;
 
 use bpcsr_to_fasta::{
     convert_graphs::open_graphs,
-    deduplicate_output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, output_path},
+    deduplicate_output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RunRecord, output_path},
     pipeline::{RunParams, RunReport, run},
     process_graphs::{
         MAX_PTMS as MAX_PTMS_SUPPORTED, MAX_VARIANTS, ProcessParams,
@@ -441,6 +441,21 @@ fn recovery_explains_every_output_peptide() {
             max_missed_cleavages: 2,
             intervals: &case.intervals,
         };
+        // the run recorded the same limits and intervals for recover_metadata
+        let record = RunRecord::read(&outdir).unwrap().expect("run_params.txt");
+        assert_eq!(
+            (
+                record.max_vars,
+                record.max_ptms,
+                record.max_missed_cleavages
+            ),
+            (
+                limits.max_vars,
+                limits.max_ptms,
+                limits.max_missed_cleavages
+            )
+        );
+        assert_eq!(record.intervals, case.intervals);
         // emitted accessions per peptide id, in id order = fasta order
         let mut emitted: std::collections::BTreeMap<u64, BTreeSet<String>> = Default::default();
         for row in &recovery.rows {

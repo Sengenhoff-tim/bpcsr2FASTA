@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 pub const WEIGHT_FACTOR: i64 = 1000000000;
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub struct Interval {
     pub lower: i64,
     pub upper: i64,

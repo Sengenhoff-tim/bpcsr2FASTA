@@ -5,7 +5,7 @@ use tracing::{debug, info, warn};
 
 use super::{RunParams, RunReport};
 use crate::{
-    deduplicate_output::{OutputSink, dedup_spilled, spill_need, write_accessions},
+    deduplicate_output::{OutputSink, RunRecord, dedup_spilled, spill_need, write_accessions},
     process_graphs::{
         PassReport, ProcessPipeline,
         io::GraphSource,
@@ -59,6 +59,14 @@ pub fn run(
     let accessions = graphs.accessions().known();
     info!("{} accessions", accessions.len());
     write_accessions(&params.outdir, &accessions, params.zip)?;
+    // lets `recover_metadata` tell which paths this run emitted
+    RunRecord {
+        max_vars: params.process.max_vars.into(),
+        max_ptms: params.process.max_ptms.into(),
+        max_missed_cleavages: params.process.max_cleavages.into(),
+        intervals: intervals.to_vec(),
+    }
+    .write(&params.outdir)?;
     // lets `recover_metadata` read single graphs again later
     match graphs.graph_index()? {
         Some(index) => index.write(&params.outdir.join(GRAPH_INDEX_FILE))?,

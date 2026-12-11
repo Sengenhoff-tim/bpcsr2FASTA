@@ -61,6 +61,7 @@ Queue depths and buffer sizes are derived from `--avail_processors` and `--avail
 | `metadata.bin` | first byte: id width, always 4; then the accession ids of all peptides in fasta order, u32 little endian each. Peptide ids `start .. start + count` belong to the header |
 | `accessions.csv` | `id,accession` |
 | `graphs.idx` | byte offset of every graph in the input `.bpcsr` (plus its path and size), for `recover_metadata`; never compressed |
+| `run_params.txt` | the run's `max_vars`, `max_ptms`, `max_missed_cleavages` and merged query intervals (1e-9 Da), so `recover_metadata` can tell which paths the run emitted; never compressed |
 
 With `-z`, the first three are gzip compressed. `peptides.fasta.gz` and `metadata.bin.gz` are
 compressed in parallel as one gzip member per output batch; `gunzip`, `zcat` and
@@ -73,7 +74,7 @@ selected peptides again (via `graphs.idx`, so the input `.bpcsr` must still exis
 and lists every path that spells each peptide:
 
 ```
-recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -v 3 --max_ptms 3 -c 30 -l 500 -u 5000]
+recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -l 500 -u 5000] [-v 3 --max_ptms 3 -c 30]
 ```
 
 | Column | Content |
@@ -84,7 +85,7 @@ recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -v 3 --max_ptms 3 
 | `MSSCLVG`, `VARS` | missed cleavages and variant count, counted like the run |
 | `PTMS` | variable modifications (`VARMOD` qualifiers, protgraph `-vm`), counted like the run |
 | `MASS` | Da |
-| `EMITTED` | whether the run emits this path; needs the run's `-q` and limits, empty without `-q` |
+| `EMITTED` | whether the run emits this path, from the run's limits and queries in `run_params.txt` (flags override them); empty for older runs without that file unless `-q` is given |
 | `QUALIFIERS` | non-empty qualifiers of the path's edges, `|`-separated |
 
 A peptide can come from several paths (e.g. with and without a modification, or from the

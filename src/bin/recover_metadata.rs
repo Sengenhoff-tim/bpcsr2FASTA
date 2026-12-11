@@ -10,8 +10,10 @@
 //! - `MSSCLVG`, `VARS`: missed cleavages and variant count, as the run counts them
 //! - `PTMS`: variable modifications (`VARMOD` qualifiers, protgraph `-vm`)
 //! - `MASS`: Da
-//! - `EMITTED`: whether the run would emit this path (within `--max_vars`, `--max_ptms`
-//!   and `--max_missed_cleavages`, mass in a query); empty without `--queries`
+//! - `EMITTED`: whether the run would emit this path (within its `--max_vars`, `--max_ptms`
+//!   and `--max_missed_cleavages`, mass in a query). The run's limits and merged queries
+//!   come from its `run_params.txt`; the flags below override them. Empty for older runs
+//!   without that file unless `--queries` is given.
 //! - `QUALIFIERS`: the path's non-empty edge qualifiers, `|`-separated, in path order
 
 use std::{
@@ -25,6 +27,7 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 
 use bpcsr_to_fasta::{
+    deduplicate_output::RunRecord,
     parameters::io::read_query_csv::read_query_csv,
     process_graphs::utilities::{Interval, IntervalVecExt, WEIGHT_FACTOR},
     recover::{Limits, recover},
@@ -49,27 +52,27 @@ struct Args {
     #[arg(short = 'g', long = "graphs", value_name = "PATH")]
     graphs: Option<PathBuf>,
 
-    /// The run's query CSV, to mark the paths the run emits (EMITTED)
+    /// Query CSV for EMITTED, instead of the run's merged queries (run_params.txt)
     #[arg(short = 'q', long = "queries", value_name = "PATH")]
     queries: Option<PathBuf>,
 
-    /// The run's --max_vars (for EMITTED)
-    #[arg(short = 'v', long = "max_vars", default_value_t = 3)]
-    max_vars: u32,
+    /// --max_vars for EMITTED (default: the run's, else 3)
+    #[arg(short = 'v', long = "max_vars")]
+    max_vars: Option<u32>,
 
-    /// The run's --max_ptms (for EMITTED)
-    #[arg(long = "max_ptms", default_value_t = 3)]
-    max_ptms: u32,
+    /// --max_ptms for EMITTED (default: the run's, else 3)
+    #[arg(long = "max_ptms")]
+    max_ptms: Option<u32>,
 
-    /// The run's --max_missed_cleavages (for EMITTED)
-    #[arg(short = 'c', long = "max_missed_cleavages", default_value_t = 3)]
-    max_missed_cleavages: u32,
+    /// --max_missed_cleavages for EMITTED (default: the run's, else 3)
+    #[arg(short = 'c', long = "max_missed_cleavages")]
+    max_missed_cleavages: Option<u32>,
 
-    /// The run's --lower_bound in Da (for EMITTED)
+    /// --lower_bound in Da for the --queries CSV
     #[arg(short = 'l', long = "lower_bound", default_value_t = 100)]
     lower_bound: i64,
 
-    /// The run's --upper_bound in Da (for EMITTED)
+    /// --upper_bound in Da for the --queries CSV
     #[arg(short = 'u', long = "upper_bound", default_value_t = 10000)]
     upper_bound: i64,
 
@@ -93,15 +96,22 @@ fn main() -> Result<()> {
         bail!("no peptide ids given (--ids or --ids_file)");
     }
 
-    let intervals: Option<Box<[Interval]>> = args
-        .queries
-        .as_ref()
-        .map(|q| read_query_csv(q, args.lower_bound, args.upper_bound)?.merge_and_sort())
-        .transpose()?;
+    let record = RunRecord::read(&args.outdir)?;
+    let intervals: Option<Box<[Interval]>> = match (&args.queries, &record) {
+        (Some(q), _) => {
+            Some(read_query_csv(q, args.lower_bound, args.upper_bound)?.merge_and_sort()?)
+        }
+        (None, Some(r)) => Some(r.intervals.clone().into_boxed_slice()),
+        (None, None) => None,
+    };
+    // a flag, else the run's value, else the run default
+    let limit = |flag: Option<u32>, of_run: fn(&RunRecord) -> u32| {
+        flag.or(record.as_ref().map(of_run)).unwrap_or(3)
+    };
     let limits = intervals.as_deref().map(|intervals| Limits {
-        max_vars: args.max_vars,
-        max_ptms: args.max_ptms,
-        max_missed_cleavages: args.max_missed_cleavages,
+        max_vars: limit(args.max_vars, |r| r.max_vars),
+        max_ptms: limit(args.max_ptms, |r| r.max_ptms),
+        max_missed_cleavages: limit(args.max_missed_cleavages, |r| r.max_missed_cleavages),
         intervals,
     });
 
