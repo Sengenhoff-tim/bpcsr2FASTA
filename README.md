@@ -8,7 +8,7 @@ This tool processes protein graphs against mass range queries to identify matchi
 
 | Argument | Short | Long | Description |
 |----------|-------|------|-------------|
-| Graph file | `-g` | `--graphs` | Path to ProtGraph `.bpcsr` protein graph file |
+| Graph file | `-g` | `--graphs` | Path to ProtGraph `.bpcsr` protein graph file, plain or gzipped (detected by content, any name) |
 | Query file | `-q` | `--queries` | CSV file with mass ranges (format: `lower,upper` in Da, one per line) |
 | Output directory | `-o` | `--outdir` | Directory for results |
 
@@ -60,7 +60,7 @@ Queue depths and buffer sizes are derived from `--avail_processors` and `--avail
 | `peptides.fasta` | `>pg|{start}:{count - 1}` and the sequence, 60 residues per line |
 | `metadata.bin` | first byte: id width, always 4; then the accession ids of all peptides in fasta order, u32 little endian each. Peptide ids `start .. start + count` belong to the header |
 | `accessions.csv` | `id,accession` |
-| `graphs.idx` | byte offset of every graph in the input `.bpcsr` (plus its path and size), for `recover_metadata`; never compressed |
+| `graphs.idx` | byte offset of every graph in the input `.bpcsr` (plus its path and size), for `recover_metadata`; never compressed. With gzipped input the offsets count decompressed bytes, and recovery decompresses the file up to the last graph it needs |
 | `run_params.txt` | the run's `max_vars`, `max_ptms`, `max_missed_cleavages` and merged query intervals (1e-9 Da), so `recover_metadata` can tell which paths the run emitted; never compressed |
 
 With `-z`, the first three are gzip compressed. `peptides.fasta.gz` and `metadata.bin.gz` are

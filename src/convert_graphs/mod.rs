@@ -5,7 +5,7 @@ pub(crate) mod binary_read;
 mod bpcsr_file;
 pub(crate) mod bpcsr_reader;
 mod bpcsr_sections;
-mod counting_reader;
+pub(crate) mod counting_reader;
 
 pub use accession_table::AccessionTable;
-pub use bpcsr_file::{BpcsrFile, open_graphs};
+pub use bpcsr_file::{BpcsrFile, is_gzip, open_bpcsr, open_graphs};

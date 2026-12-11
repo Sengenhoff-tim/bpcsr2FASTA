@@ -5,7 +5,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
-    io::Read,
+    io::{Read, Write},
     path::Path,
 };
 
@@ -412,8 +412,9 @@ fn recovery_explains_every_output_peptide() {
         let case = multi_pass_case(seed);
         let zip = seed % 2 == 0;
         let dir = tempdir().unwrap();
+        // gzipped input for half the seeds: recovery reads it forward only
         let input = dir.path().join("database.bpcsr");
-        fs::write(&input, write_bpcsr(&case.graphs)).unwrap();
+        write_input(&input, &case.graphs, seed % 4 < 2);
         let outdir = dir.path().join("out");
         let mut p = params(&outdir, zip, 2, 64 << 20, 8);
         p.passes = 1 + seed as usize % 3;
@@ -481,6 +482,49 @@ fn recovery_explains_every_output_peptide() {
         assert!(by_seq.is_empty());
     }
     assert!(checked > 50, "too few peptides checked ({checked})");
+}
+
+/// Writes the graphs as a `.bpcsr`, gzipped if `gzip` (in two members, as `cat`ing
+/// gzipped parts would).
+fn write_input(path: &Path, graphs: &[TestGraph], gzip: bool) {
+    let bytes = write_bpcsr(graphs);
+    if !gzip {
+        fs::write(path, bytes).unwrap();
+        return;
+    }
+    let mut out = Vec::new();
+    let half = bytes.len() / 2;
+    for part in [&bytes[..half], &bytes[half..]] {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(part).unwrap();
+        out.extend(gz.finish().unwrap());
+    }
+    fs::write(path, out).unwrap();
+}
+
+/// A gzipped input gives the same output as the plain one, in one and several passes.
+#[test]
+fn gzipped_input_matches_plain_input() {
+    for seed in 320..324 {
+        let case = multi_pass_case(seed);
+        let dir = tempdir().unwrap();
+        let mut outputs = Vec::new();
+        for gzip in [false, true] {
+            let input = dir.path().join(format!("database{gzip}.bpcsr"));
+            write_input(&input, &case.graphs, gzip);
+            let outdir = dir.path().join(format!("out{gzip}"));
+            let mut p = params(&outdir, false, 2, 64 << 20, 8);
+            p.passes = 1 + seed as usize % 3;
+            run(&p, &case.intervals, open_graphs(&input).unwrap()).unwrap();
+            outputs.push(read_output(&outdir, false));
+        }
+        assert_eq!(outputs[0], outputs[1], "seed {seed}");
+        assert_eq!(
+            outputs[0],
+            expected(&case.graphs, &case.intervals),
+            "seed {seed}"
+        );
+    }
 }
 
 /// The index refers to the input by path and size: a moved input can be given instead, a

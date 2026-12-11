@@ -4,11 +4,13 @@
 
 use std::{
     fs::File,
+    io::{BufReader, Read},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 
 use anyhow::{Context, Result};
+use flate2::read::MultiGzDecoder;
 use tracing::info;
 
 use super::bpcsr_reader::BpcsrGraphs;
@@ -20,10 +22,41 @@ use crate::{
     shared::{GraphIndex, GraphLocation, ReadAhead},
 };
 
-/// Opens the graphs of the `.bpcsr` at `input` for traversal.
+/// Opens the graphs of the `.bpcsr` at `input` (plain or gzipped) for traversal.
 pub fn open_graphs(input: &Path) -> Result<Arc<dyn GraphSource>> {
-    info!("INPUT {}", input.display());
+    let gzip = is_gzip(input)?;
+    info!(
+        "INPUT {}{}",
+        input.display(),
+        if gzip { " (gzip)" } else { "" }
+    );
     Ok(Arc::new(BpcsrFile::open(input)?))
+}
+
+/// First bytes of a gzip member.
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// Whether the file at `path` is gzip compressed, by its first bytes. A plain `.bpcsr`
+/// starts with the first graph's accession count (u32 big endian); starting with the gzip
+/// magic would mean more than 500 million accessions.
+pub fn is_gzip(path: &Path) -> Result<bool> {
+    let mut start = Vec::with_capacity(GZIP_MAGIC.len());
+    File::open(path)
+        .with_context(|| format!("opening {}", path.display()))?
+        .take(GZIP_MAGIC.len() as u64)
+        .read_to_end(&mut start)?;
+    Ok(start == GZIP_MAGIC)
+}
+
+/// The bytes of the `.bpcsr` at `path`, decompressed if it is gzipped (also concatenated
+/// members, as `pigz` and `bgzip` write them). Offsets in `graphs.idx` count these bytes.
+pub fn open_bpcsr(path: &Path) -> Result<Box<dyn Read + Send>> {
+    let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    Ok(if is_gzip(path)? {
+        Box::new(MultiGzDecoder::new(BufReader::new(file)))
+    } else {
+        Box::new(file)
+    })
 }
 
 #[derive(Debug)]
@@ -52,10 +85,9 @@ impl GraphSource for BpcsrFile {
     }
 
     fn graphs(&self) -> Result<Box<dyn GraphStream + '_>> {
-        let file =
-            File::open(&self.path).with_context(|| format!("opening {}", self.path.display()))?;
+        // a gzipped input is decompressed on the read-ahead thread, off the parser
         Ok(Box::new(BpcsrStream {
-            graphs: BpcsrGraphs::new(ReadAhead::new(file)?),
+            graphs: BpcsrGraphs::new(ReadAhead::new(open_bpcsr(&self.path)?)?),
             accessions: &self.accessions,
             locations: &self.locations,
         }))

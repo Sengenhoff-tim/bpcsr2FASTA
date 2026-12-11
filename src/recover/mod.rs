@@ -4,19 +4,19 @@
 //! peptides are read and searched again for the paths that spell them.
 
 pub mod full_graph;
+mod graph_reader;
 pub mod output_files;
 pub mod paths;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fs::File,
-    io::{BufReader, Seek, SeekFrom},
     path::Path,
 };
 
 use anyhow::{Context, Result, ensure};
 
 pub use full_graph::{FullGraph, read_full_graph};
+use graph_reader::GraphReader;
 pub use output_files::{Peptide, RunOutput};
 pub use paths::{Construction, Limits, describe, find_paths};
 
@@ -66,11 +66,12 @@ pub fn recover(outdir: &Path, ids: &BTreeSet<u64>, graphs: Option<&Path>) -> Res
         }
     }
 
-    let mut file = File::open(source).with_context(|| format!("opening {}", source.display()))?;
+    // offsets ascend (BTreeMap), so a gzipped input is read forward only
+    let mut reader = GraphReader::open(source)?;
     let mut found: Vec<Vec<Construction>> = vec![Vec::new(); peptides.len()];
     for (offset, users) in work {
-        file.seek(SeekFrom::Start(offset))?;
-        let g = read_full_graph(&mut BufReader::new(&mut file))
+        let g = reader
+            .graph_at(offset)
             .with_context(|| format!("reading the graph at byte {offset}"))?;
         for (i, acc) in users {
             let name = names.get(acc as usize).map(String::as_str);
