@@ -27,4 +27,4 @@ pub mod traversal;
 pub use run::run;
 
 #[cfg(test)]
-mod tests;
+mod test_common;

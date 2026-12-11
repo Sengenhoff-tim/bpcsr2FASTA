@@ -9,3 +9,6 @@ pub use paths::{Construction, Limits};
 pub(crate) use paths::{describe, find_paths};
 pub use recovery::{Recovered, Recovery, recover};
 pub(crate) use run_output::RunOutput;
+
+#[cfg(test)]
+mod tests;

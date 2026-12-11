@@ -11,3 +11,6 @@ pub(crate) use accession::{dedup_accs, encode_acc};
 pub(crate) use interval::split_intervals;
 pub use interval::{Interval, IntervalVecExt, WEIGHT_FACTOR};
 pub(crate) use residues::{encode_residue, pack_codes_into, unpack_into};
+
+#[cfg(test)]
+mod tests;

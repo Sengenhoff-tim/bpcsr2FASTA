@@ -8,3 +8,6 @@ pub use dedup_table::DedupTable;
 pub use table_config::TableConfig;
 pub use table_entry::{AccBytes, Entry, SeqBytes};
 pub use table_stats::TableStats;
+
+#[cfg(test)]
+mod tests;

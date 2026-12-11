@@ -9,7 +9,5 @@ mod stages;
 mod threads;
 
 pub(crate) use pass::Traversal;
-#[cfg(test)]
-pub(crate) use plan::MemRecord;
 pub use plan::ProcessParams;
 pub(crate) use plan::{MemBuffer, PassReport, TraversalJob};

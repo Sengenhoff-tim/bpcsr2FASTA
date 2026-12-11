@@ -8,3 +8,6 @@ pub use cli::{Cli, LogLevel};
 pub use queries::read_query_csv;
 pub use run_params::{EndOfTraversal, RunParams};
 pub use run_report::RunReport;
+
+#[cfg(test)]
+mod tests;

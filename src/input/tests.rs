@@ -5,7 +5,7 @@ use std::{fs, io::Cursor};
 use rand::{SeedableRng, rngs::StdRng};
 use tempfile::tempdir;
 
-use super::fixture::{ptm_count, random_graph, write_bpcsr};
+use crate::test_common::fixture::{ptm_count, random_graph, write_bpcsr};
 use crate::{
     graph::ProteinGraph,
     input::{AccessionTable, BpcsrFile, open_graphs, read_single_graph},
@@ -111,7 +111,7 @@ fn reader_rejects_bad_input() {
 }
 
 /// Graphs with repeated accessions, so interning order matters.
-fn shared_accession_graphs(seed: u64) -> Vec<super::fixture::TestGraph> {
+fn shared_accession_graphs(seed: u64) -> Vec<crate::test_common::fixture::TestGraph> {
     let mut rng = StdRng::seed_from_u64(seed);
     (0..8)
         .map(|i| {

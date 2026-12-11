@@ -16,3 +16,6 @@ pub use params::ProcessParams;
 pub use report::PassReport;
 pub use routing::route;
 pub(crate) use sizing::Sizing;
+
+#[cfg(test)]
+mod tests;

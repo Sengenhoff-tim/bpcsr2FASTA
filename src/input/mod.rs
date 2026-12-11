@@ -17,3 +17,6 @@ pub(crate) use names::AccessionTable;
 pub use source::{BpcsrFile, BpcsrStream, open_graphs};
 pub(crate) use source::{is_gzip, open_bpcsr};
 pub(crate) use threads::ReadAhead;
+
+#[cfg(test)]
+mod tests;

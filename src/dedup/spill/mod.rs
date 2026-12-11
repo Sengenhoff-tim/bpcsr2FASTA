@@ -7,3 +7,6 @@ mod spiller;
 pub use records::DiskRecord;
 pub use records::{DiskBuffer, write_record};
 pub use spiller::Spiller;
+
+#[cfg(test)]
+mod tests;

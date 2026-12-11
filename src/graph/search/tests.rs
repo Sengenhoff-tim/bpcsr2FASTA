@@ -4,7 +4,7 @@ use std::{io::Cursor, path::PathBuf};
 
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
-use super::fixture::{
+use crate::test_common::fixture::{
     PDB_SENTINEL, TestGraph, parse_bpcsr, random_graph, reference_peptides, write_bpcsr,
 };
 use crate::{
@@ -348,4 +348,23 @@ fn residue_less_nodes_are_passed_like_any_node() {
         arena_peptides(&g, &ctx_ptms(all, 0, 1, 0)),
         ["PE", "PE", "PE"]
     );
+}
+
+/// Rebuilding a path's sequence from its nodes: the reference for the codes the traversal
+/// keeps incrementally.
+impl ProteinGraph {
+    /// Packed sequence of the path, excluding root and terminal. The reference for the
+    /// codes the traversal keeps incrementally.
+    pub fn build_sequence(&self, trace: &[PathState], sequence_buffer: &mut Vec<u8>) {
+        if trace.len() < 2 {
+            sequence_buffer.clear();
+            return;
+        }
+        pack_codes_into(
+            sequence_buffer,
+            trace[1..trace.len() - 1]
+                .iter()
+                .flat_map(|state| self.node(state.node).seq()),
+        );
+    }
 }

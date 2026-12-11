@@ -1,6 +1,6 @@
-//! Partitioning of the query intervals into passes.
+//! Partitioning of the query intervals into passes; accession ids.
 
-use crate::model::{Interval, split_intervals};
+use crate::model::{ACC_BYTES, Interval, decode_accs, dedup_accs, encode_acc, split_intervals};
 
 fn iv(lower: i64, upper: i64) -> Interval {
     Interval { lower, upper }
@@ -73,4 +73,23 @@ fn edge_cases() {
     assert_eq!(split_intervals(&ivs, 1).len(), 1);
     assert_eq!(split_intervals(&ivs, 0).len(), 1);
     assert_eq!(split_intervals(&ivs, 10).len(), 2);
+}
+
+#[test]
+fn accession_ids_roundtrip() {
+    let ids = [0, 1, 1 << 24, u32::MAX];
+    let bytes: Vec<u8> = ids.iter().flat_map(|&id| encode_acc(id)).collect();
+    assert_eq!(bytes.len(), ids.len() * ACC_BYTES);
+    assert_eq!(decode_accs(&bytes).collect::<Vec<_>>(), ids);
+}
+
+#[test]
+fn accession_lists_are_deduplicated() {
+    let ids = [200u32, 2, 200, 1 << 20, 2, 0];
+    let mut bytes: Vec<u8> = ids.iter().flat_map(|&id| encode_acc(id)).collect();
+    dedup_accs(&mut bytes);
+    assert_eq!(
+        decode_accs(&bytes).collect::<Vec<_>>(),
+        [0, 2, 200, 1 << 20]
+    );
 }

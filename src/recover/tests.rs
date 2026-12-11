@@ -4,7 +4,7 @@ use std::io::{Cursor, Seek, SeekFrom};
 
 use rand::{SeedableRng, rngs::StdRng};
 
-use super::fixture::{random_graph, write_bpcsr};
+use crate::test_common::fixture::{random_graph, write_bpcsr};
 use crate::{
     input::{BpcsrGraphs, FullGraph, NO_POSITION, read_full_graph},
     recover::{describe, find_paths},
