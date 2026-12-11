@@ -144,8 +144,8 @@ bpcsr_to_fasta \
 
 One directory per pipeline stage. Each `mod.rs` holds only docs, `mod` lines and
 re-exports, and names the stage's orchestrator, the file that shows its flow top-down.
-Business logic sits in subdirectories and is single-threaded; thread bodies sit in a
-`threads/` subdirectory. Unit tests are in a `tests.rs` per directory.
+Business logic sits in subdirectories and is single-threaded; thread bodies are files
+next to the orchestrator that spawns them. Unit tests are in a `tests.rs` per directory.
 
 | Directory | Orchestrator | Contents |
 |---|---|---|
@@ -153,10 +153,10 @@ Business logic sits in subdirectories and is single-threaded; thread bodies sit 
 | `config/` | `load.rs` | CLI, queries, run parameters; `tuning.rs`: internal tunables with their reasons |
 | `model/` | – | domain types: mass intervals, residue codes, accession ids |
 | `support/` | – | logging, thread spawning |
-| `input/` | `source.rs` | the `.bpcsr`: `format/` parsing, `names/` accessions, `threads/` read-ahead |
+| `input/` | `source.rs` | the `.bpcsr`: `format/` parsing, `names/` accessions, `read_ahead.rs` thread |
 | `graph/` | `protein_graph.rs` | one graph: `layout/` arena, `search/` depth-first search |
-| `traversal/` | `pass.rs` | one pass: `plan/` sizing, jobs, routing; `threads/` reader, workers, writers |
+| `traversal/` | `pass.rs` | one pass: `plan/` sizing, jobs, routing; `reader.rs`, `worker.rs`, `writer.rs` threads |
 | `dedup/` | `partition.rs` | one writer's partition: `table/` dedup table, `spill/` shard files |
-| `merge/` | `shards.rs` | dedup of the spilled shards at the end |
-| `output/` | `sink.rs` | output files: `format/` names, formats, gzip; `threads/` file writers |
+| `merge/` | `shards.rs` | dedup of the spilled shards at the end; `shard_worker.rs` threads |
+| `output/` | `sink.rs` | output files: `format/` names, formats, gzip; `file_stream.rs` file writer threads |
 | `recover/` | `recovery.rs` | `recover_metadata`: paths that spell a peptide |

@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Result, anyhow, ensure};
 use tracing::debug;
 
-use super::threads::read_graphs;
+use super::reader::read_graphs;
 use super::{PassReport, ProcessParams, plan::Sizing, stages};
 use crate::{
     dedup::{Partition, Spiller},

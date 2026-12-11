@@ -3,7 +3,10 @@
 > of `recover.rs`/`merge.rs` (clippy `module_inception`); `stages.rs` stays next to
 > `pass.rs` as the pass's thread wiring; only the pass threads end the process on failure,
 > the output, file and shard threads still return their error on join; `ProcessPipeline`
-> is `traversal::Traversal`, `Writer` is `dedup::Partition`.
+> is `traversal::Traversal`, `Writer` is `dedup::Partition`. Later (11 Dec) the `threads/`
+> subdirectories were dropped again: a directory per one to three thread files added a
+> level without making anything clearer, so thread bodies now sit next to their
+> orchestrator (the split of thread loops from logic stays).
 
 # Apply the open todos, then restructure by pipeline stage
 

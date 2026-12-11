@@ -12,7 +12,7 @@ use crate::{
     support::{count, join, spawn},
 };
 
-use super::threads::shard_worker;
+use super::shard_worker::shard_worker;
 
 /// Estimated memory to deduplicate all shard files under `dirs` at once.
 pub fn spill_need(dirs: &[PathBuf]) -> Result<u64> {

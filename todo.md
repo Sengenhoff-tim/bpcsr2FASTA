@@ -256,7 +256,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   Steps on production: `writeln!` headers (86% of the output thread) → `push_decimal`, drain
   102 s → 81 s; then the copy (92% `memcpy`, ~520 MB/s on one core) → parallel output, drain
   76 s, output thread 0.7 CPU-s, disk-bound. Chunk pools of the file threads removed.
-- [x] `ReadAhead` (`input/threads/read_ahead.rs`): a thread reads the input in 4 MiB blocks (4 ahead)
+- [x] `ReadAhead` (`input/read_ahead.rs`): a thread reads the input in 4 MiB blocks (4 ahead)
   while the parser works; replaces the 8 KiB `BufReader`.
   Together with the kernel read-ahead (4 MiB): reading 154 s → 86 s.
 - [x] Pass timing at `--log_level debug`: `PASS timing` (graphs read, traversal done, writers

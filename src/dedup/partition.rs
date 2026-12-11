@@ -1,5 +1,5 @@
 //! One partition of the hash space: its dedup table and spill files. No threads: the writer
-//! thread of a pass (`traversal/threads/writer.rs`) drives it.
+//! thread of a pass (`traversal/writer.rs`) drives it.
 //!
 //! Records are deduplicated in memory; entries evicted from the table go to the
 //! [`Spiller`]. At the end of a pass, entries of buckets that never evicted are
