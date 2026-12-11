@@ -13,12 +13,11 @@ use anyhow::{Context, Result};
 use flate2::read::MultiGzDecoder;
 use tracing::info;
 
-use super::BpcsrGraphs;
-use super::{AccessionNames, GraphIndex, GraphLocation, GraphSource, GraphStream, ReadAhead};
+use super::{AccessionNames, BpcsrGraphs, GraphIndex, GraphLocation, ReadAhead};
 use crate::graph::ProteinGraph;
 
 /// Opens the graphs of the `.bpcsr` at `input` (plain or gzipped) for traversal.
-pub fn open_graphs(input: &Path) -> Result<Arc<dyn GraphSource>> {
+pub fn open_graphs(input: &Path) -> Result<Arc<BpcsrFile>> {
     let gzip = is_gzip(input)?;
     info!(
         "INPUT {}{}",
@@ -54,6 +53,7 @@ pub fn open_bpcsr(path: &Path) -> Result<Box<dyn Read + Send>> {
     })
 }
 
+/// The input of a run: read from the start once per pass, plus the accession names.
 #[derive(Debug)]
 pub struct BpcsrFile {
     path: PathBuf,
@@ -72,23 +72,24 @@ impl BpcsrFile {
             locations: OnceLock::new(),
         })
     }
-}
 
-impl GraphSource for BpcsrFile {
-    fn accessions(&self) -> &AccessionNames {
+    /// Accession names indexed by the `acc_id` of the graphs, as far as read.
+    pub fn accessions(&self) -> &AccessionNames {
         &self.accessions
     }
 
-    fn graphs(&self) -> Result<Box<dyn GraphStream + '_>> {
+    /// A fresh stream over all graphs, from the first.
+    pub fn graphs(&self) -> Result<BpcsrStream<'_>> {
         // a gzipped input is decompressed on the read-ahead thread, off the parser
-        Ok(Box::new(BpcsrStream {
+        Ok(BpcsrStream {
             graphs: BpcsrGraphs::new(ReadAhead::new(open_bpcsr(&self.path)?)?),
             accessions: &self.accessions,
             locations: &self.locations,
-        }))
+        })
     }
 
-    fn graph_index(&self) -> Result<Option<GraphIndex>> {
+    /// Where each graph starts in the file, once a stream has read all graphs.
+    pub fn graph_index(&self) -> Result<Option<GraphIndex>> {
         self.locations
             .get()
             .map(|l| GraphIndex::new(&self.path, l.clone()))
@@ -96,14 +97,16 @@ impl GraphSource for BpcsrFile {
     }
 }
 
-struct BpcsrStream<'a> {
+/// One read over all graphs of a [`BpcsrFile`].
+pub struct BpcsrStream<'a> {
     graphs: BpcsrGraphs<ReadAhead>,
     accessions: &'a AccessionNames,
     locations: &'a OnceLock<Vec<GraphLocation>>,
 }
 
-impl GraphStream for BpcsrStream<'_> {
-    fn next_graph(&mut self) -> Result<Option<ProteinGraph>> {
+impl BpcsrStream<'_> {
+    /// The next graph, `None` after the last.
+    pub fn next_graph(&mut self) -> Result<Option<ProteinGraph>> {
         let graph = self.graphs.next_graph()?;
         if let Some(g) = &graph {
             // ids follow the order of first appearance, the same in every pass; a known

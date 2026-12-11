@@ -2,7 +2,7 @@
 //! set of files per pass (`tmp/p{pass}/w{writer}/shard_{s}.zst`).
 
 use std::{
-    fs::{File, create_dir_all},
+    fs::{File, OpenOptions, create_dir_all},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
 };
@@ -12,7 +12,7 @@ use zstd::stream::write::Encoder;
 
 use crate::{config::tuning::SPILL_ZSTD_LEVEL, dedup::Entry};
 
-use super::{open_writer, write_record};
+use super::write_record;
 
 /// A shard file. Records go straight into the zstd encoder, which buffers its input
 /// and compresses in blocks; the file below is buffered as well.
@@ -51,8 +51,11 @@ impl Spiller {
             create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
             let shards = (0..self.n_shards)
                 .map(|s| {
-                    let file = open_writer(&dir.join(format!("shard_{s:x}.zst")))?;
-                    Ok(Encoder::new(file, SPILL_ZSTD_LEVEL)?)
+                    let file = OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(dir.join(format!("shard_{s:x}.zst")))?;
+                    Ok(Encoder::new(BufWriter::new(file), SPILL_ZSTD_LEVEL)?)
                 })
                 .collect::<Result<Vec<_>>>()?;
             self.shards = Some(shards);

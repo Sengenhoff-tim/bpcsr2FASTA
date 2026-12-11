@@ -13,7 +13,6 @@
 use std::{
     collections::BTreeMap,
     fs::{File, create_dir_all},
-    io::Write,
     path::Path,
     sync::{
         Arc,
@@ -24,7 +23,6 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, ensure};
 use crossbeam_channel::{Receiver, Sender, bounded};
-use flate2::{Compression, write::GzEncoder};
 
 use crate::{
     config::tuning::OUTPUT_QUEUE_DEPTH,
@@ -32,7 +30,7 @@ use crate::{
     support::{join, spawn},
 };
 
-use super::{FileStream, METADATA_FILE, OutputBatch, PEPTIDES_FILE, output_path};
+use super::{FileStream, METADATA_FILE, OutputBatch, PEPTIDES_FILE, encode, output_path};
 
 /// Residues per line of `peptides.fasta`.
 pub const FASTA_LINE_LEN: usize = 60;
@@ -205,23 +203,6 @@ fn sink_loop(
         peptides: peptide_count,
         accessions: next_id,
     })
-}
-
-/// `bytes` as they go into the file: plain, or one complete gzip member at level `zip`.
-fn encode(bytes: Vec<u8>, zip: Option<u32>) -> Result<Vec<u8>> {
-    match zip {
-        Some(level) => gzip_member(&bytes, level),
-        None => Ok(bytes),
-    }
-}
-
-fn gzip_member(bytes: &[u8], level: u32) -> Result<Vec<u8>> {
-    let mut enc = GzEncoder::new(
-        Vec::with_capacity(bytes.len() / 3 + 64),
-        Compression::new(level),
-    );
-    enc.write_all(bytes)?;
-    Ok(enc.finish()?)
 }
 
 /// Two decimal digits per value 0..100.

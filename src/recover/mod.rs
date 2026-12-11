@@ -5,6 +5,7 @@ mod paths;
 mod recovery;
 mod run_output;
 
-pub use paths::{Construction, Limits, describe, find_paths};
+pub use paths::{Construction, Limits};
+pub(crate) use paths::{describe, find_paths};
 pub use recovery::{Recovered, Recovery, recover};
-pub use run_output::{Peptide, RunOutput};
+pub(crate) use run_output::RunOutput;

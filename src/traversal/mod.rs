@@ -8,5 +8,8 @@ mod plan;
 mod stages;
 mod threads;
 
-pub use pass::Traversal;
-pub use plan::{MemBuffer, MemRecord, PassReport, ProcessParams, TraversalJob};
+pub(crate) use pass::Traversal;
+#[cfg(test)]
+pub(crate) use plan::MemRecord;
+pub use plan::ProcessParams;
+pub(crate) use plan::{MemBuffer, PassReport, TraversalJob};

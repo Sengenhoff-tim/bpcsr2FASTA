@@ -13,10 +13,10 @@
 //! Shared by all: [`config`] (CLI, run parameters, tunables), [`model`] (domain types) and
 //! [`support`] (logging).
 pub mod config;
-pub mod dedup;
+mod dedup;
 pub mod graph;
 pub mod input;
-pub mod merge;
+mod merge;
 pub mod model;
 pub mod output;
 pub mod recover;

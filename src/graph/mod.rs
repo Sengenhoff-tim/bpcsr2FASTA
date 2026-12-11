@@ -5,9 +5,11 @@ mod layout;
 mod protein_graph;
 mod search;
 
-pub use layout::{
-    COUNT_CAP, Edge, MAX_NODE_EDGES, MAX_NODE_PDBS, MAX_NODE_RESIDUES, MAX_OFFSET, MAX_PTMS,
-    MAX_VARIANTS, Node, RawEdge, RawNode,
-};
-pub use protein_graph::{ProteinGraph, ROOT};
-pub use search::{PathState, TraversalContext};
+pub(crate) use layout::{Edge, Node, RawEdge, RawNode};
+pub use layout::{MAX_PTMS, MAX_VARIANTS};
+pub(crate) use protein_graph::{ProteinGraph, ROOT};
+pub(crate) use search::TraversalContext;
+#[cfg(test)]
+pub(crate) use layout::COUNT_CAP;
+#[cfg(test)]
+pub(crate) use search::PathState;

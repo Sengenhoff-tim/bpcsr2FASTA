@@ -4,4 +4,4 @@ mod logging;
 mod threads;
 
 pub use logging::{LoggingConfig, init_logging};
-pub use threads::{Handle, join, join_all, spawn, spawn_scoped};
+pub(crate) use threads::{Handle, join, join_all, spawn, spawn_scoped};

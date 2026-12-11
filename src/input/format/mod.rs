@@ -10,9 +10,11 @@ mod indexed_reader;
 mod qualifiers;
 mod sections;
 
-pub use bpcsr_reader::{BpcsrGraphs, read_single_graph};
+pub use bpcsr_reader::BpcsrGraphs;
+#[cfg(test)]
+pub use bpcsr_reader::read_single_graph;
 pub use counting_reader::CountingReader;
 pub use full_graph::{FullGraph, NO_POSITION, read_full_graph};
 pub use graph_index::{GRAPH_INDEX_FILE, GraphIndex, GraphLocation};
 pub use indexed_reader::GraphReader;
-pub use qualifiers::{VARMOD, count_varmods, first_location};
+pub use qualifiers::{count_varmods, first_location};

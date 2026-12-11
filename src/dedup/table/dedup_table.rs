@@ -39,6 +39,7 @@ impl DedupTable {
         }
     }
 
+    #[cfg(test)]
     pub fn config(&self) -> TableConfig {
         self.cfg
     }
@@ -47,6 +48,7 @@ impl DedupTable {
         self.stats
     }
 
+    #[cfg(test)]
     pub fn heap_bytes(&self) -> usize {
         self.heap
     }

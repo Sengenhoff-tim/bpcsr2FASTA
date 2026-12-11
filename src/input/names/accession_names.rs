@@ -1,30 +1,11 @@
-//! Where the reader gets its graphs from (a `.bpcsr` file, converted on the fly).
+//! Accession names by id, learned while the graphs are read.
 
 use std::sync::{RwLock, RwLockReadGuard};
 
 use anyhow::{Result, ensure};
 
-use super::GraphIndex;
-use crate::graph::ProteinGraph;
-
-/// Graphs that can be read from the start once per pass, plus their accession names.
-pub trait GraphSource: Send + Sync {
-    /// Accession names indexed by the `acc_id` of the graphs.
-    fn accessions(&self) -> &AccessionNames;
-    /// A fresh stream over all graphs, from the first.
-    fn graphs(&self) -> Result<Box<dyn GraphStream + '_>>;
-    /// Where each graph starts in the source, once a stream has read all graphs.
-    fn graph_index(&self) -> Result<Option<GraphIndex>>;
-}
-
-/// One read over all graphs of a [`GraphSource`].
-pub trait GraphStream {
-    /// The next graph, `None` after the last.
-    fn next_graph(&mut self) -> Result<Option<ProteinGraph>>;
-}
-
-/// Accession names by id, ids in order of first appearance. A source either knows all
-/// names up front, or learns them while the graphs are read.
+/// Accession names by id, ids in order of first appearance. Either all names are known up
+/// front, or they are learned while the graphs are read.
 #[derive(Debug, Default)]
 pub struct AccessionNames {
     /// names of ids `0..len`; the reader appends and reads for its log

@@ -51,6 +51,7 @@ impl MemBuffer {
         self.seqs.len() + self.recs.len() * size_of::<RecRef>()
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.recs.len()
     }

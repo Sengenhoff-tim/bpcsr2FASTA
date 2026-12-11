@@ -6,13 +6,13 @@ use tracing::{debug, info};
 
 use crate::{
     config::tuning::{PROGRESS_INTERVAL, ROOT_EDGES_PER_JOB},
-    input::GraphSource,
+    input::BpcsrFile,
     traversal::TraversalJob,
 };
 
 /// Reads all graphs of `source` from the start, splits each into jobs of root edges and
 /// sends them to the workers. Returns the number of graphs read.
-pub fn read_graphs(source: &dyn GraphSource, tx_jobs: Sender<TraversalJob>) -> Result<usize> {
+pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<usize> {
     let mut graphs = source.graphs()?;
     let mut n = 0usize;
     // the failing graph's own accession may not be readable, so name the previous one

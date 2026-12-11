@@ -5,5 +5,7 @@ mod spill;
 mod table;
 
 pub use partition::{Partition, PartitionReport};
-pub use spill::{DiskBuffer, DiskRecord, Spiller, open_writer, write_record};
-pub use table::{AccBytes, DedupTable, Entry, SeqBytes, TableConfig, TableStats};
+#[cfg(test)]
+pub(crate) use spill::DiskRecord;
+pub use spill::{DiskBuffer, Spiller};
+pub use table::{DedupTable, Entry, TableConfig, TableStats};

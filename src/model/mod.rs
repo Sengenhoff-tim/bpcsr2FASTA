@@ -6,6 +6,8 @@ mod accession;
 mod interval;
 mod residues;
 
-pub use accession::{ACC_BYTES, decode_accs, dedup_accs, encode_acc};
-pub use interval::{Interval, IntervalVecExt, WEIGHT_FACTOR, split_intervals};
-pub use residues::{encode_residue, pack_codes_into, unpack_into};
+pub use accession::{ACC_BYTES, decode_accs};
+pub(crate) use accession::{dedup_accs, encode_acc};
+pub(crate) use interval::split_intervals;
+pub use interval::{Interval, IntervalVecExt, WEIGHT_FACTOR};
+pub(crate) use residues::{encode_residue, pack_codes_into, unpack_into};

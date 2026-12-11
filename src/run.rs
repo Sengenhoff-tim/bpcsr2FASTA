@@ -5,7 +5,7 @@ use tracing::{debug, info, warn};
 
 use crate::{
     config::{RunParams, RunReport},
-    input::{GRAPH_INDEX_FILE, GraphSource},
+    input::{BpcsrFile, GRAPH_INDEX_FILE},
     merge::{dedup_spilled, spill_need},
     model::{Interval, split_intervals},
     output::{OutputSink, RunRecord, write_accessions},
@@ -21,7 +21,7 @@ use crate::{
 pub fn run(
     params: &RunParams,
     intervals: &[Interval],
-    graphs: Arc<dyn GraphSource>,
+    graphs: Arc<BpcsrFile>,
 ) -> Result<RunReport> {
     let tmp = params.outdir.join("tmp");
     remove_dir_if_exists(&tmp)?;

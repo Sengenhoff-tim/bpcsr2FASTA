@@ -8,7 +8,9 @@ mod report;
 mod routing;
 mod sizing;
 
-pub use batch::{MemBuffer, MemRecord};
+pub use batch::MemBuffer;
+#[cfg(test)]
+pub use batch::MemRecord;
 pub use job::TraversalJob;
 pub use params::ProcessParams;
 pub use report::PassReport;

@@ -6,23 +6,22 @@
 //!   `start..start + count` of its header.
 //! - `accessions.csv`: `id,accession`
 //! - `graphs.idx`: byte offset of every graph in the input `.bpcsr` (see
-//!   `shared::graph_index`), never compressed
+//!   `input/format/graph_index.rs`), never compressed
 //!
 //! With `zip`, every file is gzip compressed (`.gz` appended). `peptides.fasta.gz` and
-//! `metadata.bin.gz` consist of one gzip member per output batch (see `output_sink`);
+//! `metadata.bin.gz` consist of one gzip member per output batch (see `gzip.rs`);
 //! gzip readers that stop after the first member (Python's `gzip` reads all) would see
 //! only a part.
 
 use std::{
-    fs::{File, create_dir_all},
-    io::{BufWriter, Write},
+    fmt::Write,
+    fs::{self, create_dir_all},
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result};
-use flate2::{Compression, write::GzEncoder};
 
-use super::WriterWrapper;
+use super::encode;
 
 /// Output file names in the output directory; `.gz` is appended with `--zip`.
 pub const PEPTIDES_FILE: &str = "peptides.fasta";
@@ -43,19 +42,11 @@ pub fn output_path(outdir: &Path, name: &str, zip: bool) -> PathBuf {
 pub fn write_accessions(outdir: &Path, accessions: &[String], zip: Option<u32>) -> Result<()> {
     create_dir_all(outdir)?;
     let path = output_path(outdir, ACCESSIONS_FILE, zip.is_some());
-    let file = File::create(&path).with_context(|| format!("creating {}", path.display()))?;
-    let inner = match zip {
-        Some(level) => WriterWrapper::Compressed(GzEncoder::new(file, Compression::new(level))),
-        None => WriterWrapper::Uncompressed(file),
-    };
-    let mut writer = BufWriter::new(inner);
-    writeln!(writer, "id,accession")?;
+    // small (one line per graph): formatted and compressed at once
+    let mut csv = String::from("id,accession\n");
     for (id, acc) in accessions.iter().enumerate() {
-        writeln!(writer, "{id},{acc}")?;
+        writeln!(csv, "{id},{acc}")?;
     }
-    writer.flush()?;
-    if let WriterWrapper::Compressed(enc) = writer.into_inner().map_err(|e| e.into_error())? {
-        enc.finish()?;
-    }
-    Ok(())
+    fs::write(&path, encode(csv.into_bytes(), zip)?)
+        .with_context(|| format!("writing {}", path.display()))
 }

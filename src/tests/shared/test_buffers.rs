@@ -89,7 +89,7 @@ fn disk_buffer_roundtrip() {
     assert_eq!(recs.len(), 2);
 
     // a truncated buffer reports an error instead of silently stopping
-    let bytes = buf.as_bytes()[..buf.len() - 1].to_vec();
+    let bytes = buf.as_bytes()[..buf.as_bytes().len() - 1].to_vec();
     let mut truncated = DiskBuffer::default();
     truncated.read_from(&mut &bytes[..]).unwrap();
     let results: Vec<_> = truncated.iter().collect();

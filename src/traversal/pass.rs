@@ -13,7 +13,7 @@ use super::{PassReport, ProcessParams, plan::Sizing, stages};
 use crate::{
     dedup::{Partition, Spiller},
     graph::{MAX_PTMS, MAX_VARIANTS, TraversalContext},
-    input::GraphSource,
+    input::BpcsrFile,
     model::Interval,
     output::OutputSender,
     support::join_all,
@@ -27,7 +27,7 @@ pub struct Traversal {
     max_ptms: u16,
     max_cleavages: u16,
     sizing: Sizing,
-    source: Arc<dyn GraphSource>,
+    source: Arc<BpcsrFile>,
     tx_out: OutputSender,
     partitions: Vec<Partition>,
 }
@@ -37,7 +37,7 @@ impl Traversal {
     /// its output sender.
     pub fn new(
         params: &ProcessParams,
-        source: Arc<dyn GraphSource>,
+        source: Arc<BpcsrFile>,
         tmp_dir: &Path,
         tx_out: OutputSender,
     ) -> Result<Self> {

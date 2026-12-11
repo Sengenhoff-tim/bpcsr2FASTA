@@ -42,26 +42,9 @@ pub struct DiskRecord<'a> {
 }
 
 impl DiskBuffer {
-    pub fn with_capacity(cap: usize) -> Self {
-        Self {
-            data: Vec::with_capacity(cap),
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.data.clear();
-    }
-
+    #[cfg(test)]
     pub fn as_bytes(&self) -> &[u8] {
         &self.data
-    }
-
-    pub fn len(&self) -> usize {
-        self.data.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.data.is_empty()
     }
 
     /// Clears the buffer and fills it from `reader` to EOF, reusing the allocation.
@@ -71,6 +54,7 @@ impl DiskBuffer {
     }
 
     /// Appends one record. `accs` holds whole stored ids.
+    #[cfg(test)]
     pub fn push(&mut self, seq: &[u8], accs: &[u8]) -> Result<()> {
         // on error nothing is written: the checks run before the first byte
         write_record(&mut self.data, seq, accs)
