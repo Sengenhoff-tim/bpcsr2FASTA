@@ -124,9 +124,9 @@ pub struct Cli {
     pub bucket_size: u8,
 
     /// Divide the sequences into this many passes over all graphs (by sequence hash, so
-    /// dedup stays exact). Each pass searches all queries and keeps its share, so less has
-    /// to be deduplicated at a time and less is spilled to disk; but every pass reads the
-    /// .bpcsr and repeats the search. Only worth it when disk space for spilling is short.
+    /// dedup stays exact). Each pass repeats the whole search and keeps its share, so less
+    /// is spilled to disk. Only useful for runs that spill a lot: 2-4 passes cut the
+    /// temporary disk space and can be slightly faster; more only add searches.
     #[arg(
         short = 'p',
         long = "passes",

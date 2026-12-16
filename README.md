@@ -66,6 +66,10 @@ Each sequence appears once; each accession is listed at most once per peptide. A
 | Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da), clamps the ranges as a sanity check |
 | Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da), clamps the ranges as a sanity check |
 
+A graph edge straight from a protein's start to its end (no residues in between) is a
+path too: its mass is that of the start and end nodes alone. If a range covers that mass,
+it is written as an empty peptide. This is expected; the default `-l 100` keeps it out.
+
 ### Compressed output
 
 | Argument | Short | Long | Default | Description |
@@ -147,7 +151,7 @@ from there at the end, so a run with too little memory still finishes, only slow
 |----------|-------|---------|-------------|
 | `--memory` | | required | Memory the run may use, in GiB; 80% is used for the in-memory dedup tables |
 | `--threads` | | detected | Worker threads; by default the processors this process may use (CPU affinity and cgroup quota respected) |
-| `--passes` | `-p` | 1 | Divide the sequences into this many passes over all graphs (by sequence hash, so dedup stays exact). Less is deduplicated at a time and less spilled to disk, but every pass reads the input and repeats the search: only worth it when disk space for spilling is short |
+| `--passes` | `-p` | 1 | Divide the sequences into this many passes over all graphs (by sequence hash, so dedup stays exact). Each pass repeats the whole search and keeps its share, so less is spilled to disk. Only useful for runs that spill a lot: 2–4 passes cut the temporary disk space and can be slightly faster; more only add searches |
 | `--no_keep_graphs` | | off | With `--passes` > 1 the graphs parsed in the first pass are kept in memory, so later passes don't read and parse the input again. Their memory (about the size of the decompressed input) comes out of the dedup tables' share; a warning on stderr says how much of `--memory` that is. This flag leaves it to the tables and reads the input in every pass |
 | `--bucket_size` | | 16 | Entries per bucket of the in-memory dedup tables |
 | `--max_file_handles` | | 16 per writer (2 writers per thread), fewer if 80% of RLIMIT_NOFILE (clamped 64–8192; Windows: 2048) or 2% of `--memory` (32 KiB buffer per file) is lower | Spill files open at once during traversal, over all writers. Spill files too large to merge in memory are split at the end, so more files only save that step |

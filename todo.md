@@ -150,6 +150,30 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   - Fix upstream: clone in-edge qualifiers = in-edge qualifiers + VARMOD (same as the
     out-edges, which do copy theirs). Not repairable in the reader: the original edge can't be
     matched reliably (variant nodes have no position).
+## 4. Smaller open items (16 Dec)
+
+- [ ] **Dedup table share of `--memory`: try 85% and 90%** (`TABLE_MEMORY_PERCENT`, now
+  80%). Spill memory now counts against `--memory` (32 KiB frame buffers instead of a
+  streaming zstd encoder per shard, ~970 KiB each: 8192 shards had used ~7.8 GiB on top).
+  A spilling run on A at `--memory 32` now peaks at 26.2 GiB (82%), as runs that never
+  spill do. Measure A at 85% and 90% (peak RSS, wall) before raising the default.
+- [ ] **Query file errors are not logged.** The query file is read before logging starts, so
+  a bad `-q` file (unreadable, bad numbers, inverted range) is reported on stderr with exit
+  code 1 but never reaches `exceptions.log`. Start logging first, or log the error once the
+  log exists.
+- [ ] **Queries outside the global bounds are clamped to a point.** `read_query_csv` clamps
+  each range to `-l`/`-u` (`Interval::clamp`), so a range wholly outside them (e.g. 50–60 Da
+  with `-l 100`) becomes 100–100 and still matches peptides of exactly that mass. Drop such
+  ranges instead, with a count in the log.
+- [ ] **Read the pass-split benchmark digests** (`/home/ubuntu/bench_pass_split/`, started at the
+  end of the 16 Dec session). `digests.txt`: one line per run output
+  (`peptides= ids= fingerprint= duplicate_sequences=`). Every `A_*` run must match the A
+  baseline (911,771,710 peptides, fingerprint `927e579cb202b2059fd77acf4b6fc849`,
+  0 duplicates). `B_*` runs compare to `B_p1_m100`/`B_p1`. `duplicate_sequences > 0` is
+  expected only for `*_mass*` (the removed mass split). Timings: `timings.txt` (big runs),
+  `small.txt` (`--memory 1` matrix), `keep.txt` (kept graphs), `frames.txt` (spill frames
+  vs streaming encoders).
+
 ## Done
 
 - [x] **Code layout refactor** (11 Dec, see `refactor_plan.md` and the README's "Code
