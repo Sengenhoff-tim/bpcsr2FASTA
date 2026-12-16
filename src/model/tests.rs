@@ -65,17 +65,12 @@ fn intervals_overlap_with_inclusive_bounds() {
 }
 
 #[test]
-fn clamp_validate_and_display() {
-    let mut a = iv(-5, 50);
-    a.clamp(0, 20);
-    assert_eq!(a, iv(0, 20));
-    let mut outside = iv(30, 40);
-    outside.clamp(0, 20);
-    assert_eq!(
-        outside,
-        iv(20, 20),
-        "an interval above the bounds shrinks to the bound"
-    );
+fn clip_validate_and_display() {
+    assert_eq!(iv(-5, 50).clip(0, 20), Some(iv(0, 20)));
+    assert_eq!(iv(5, 8).clip(0, 20), Some(iv(5, 8)));
+    assert_eq!(iv(20, 40).clip(0, 20), Some(iv(20, 20)), "touching a bound");
+    assert_eq!(iv(30, 40).clip(0, 20), None, "wholly above");
+    assert_eq!(iv(-9, -1).clip(0, 20), None, "wholly below");
 
     assert!(iv(3, 3).validate().is_ok());
     let err = iv(4, 3).validate().unwrap_err().to_string();

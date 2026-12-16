@@ -150,11 +150,12 @@ fn run_errors_exit_with_1_and_the_reason() {
             err.starts_with("error: ") && err.contains(reason),
             "{extra:?}: {err}"
         );
-        // the query file is read before logging starts; later errors are logged too
-        if extra[0] == "-g" {
-            let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
-            assert!(log.contains("ERROR") && log.contains(reason), "{log}");
-        }
+        // every error after the command line is parsed is logged too
+        let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+        assert!(
+            log.contains("ERROR") && log.contains(reason),
+            "{extra:?}: {log}"
+        );
     }
     assert!(!dir.path().join("out").join(PEPTIDES_FILE).exists());
 }
@@ -226,6 +227,36 @@ fn global_bounds_are_inclusive() {
         let got = read_output(&dir.path().join("out"), false);
         assert_eq!(!got.is_empty(), found, "{bound} {value}: {got:?}");
     }
+}
+
+/// A query range wholly outside the global bounds is left out with a warning, not
+/// shrunk onto the bound: with `-l 5`, a range of 1..4 Da must not find the 5 Da peptide.
+#[test]
+fn query_ranges_outside_the_global_bounds_are_left_out() {
+    let case = Case {
+        graphs: vec![chain_graph(
+            "P1",
+            &[("PEP", 2 * WEIGHT_FACTOR), ("TIDE", 3 * WEIGHT_FACTOR)],
+            &[],
+        )],
+        intervals: vec![Interval {
+            lower: WEIGHT_FACTOR,
+            upper: 4 * WEIGHT_FACTOR,
+        }],
+    };
+    let dir = setup(&case);
+    let out = bpcsr_to_fasta(dir.path(), &run_args(&["--lower_bound", "5"]));
+    let err = stderr(&out);
+    assert!(out.status.success(), "{err}");
+    assert!(
+        err.contains("1 range wholly outside the global bounds 5..10 Da, left out"),
+        "{err}"
+    );
+    assert!(
+        err.contains("no query range within the global bounds"),
+        "{err}"
+    );
+    assert!(read_output(&dir.path().join("out"), false).is_empty());
 }
 
 /// With several passes the graphs are kept after the first one, and a warning on stderr

@@ -1,12 +1,13 @@
 use std::process::ExitCode;
 
 use anyhow::Result;
+use clap::Parser;
 use mimalloc::MiMalloc;
-use tracing::info;
+use tracing::{info, warn};
 use tracing_appender::non_blocking::WorkerGuard;
 
 use bpcsr_to_fasta::{
-    config::{Config, RunParams},
+    config::{Cli, Config, RunParams},
     input::open_graphs,
     run,
     support::{count, init_logging, report_error},
@@ -35,8 +36,10 @@ fn main() -> ExitCode {
 }
 
 fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
-    let config = Config::from_args()?;
-    *log_guard = Some(init_logging(config.cli.log_level.filter())?);
+    // bad command lines end here with exit code 2, before a log file exists
+    let cli = Cli::parse();
+    *log_guard = Some(init_logging(cli.log_level.filter())?);
+    let config = Config::load(cli)?;
     let params = RunParams::from_cli(&config.cli);
     let limits = &params.traversal.limits;
     info!(
@@ -52,6 +55,18 @@ fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
             None => String::new(),
         }
     );
+
+    if config.outside_bounds > 0 {
+        warn!(
+            "QUERIES: {} wholly outside the global bounds {}..{} Da, left out",
+            count(config.outside_bounds, "range"),
+            config.cli.lower_bound,
+            config.cli.upper_bound
+        );
+    }
+    if config.intervals.is_empty() {
+        warn!("QUERIES: no query range within the global bounds; the output will be empty");
+    }
 
     let graphs = open_graphs(&config.cli.graphs)?;
 

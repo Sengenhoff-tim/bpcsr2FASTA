@@ -94,7 +94,8 @@ pub struct Cli {
     )]
     pub max_missed_cleavages: u16,
 
-    /// Global minimum peptide mass in Da.
+    /// Global minimum peptide mass in Da (inclusive). Query ranges are cut to the global
+    /// bounds; ranges wholly outside them are left out with a warning.
     #[arg(
         short = 'l',
         long = "lower_bound",
@@ -103,7 +104,7 @@ pub struct Cli {
     )]
     pub lower_bound: i64,
 
-    /// Global maximum peptide mass in Da.
+    /// Global maximum peptide mass in Da (inclusive); see --lower_bound.
     #[arg(
         short = 'u',
         long = "upper_bound",

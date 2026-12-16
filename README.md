@@ -63,8 +63,8 @@ Each sequence appears once; each accession is listed at most once per peptide. A
 | Max variants | `-v` | `--max_variants` | 3 | Maximum sequence variants per peptide (protgraph `VC`), at most 254 |
 | Max variable modifications | | `--max_ptms` | 3 | Maximum variable modifications per peptide, at most 254: `VARMOD` qualifiers of graphs built with protgraph `-vm` (an `OR` counts its smallest alternative). Set it to the search engine's maximum. protgraph builds the modifications into the graph, so the reader adds none itself |
 | Max missed cleavages | `-c` | `--max_missed_cleavages` | 3 | Maximum cleavage misses. For full digestion, this describes maximum peptide length |
-| Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da), clamps the ranges as a sanity check |
-| Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da), clamps the ranges as a sanity check |
+| Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da, inclusive). Ranges are cut to the global bounds; a range wholly outside them is left out with a warning |
+| Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da, inclusive), see the lower bound |
 
 A graph edge straight from a protein's start to its end (no residues in between) is a
 path too: its mass is that of the start and end nodes alone. If a range covers that mass,
@@ -84,7 +84,7 @@ output batch; `gunzip`, `zcat` and multi-member decoders (Python's `gzip`, Rust'
 
 ### Example
 
-5 variants per peptide, 2 missed cleavages, masses clamped to 500–5000 Da, compressed
+5 variants per peptide, 2 missed cleavages, masses limited to 500–5000 Da, compressed
 output:
 
 ```
@@ -192,6 +192,8 @@ fixed shares and sizes behind them, with the reason for each value, are in
 A failure ends the run with exit code 1 and one line on stderr (and in the log) that names
 what failed, from the outside in, e.g.
 `error: reading graph 1 of in.bpcsr: accession P29033: reading pdbs: unexpected end of file (truncated input?)`.
+A command line that can't be parsed (unknown flag, value out of range) ends with exit code 2
+before the log is created.
 
 ## Code layout
 

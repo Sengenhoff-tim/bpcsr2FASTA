@@ -168,14 +168,16 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   so the spill barely shrinks (−0.4% at 90%) and the time does not improve (+3–7 s, within
   the noise). A larger share only helps runs that nearly fit in memory, at the cost of
   headroom on every run.
-- [ ] **Query file errors are not logged.** The query file is read before logging starts, so
-  a bad `-q` file (unreadable, bad numbers, inverted range) is reported on stderr with exit
-  code 1 but never reaches `exceptions.log`. Start logging first, or log the error once the
-  log exists.
-- [ ] **Queries outside the global bounds are clamped to a point.** `read_query_csv` clamps
-  each range to `-l`/`-u` (`Interval::clamp`), so a range wholly outside them (e.g. 50–60 Da
-  with `-l 100`) becomes 100–100 and still matches peptides of exactly that mass. Drop such
-  ranges instead, with a count in the log.
+- [x] **Query file errors are logged** (16 Dec): `main` parses the command line, starts
+  logging, then reads the query file (`Config::load`), so a bad `-q` file (missing,
+  unparsable, inverted range) is in `exceptions.log` too. Only a command line clap refuses
+  (exit code 2) ends before the log exists.
+- [x] **Query ranges wholly outside the global bounds are left out** (16 Dec), not shrunk
+  onto the bound (50–60 Da with `-l 100` used to become 100–100 and match peptides of
+  exactly 100 Da). Ranges reaching beyond a bound are cut to it, as before; ranges touching
+  it keep that point (the bounds are inclusive); inverted ranges are still an error. The
+  run warns with the number left out, and once more if none is left; `recover_metadata -q`
+  warns on stderr.
 - [ ] **Read the pass-split benchmark digests** (`/home/ubuntu/bench_pass_split/`, started at the
   end of the 16 Dec session). `digests.txt`: one line per run output
   (`peptides= ids= fingerprint= duplicate_sequences=`). Every `A_*` run must match the A

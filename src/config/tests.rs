@@ -118,7 +118,9 @@ fn test_read_query_csv_random_intervals() {
     let result = read_query_csv(&path, LOWER_BOUND, UPPER_BOUND);
     assert!(result.is_ok(), "read_query_csv failed: {:?}", result.err());
 
-    let intervals = result.unwrap();
+    let queries = result.unwrap();
+    assert_eq!(queries.outside, 0);
+    let intervals = queries.intervals;
     assert_eq!(intervals.len(), N);
 
     let scaled_lower_bound = LOWER_BOUND * WEIGHT_FACTOR;
@@ -137,22 +139,42 @@ fn test_read_query_csv_random_intervals() {
 }
 
 #[test]
-fn test_read_query_csv_clamps_out_of_range_values() {
+fn ranges_are_cut_to_the_global_bounds_and_left_out_wholly_beyond_them() {
     let mut file = NamedTempFile::new().expect("failed to create temp file");
+    // bounds 10..=10000 Da
     writeln!(file, "lower,upper").unwrap();
-    // Below lower bound and above upper bound, to exercise clamp()
-    writeln!(file, "1,5").unwrap();
-    writeln!(file, "9990,20000").unwrap();
+    writeln!(file, "1,5").unwrap(); // below: left out
+    writeln!(file, "5,20").unwrap(); // reaches in: cut to 10..20
+    writeln!(file, "1,10").unwrap(); // touches the lower bound: the point 10
+    writeln!(file, "9990,20000").unwrap(); // reaches out: cut to 9990..10000
+    writeln!(file, "10000.5,20000").unwrap(); // above: left out
     file.flush().unwrap();
 
-    let path = file.path().to_path_buf();
-    let intervals = read_query_csv(&path, LOWER_BOUND, UPPER_BOUND).unwrap();
+    let queries = read_query_csv(file.path(), LOWER_BOUND, UPPER_BOUND).unwrap();
+    let da = |x: i64| x * WEIGHT_FACTOR;
+    let got: Vec<_> = queries
+        .intervals
+        .iter()
+        .map(|i| (i.lower, i.upper))
+        .collect();
+    assert_eq!(
+        got,
+        [(da(10), da(20)), (da(10), da(10)), (da(9990), da(10000))]
+    );
+    assert_eq!(queries.outside, 2);
+}
 
-    let scaled_lower_bound = LOWER_BOUND * WEIGHT_FACTOR;
-    let scaled_upper_bound = UPPER_BOUND * WEIGHT_FACTOR;
-
-    assert_eq!(intervals[0].lower, scaled_lower_bound);
-    assert_eq!(intervals[1].upper, scaled_upper_bound);
+#[test]
+fn an_inverted_range_is_an_error_even_outside_the_bounds() {
+    let mut file = NamedTempFile::new().expect("failed to create temp file");
+    writeln!(file, "lower,upper").unwrap();
+    writeln!(file, "6,5").unwrap();
+    file.flush().unwrap();
+    let err = format!(
+        "{:#}",
+        read_query_csv(file.path(), LOWER_BOUND, UPPER_BOUND).unwrap_err()
+    );
+    assert!(err.contains("lower bound above upper bound"), "{err}");
 }
 
 #[test]

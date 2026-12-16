@@ -36,6 +36,7 @@ use bpcsr_to_fasta::{
     model::{Interval, merge_intervals},
     output::RunRecord,
     recover::{EmitRules, recover},
+    support::count,
 };
 
 #[derive(Parser)]
@@ -122,11 +123,19 @@ fn try_main() -> Result<()> {
 
     let record = RunRecord::read(&args.outdir)?;
     let intervals: Option<Box<[Interval]>> = match (&args.queries, &record) {
-        (Some(q), _) => Some(merge_intervals(read_query_csv(
-            q,
-            args.lower_bound,
-            args.upper_bound,
-        )?)),
+        (Some(q), _) => {
+            let queries = read_query_csv(q, args.lower_bound, args.upper_bound)?;
+            if queries.outside > 0 {
+                eprintln!(
+                    "warning: {} of {} wholly outside the global bounds {}..{} Da, left out",
+                    count(queries.outside, "query range"),
+                    q.display(),
+                    args.lower_bound,
+                    args.upper_bound
+                );
+            }
+            Some(merge_intervals(queries.intervals))
+        }
         (None, Some(r)) => Some(r.intervals.clone().into_boxed_slice()),
         (None, None) => None,
     };

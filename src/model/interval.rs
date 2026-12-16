@@ -23,10 +23,13 @@ impl Interval {
         self.upper = self.upper.max(other.upper);
     }
 
-    /// Moves both bounds into `min..=max`.
-    pub fn clamp(&mut self, min: i64, max: i64) {
-        self.lower = self.lower.clamp(min, max);
-        self.upper = self.upper.clamp(min, max);
+    /// The part of `self` within `min..=max` (inclusive), `None` if they don't overlap.
+    pub fn clip(&self, min: i64, max: i64) -> Option<Interval> {
+        let clipped = Interval {
+            lower: self.lower.max(min),
+            upper: self.upper.min(max),
+        };
+        (clipped.lower <= clipped.upper).then_some(clipped)
     }
 
     /// Fails if the interval is empty (lower bound above upper bound).
