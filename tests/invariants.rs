@@ -2,7 +2,8 @@
 //! - a peptide is emitted exactly when one of its paths is within the limits and its total
 //!   weight lies in a query (checked against an oracle that ignores the pdbs);
 //! - dedup is exact however the work is split: in memory, partly or wholly spilled, over
-//!   several writers and passes, and for sequences found many times;
+//!   several writers and passes (also for a sequence with several masses), and for
+//!   sequences found many times;
 //! - edge cases of the traversal: query bounds, the largest limits, long peptides.
 
 use rand::{RngExt, SeedableRng, rngs::StdRng};
@@ -20,7 +21,7 @@ use bpcsr_to_fasta::{
 use common::{
     fixture::{TestGraph, chain_graph, make_consistent, random_graph, with_loose_pdbs},
     run::{
-        Case, LIMITS, Peptides, expected_by_mass, expected_with, multi_pass_case, params,
+        Case, LIMITS, Peptides, expected, expected_by_mass, expected_with, multi_pass_case, params,
         random_case, read_output, write_input,
     },
 };
@@ -240,4 +241,53 @@ fn long_peptides_are_found_whole() {
     };
     let (got, _) = run_case(&case, |p| p.traversal.threads = 1);
     assert_eq!(got, vec![(residues.concat(), vec!["LONG".to_string()])]);
+}
+
+/// A sequence with two masses (as with and without a variable modification) in queries
+/// far apart: in any number of passes it belongs to one pass and is written once, with
+/// both accessions. (Passes split by mass range wrote it once per pass.)
+#[test]
+fn a_sequence_with_two_masses_is_written_once_in_any_number_of_passes() {
+    let case = Case {
+        graphs: vec![
+            chain_graph("P1", &[("PEPMTIDE", 100)], &[]),
+            chain_graph("P2", &[("PEPMTIDE", 900)], &[]),
+        ],
+        intervals: vec![
+            Interval {
+                lower: 100,
+                upper: 100,
+            },
+            Interval {
+                lower: 900,
+                upper: 900,
+            },
+        ],
+    };
+    let both = vec![("PEPMTIDE".to_string(), vec!["P1".into(), "P2".into()])];
+    for passes in [1, 2, 3, 8] {
+        let (got, report) = run_case(&case, |p| p.passes = passes);
+        assert_eq!(got, both, "{passes} passes");
+        assert_eq!(report.passes, passes);
+    }
+}
+
+/// Random graphs, where one sequence often has several masses: several passes are exact,
+/// with roomy and with tiny tables.
+#[test]
+fn passes_are_exact_for_sequences_with_several_masses() {
+    for seed in 700..712 {
+        let case = random_case(seed);
+        let want = expected(&case.graphs, &case.intervals);
+        let passes = 2 + seed as usize % 3;
+        let (got, report) = run_case(&case, |p| {
+            p.passes = passes;
+            p.traversal.threads = 1 + seed as usize % 3;
+            if seed % 2 == 0 {
+                tables(p, 0, 1);
+            }
+        });
+        assert_eq!(got, want, "seed {seed}, {passes} passes");
+        assert_eq!(report.passes, passes);
+    }
 }

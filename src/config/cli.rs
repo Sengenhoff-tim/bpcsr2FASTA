@@ -122,9 +122,10 @@ pub struct Cli {
     )]
     pub bucket_size: u8,
 
-    /// Split the query intervals into this many groups of roughly equal total width and
-    /// traverse all graphs once per group. Less memory per pass, but the .bpcsr is read
-    /// and parsed once per pass.
+    /// Divide the sequences into this many passes over all graphs (by sequence hash, so
+    /// dedup stays exact). Each pass searches all queries and keeps its share, so less has
+    /// to be deduplicated at a time and less is spilled to disk; but every pass reads the
+    /// .bpcsr and repeats the search. Only worth it when disk space for spilling is short.
     #[arg(
         short = 'p',
         long = "passes",

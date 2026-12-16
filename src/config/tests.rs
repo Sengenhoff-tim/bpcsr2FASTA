@@ -256,6 +256,7 @@ fn cli_refuses_missing_out_of_range_and_old_arguments() {
         &["--bucket_size", "0"],
         &["--threads", "0"],
         &["--log_level", "trace"],
+        &["--pass_split", "hash"],
     ] {
         assert!(parse(bad).is_err(), "{bad:?}");
     }

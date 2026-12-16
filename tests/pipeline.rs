@@ -59,7 +59,7 @@ fn run_case_passes(
 
     let report = run(&p, &case.intervals, graphs).unwrap();
     assert!(!outdir.join("tmp").exists(), "tmp dir left behind");
-    assert!(report.passes <= passes.min(case.intervals.len()));
+    assert_eq!(report.passes, passes);
     (read_output(&outdir, zip), report)
 }
 

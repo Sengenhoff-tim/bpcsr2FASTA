@@ -11,7 +11,11 @@ use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
 use super::sizing::Sizing;
-use super::{TraversalJob, WorkerBatch, worker::worker_loop, writer::writer_loop};
+use super::{
+    TraversalJob, WorkerBatch,
+    worker::{PassFilter, worker_loop},
+    writer::writer_loop,
+};
 use crate::{
     dedup::{Partition, PartitionReport},
     graph::TraversalContext,
@@ -57,6 +61,7 @@ pub(super) fn spawn_workers<'s>(
     s: &'s Scope<'s, '_>,
     sizing: &Sizing,
     ctx: &'s TraversalContext,
+    filter: Option<PassFilter>,
     txs_writer: Vec<Sender<WorkerBatch>>,
     rx_reuse: Receiver<WorkerBatch>,
 ) -> Result<Stage<'s, Sender<TraversalJob>, ()>> {
@@ -67,7 +72,7 @@ pub(super) fn spawn_workers<'s>(
             let (rx_jobs, rx_reuse, txs_writer) =
                 (rx_jobs.clone(), rx_reuse.clone(), txs_writer.clone());
             spawn_scoped(s, format!("worker {idx}"), move || {
-                worker_loop(rx_jobs, rx_reuse, txs_writer, ctx, batch_bytes)
+                worker_loop(rx_jobs, rx_reuse, txs_writer, ctx, filter, batch_bytes)
             })
         })
         .collect::<Result<_>>()?;

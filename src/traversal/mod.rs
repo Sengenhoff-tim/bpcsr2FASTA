@@ -14,8 +14,8 @@
 //! `sizing.rs` holds the parameters and the sizes derived from them, `job.rs` and
 //! `batch.rs` the messages from the reader to the workers and from the workers to the
 //! writers. The thread bodies sit next to the orchestrator: `reader.rs`, `worker.rs`
-//! (which also routes each peptide to its writer), and `writer.rs` (each writer feeds one
-//! dedup partition).
+//! (which also routes each peptide to its writer and, when passes split the sequences,
+//! drops those of other passes), and `writer.rs` (each writer feeds one dedup partition).
 mod batch;
 mod job;
 mod pass;
@@ -31,6 +31,7 @@ pub(crate) use batch::WorkerRecord;
 pub(crate) use job::TraversalJob;
 pub(crate) use pass::{PassReport, Traversal};
 pub use sizing::TraversalParams;
+pub(crate) use worker::PassFilter;
 
 #[cfg(test)]
 mod tests;

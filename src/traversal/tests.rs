@@ -1,8 +1,13 @@
-//! Worker batches, cutting graphs into jobs, the derived sizes and pass reports.
+//! Worker batches, cutting graphs into jobs, the derived sizes, pass reports and the
+//! sequence split between passes.
 
 use std::ops::Range;
 
-use super::{PassReport, TraversalJob, TraversalParams, WorkerBatch, WorkerRecord, sizing::Sizing};
+use super::{
+    PassReport, TraversalJob, TraversalParams, WorkerBatch, WorkerRecord,
+    sizing::Sizing,
+    worker::{pass_of, writer_of},
+};
 use crate::{
     config::defaults::{JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, WRITERS_PER_THREAD},
     dedup::{PartitionReport, TableConfig, TableStats},
@@ -219,4 +224,54 @@ fn pass_reports_sum_their_writers() {
             evicted_heap: 3
         }
     );
+}
+
+/// Largest relative deviation of `counts` from their mean.
+fn max_skew(counts: &[u32]) -> f64 {
+    let mean = counts.iter().sum::<u32>() as f64 / counts.len() as f64;
+    counts
+        .iter()
+        .map(|&c| (c as f64 - mean).abs() / mean)
+        .fold(0.0, f64::max)
+}
+
+/// The passes share the sequences evenly, and within each pass the writers and table
+/// buckets stay evenly used: the pass must not be taken from the hash bits the routing
+/// uses (low bits for the writer, top bits for the bucket).
+#[test]
+fn passes_split_the_hashes_independently_of_writers_and_buckets() {
+    // hashes as `route` makes them
+    let hashes: Vec<u64> = (0..200_000u64)
+        .map(|i| xxhash_rust::xxh64::xxh64(&i.to_le_bytes(), crate::config::defaults::SEED))
+        .collect();
+    // bucket as the dedup table picks it: top bits scaled to the bucket count
+    let bucket = |hash: u64, n: usize| ((hash as u128 * n as u128) >> 64) as usize;
+
+    for count in [2, 3, 4, 8] {
+        let mut per_pass = vec![0u32; count];
+        // writers: a power of two and not; buckets: few, so each holds enough hashes
+        let (n_writers, n_buckets) = (if count == 3 { 6 } else { 8 }, 16);
+        let mut writers = vec![vec![0u32; n_writers]; count];
+        let mut buckets = vec![vec![0u32; n_buckets]; count];
+        for &h in &hashes {
+            let p = pass_of(h, count);
+            per_pass[p] += 1;
+            writers[p][writer_of(h, n_writers)] += 1;
+            buckets[p][bucket(h, n_buckets)] += 1;
+        }
+        assert!(max_skew(&per_pass) < 0.03, "{count} passes: {per_pass:?}");
+        for p in 0..count {
+            assert!(
+                max_skew(&writers[p]) < 0.1,
+                "{count} passes, pass {p}: writers {:?}",
+                writers[p]
+            );
+            assert!(
+                max_skew(&buckets[p]) < 0.15,
+                "{count} passes, pass {p}: buckets {:?}",
+                buckets[p]
+            );
+        }
+    }
+    assert!((0..1000).all(|h| pass_of(h, 1) == 0));
 }

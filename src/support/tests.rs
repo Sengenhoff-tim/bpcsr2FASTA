@@ -11,7 +11,12 @@ fn count_pluralizes_unless_one() {
     assert_eq!(count(2u32, "graph"), "2 graphs");
     assert_eq!(count(u64::MAX, "peptide"), format!("{} peptides", u64::MAX));
     // values that don't fit a u64 count as the largest one
-    assert_eq!(count(u128::MAX, "x"), format!("{} xs", u64::MAX));
+    assert_eq!(count(u128::MAX, "graph"), format!("{} graphs", u64::MAX));
+    // words ending in a hissing sound take "es"
+    assert_eq!(count(2usize, "pass"), "2 passes");
+    assert_eq!(count(1usize, "pass"), "1 pass");
+    assert_eq!(count(3usize, "batch"), "3 batches");
+    assert_eq!(count(2usize, "accession id"), "2 accession ids");
 }
 
 #[test]

@@ -19,7 +19,7 @@ pub struct RunParams {
     pub outdir: PathBuf,
     /// gzip level of the output files, if zipped
     pub zip: Option<u32>,
-    /// number of groups the query intervals are split into, one traversal pass each
+    /// traversal passes over all graphs, each keeping its share of the sequences
     pub passes: usize,
     pub traversal: TraversalParams,
     /// all memory the run may use (`--memory`)

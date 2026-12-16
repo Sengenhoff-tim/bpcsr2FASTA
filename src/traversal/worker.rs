@@ -1,4 +1,5 @@
-//! Worker thread of a pass: searches jobs and batches the peptides per writer.
+//! Worker thread of a pass: searches jobs and batches the peptides per writer, keeping
+//! only the peptides of its pass when passes split the sequences ([`PassFilter`]).
 
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender};
@@ -11,13 +12,30 @@ use crate::{
     traversal::{TraversalJob, WorkerBatch},
 };
 
-/// Traverses jobs and batches the results per writer. When the job channel closes (the
-/// pass is traversed), sends the partially filled batches and returns.
+/// The part of the sequences a pass keeps when the passes split the sequences: those
+/// whose hash falls into part `index` of `count` (see [`pass_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PassFilter {
+    pub index: usize,
+    pub count: usize,
+}
+
+impl PassFilter {
+    #[inline]
+    fn keeps(self, hash: u64) -> bool {
+        pass_of(hash, self.count) == self.index
+    }
+}
+
+/// Traverses jobs and batches the results per writer, only those `filter` keeps if
+/// given. When the job channel closes (the pass is traversed), sends the partially filled
+/// batches and returns.
 pub fn worker_loop(
     rx_jobs: Receiver<TraversalJob>,
     rx_reuse: Receiver<WorkerBatch>,
     txs_writer: Vec<Sender<WorkerBatch>>,
     ctx: &TraversalContext,
+    filter: Option<PassFilter>,
     batch_bytes: usize,
 ) -> Result<()> {
     let n_writers = txs_writer.len();
@@ -40,6 +58,9 @@ pub fn worker_loop(
             &mut |_, codes| {
                 pack_codes_into(&mut sequence_buffer, codes.iter().copied());
                 let (hash, idx) = route(&sequence_buffer, n_writers);
+                if filter.is_some_and(|f| !f.keeps(hash)) {
+                    return Ok(());
+                }
                 batches[idx].push(hash, acc, &sequence_buffer);
                 if batches[idx].byte_len() >= batch_bytes {
                     let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);
@@ -77,6 +98,21 @@ fn route(sequence: &[u8], n_writers: usize) -> (u64, usize) {
 /// Routes a sequence hash to its writer by its low bits; the table picks the bucket by
 /// the top bits and the tag from bits 16..32.
 #[inline]
-fn writer_of(hash: u64, n_writers: usize) -> usize {
+pub(super) fn writer_of(hash: u64, n_writers: usize) -> usize {
     (hash % n_writers as u64) as usize
+}
+
+/// Part (of `count`) of the sequences a sequence hash belongs to, when passes split the
+/// sequences. Every bit of the hash is already in use: the low bits pick the writer, bits
+/// 8..32 the victim slot and tag, the top bits the bucket. Taking the part from any of
+/// them would leave writers or buckets unused within a pass, so the hash is mixed first
+/// (splitmix64 finalizer, a bijection whose top bits depend on every input bit) and the
+/// part taken from the top bits of the mix.
+#[inline]
+pub(super) fn pass_of(hash: u64, count: usize) -> usize {
+    let mut x = hash;
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    ((x as u128 * count as u128) >> 64) as usize
 }

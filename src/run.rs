@@ -10,18 +10,16 @@ use crate::{
     config::{RunParams, RunReport},
     input::{BpcsrFile, GRAPH_INDEX_FILE},
     merge::{dedup_spilled, spill_need},
-    model::{Interval, split_intervals},
+    model::Interval,
     output::{ACCESSIONS_FILE, OutputSink, RunRecord, write_accessions},
     support::count,
-    traversal::{PassReport, Traversal},
+    traversal::{PassFilter, PassReport, Traversal},
 };
 
 /// Traverses `graphs` against all `intervals` (sorted and merged) and writes the
-/// deduplicated output. The intervals are split into up to `params.passes` groups of
-/// roughly equal width, each traversed in its own pass over all graphs.
-///
-/// Groups are disjoint and a peptide's weight follows from its sequence, so a sequence
-/// never occurs in two passes and per-pass dedup is global dedup.
+/// deduplicated output, in `params.passes` passes over all graphs. Each pass keeps the
+/// sequences of its share of the sequence hashes, so a sequence belongs to one pass only
+/// and per-pass dedup is global dedup.
 pub fn run(
     params: &RunParams,
     intervals: &[Interval],
@@ -33,8 +31,8 @@ pub fn run(
     let sink = OutputSink::spawn(&params.outdir, params.zip)?;
     let mut traversal = Traversal::new(&params.traversal, graphs.clone(), &tmp, sink.sender())?;
 
-    let groups = split_intervals(intervals, params.passes);
-    let Passes { spilled, direct } = run_passes(&mut traversal, &groups, &graphs)?;
+    let passes = plan_passes(params.passes, intervals);
+    let Passes { spilled, direct } = run_passes(&mut traversal, intervals, &passes, &graphs)?;
     let merge_budget = end_traversal(params, traversal, &spilled)?;
     write_run_files(params, intervals, &graphs)?;
 
@@ -55,11 +53,25 @@ pub fn run(
 
     Ok(RunReport {
         intervals: intervals.len(),
-        passes: groups.len(),
+        passes: passes.len(),
         spilled: !spilled.is_empty(),
         direct,
         output,
     })
+}
+
+/// The passes of a run: one per filter. With several passes, pass `k` of `n` keeps the
+/// sequences whose hash falls into part `k`, so every sequence belongs to exactly one pass
+/// and per-pass dedup is global dedup. A single pass keeps everything (no filter); without
+/// intervals there is nothing to search and no pass.
+fn plan_passes(passes: usize, intervals: &[Interval]) -> Vec<Option<PassFilter>> {
+    match passes.max(1) {
+        _ if intervals.is_empty() => Vec::new(),
+        1 => vec![None],
+        count => (0..count)
+            .map(|index| Some(PassFilter { index, count }))
+            .collect(),
+    }
 }
 
 /// What the passes left for the end of the run.
@@ -70,19 +82,20 @@ struct Passes {
     direct: u64,
 }
 
-/// Runs one pass per interval group.
+/// Runs the passes in order, each over all `intervals`.
 fn run_passes(
     traversal: &mut Traversal,
-    groups: &[Vec<Interval>],
+    intervals: &[Interval],
+    passes: &[Option<PassFilter>],
     graphs: &BpcsrFile,
 ) -> Result<Passes> {
     let (mut spilled, mut direct) = (Vec::new(), 0);
-    for (idx, group) in groups.iter().enumerate() {
-        let report = traversal.run_pass(group)?;
+    for (idx, &filter) in passes.iter().enumerate() {
+        let report = traversal.run_pass(intervals, filter)?;
         if idx == 0 && report.graphs == 0 {
             warn!("the input {} holds no graphs", graphs.path().display());
         }
-        log_pass(idx, groups.len(), group, &report);
+        log_pass(idx, passes.len(), intervals, filter, &report);
         direct += report.direct;
         if report.spilled {
             spilled.push(traversal.pass_dir(idx));
@@ -141,15 +154,25 @@ fn write_run_files(params: &RunParams, intervals: &[Interval], graphs: &BpcsrFil
     Ok(())
 }
 
-fn log_pass(idx: usize, n_passes: usize, group: &[Interval], report: &PassReport) {
+fn log_pass(
+    idx: usize,
+    n_passes: usize,
+    intervals: &[Interval],
+    filter: Option<PassFilter>,
+    report: &PassReport,
+) {
     let span = Interval {
-        lower: group[0].lower,
-        upper: group[group.len() - 1].upper,
+        lower: intervals[0].lower,
+        upper: intervals[intervals.len() - 1].upper,
+    };
+    let share = match filter {
+        Some(f) => format!(", sequence share {}/{}", f.index + 1, f.count),
+        None => String::new(),
     };
     info!(
-        "PASS {}/{n_passes}: {} in {span} Da, {}, {} found{}",
+        "PASS {}/{n_passes}: {} in {span} Da{share}, {}, {} found{}",
         idx + 1,
-        count(group.len(), "interval"),
+        count(intervals.len(), "interval"),
         count(report.graphs, "graph"),
         count(report.stats.inserted + report.stats.hits, "peptide"),
         if report.spilled {

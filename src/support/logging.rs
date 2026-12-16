@@ -8,11 +8,16 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 /// The log file, in the working directory.
 pub const LOG_FILE: &str = "exceptions.log";
 
-/// `n` and `word`, plural unless `n` is 1: "1 graph", "2 graphs".
+/// `n` and `word`, plural unless `n` is 1: "1 graph", "2 graphs", "2 passes".
 pub fn count(n: impl TryInto<u64>, word: &str) -> String {
     match n.try_into().unwrap_or(u64::MAX) {
         1 => format!("1 {word}"),
-        n => format!("{n} {word}s"),
+        n => {
+            let sibilant = ["s", "x", "z", "ch", "sh"]
+                .iter()
+                .any(|e| word.ends_with(e));
+            format!("{n} {word}{}", if sibilant { "es" } else { "s" })
+        }
     }
 }
 

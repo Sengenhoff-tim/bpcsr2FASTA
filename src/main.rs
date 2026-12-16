@@ -56,7 +56,7 @@ fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
     let graphs = open_graphs(&config.cli.graphs)?;
 
     info!(
-        "QUERIES: {} after merging, in up to {}",
+        "QUERIES: {} after merging, in {}",
         count(config.intervals.len(), "interval"),
         count(params.passes, "pass")
     );

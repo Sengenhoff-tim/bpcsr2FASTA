@@ -14,9 +14,7 @@ mod common;
 use bpcsr_to_fasta::model::{Interval, WEIGHT_FACTOR};
 use bpcsr_to_fasta::{output::PEPTIDES_FILE, support::LOG_FILE};
 use common::fixture::chain_graph;
-use common::run::{
-    Case, expected, multi_pass_case, random_case, read_output, write_input, write_queries,
-};
+use common::run::{Case, expected, random_case, read_output, write_input, write_queries};
 
 /// A working directory with `database.bpcsr` and `queries.csv` of `case`.
 fn setup(case: &Case) -> TempDir {
@@ -99,16 +97,17 @@ fn a_run_writes_the_expected_peptides_and_its_log() {
 /// library tests in `pipeline.rs` cover it.)
 #[test]
 fn zipped_and_multi_pass_runs_give_the_same_peptides() {
-    // consistent graphs: a sequence has one mass, so it is found in one pass only
-    let case = multi_pass_case(8);
+    // random graphs: one sequence can have masses in several passes' intervals
+    let case = random_case(8);
     let dir = setup(&case);
     let want = expected(&case.graphs, &case.intervals);
     assert!(!want.is_empty(), "the case should find peptides");
 
-    let runs: [(&[&str], bool); 3] = [
+    let runs: [(&[&str], bool); 4] = [
         (&["-z", "--zip_level", "1"], true),
         (&["--threads", "1", "--bucket_size", "1"], false),
         (&["--passes", "3", "-z"], true),
+        (&["--passes", "2"], false),
     ];
     for (extra, zip) in runs {
         let out = bpcsr_to_fasta(dir.path(), &run_args(extra));

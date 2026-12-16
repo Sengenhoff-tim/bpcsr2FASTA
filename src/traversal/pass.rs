@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Result, anyhow, ensure};
 use tracing::debug;
 
-use super::{TraversalParams, reader::read_graphs, sizing::Sizing, stages};
+use super::{PassFilter, TraversalParams, reader::read_graphs, sizing::Sizing, stages};
 use crate::{
     dedup::{Partition, PartitionReport, Spiller, TableStats},
     graph::{MAX_PTMS, MAX_VARIANTS, PathLimits, TraversalContext},
@@ -105,14 +105,19 @@ impl Traversal {
         Spiller::pass_dir(&self.tmp_dir, idx)
     }
 
-    /// Traverses all graphs against `intervals` (sorted and merged) and finishes the pass in
-    /// every writer. Passes are numbered 0, 1, … in call order (see [`Self::pass_dir`]),
-    /// and a sequence must not match intervals of two different passes.
+    /// Traverses all graphs against `intervals` (sorted and merged), keeping only the
+    /// peptides `filter` keeps if given, and finishes the pass in every writer. Passes are
+    /// numbered 0, 1, … in call order (see [`Self::pass_dir`]). Each pass deduplicates on
+    /// its own, so the passes' filters must not keep a sequence twice.
     ///
     /// The calling thread reads the graphs itself. Closing the job channel lets every
     /// stage run dry in order: workers (sending their partial batches), then writers
     /// (draining their tables).
-    pub fn run_pass(&mut self, intervals: &[Interval]) -> Result<PassReport> {
+    pub fn run_pass(
+        &mut self,
+        intervals: &[Interval],
+        filter: Option<PassFilter>,
+    ) -> Result<PassReport> {
         let ctx = TraversalContext {
             limits: self.limits,
             queries: QueryIndex::new(intervals.into()),
@@ -126,7 +131,7 @@ impl Traversal {
             let (txs_writer, writer_handles) =
                 stages::spawn_writers(s, partitions, tx_reuse, tx_out)?;
             let (tx_jobs, worker_handles) =
-                stages::spawn_workers(s, sizing, &ctx, txs_writer, rx_reuse)?;
+                stages::spawn_workers(s, sizing, &ctx, filter, txs_writer, rx_reuse)?;
 
             // a read error closes the job channel as well, so the pass runs dry first
             let read = read_graphs(source, tx_jobs);
