@@ -1,71 +1,47 @@
-rust implementation with dedublication for https://github.com/mpc-bioinformatics/ProGFASTAGen/tree/main/bin/ProtGraphTraverseIntSourceVarLimitter
+# bpcsr_to_fasta
 
-## Usage
+Finds the peptides of ProtGraph protein graphs (`.bpcsr`) whose mass lies in given mass
+ranges, deduplicates them and writes them as FASTA, with the accessions of every peptide.
+A Rust implementation with deduplication of [ProtGraphTraverseIntSourceVarLimitter][original]
+from ProGFASTAGen.
 
-This tool processes protein graphs against mass range queries to identify matching peptide sequences. It performs graph traversal, variant enumeration, and deduplication with configurable memory and processing constraints.
+[original]: https://github.com/mpc-bioinformatics/ProGFASTAGen/tree/main/bin/ProtGraphTraverseIntSourceVarLimitter
 
-### Required Arguments
+## Quick start
+
+Build (binaries in `target/release/`):
+
+```
+cargo build --release
+```
+
+Run with default limits on a graph file and a ranges file, using up to 8 GiB of memory:
+
+```
+bpcsr_to_fasta -g proteins.bpcsr -q ranges.csv -o results/ --memory 8
+```
+
+The three required arguments plus `--memory` are all a run needs:
 
 | Argument | Short | Long | Description |
 |----------|-------|------|-------------|
-| Graph file | `-g` | `--graphs` | Path to ProtGraph `.bpcsr` protein graph file, plain or gzipped (detected by content, any name) |
-| Query file | `-q` | `--queries` | CSV file with mass ranges (format: `lower,upper` in Da, one per line) |
-| Output directory | `-o` | `--outdir` | Directory for results |
+| Graph file | `-g` | `--graphs` | ProtGraph `.bpcsr` protein graph file, plain or gzipped (detected by content, any name) |
+| Query file | `-q` | `--queries` | CSV file with mass ranges in Da (see below) |
+| Output directory | `-o` | `--outdir` | Directory for the results |
+| Memory | | `--memory` | Memory the run may use, in GiB (see [Large runs](#large-runs-memory-and-performance)) |
 
-### Functional Parameters
+### Ranges file
 
-| Argument | Short | Long | Default | Description |
-|----------|-------|------|---------|-------------|
-| Max variants | `-v` | `--max_variants` | 3 | Maximum sequence variants per peptide (protgraph `VC`), at most 254 |
-| Max variable modifications | | `--max_ptms` | 3 | Maximum variable modifications per peptide, at most 254: `VARMOD` qualifiers of graphs built with protgraph `-vm` (an `OR` counts its smallest alternative). Set it to the search engine's maximum. protgraph builds the modifications into the graph, so the reader adds none itself |
-| Max missed cleavages | `-c` | `--max_missed_cleavages` | 3 | Maximum cleavage misses. For full digestion, this describes maximum peptide length |
-| Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da), clamps as sanity check |
-| Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da), clamps as sanity check |
-| Zip output | `-z` | `--zip` | false | Gzip the output files (concatenated gzip members) |
-| Zip level | | `--zip_level` | 3 | gzip level (0–9) with `--zip`; 3 shrinks the output 3–4× |
-| Passes | `-p` | `--passes` | 1 | Split the query intervals into this many groups of roughly equal total width, one traversal of all graphs per group |
-| Log level | | `--log_level` | info | Detail of `exceptions.log`: `info` logs what the run did (input, passes, a progress line per minute, output, warnings); `debug` adds internals (table sizing, per-writer and eviction stats, one line per graph) |
+One mass range per line, `lower,upper` in Da, bounds inclusive, with a header line:
 
-### Performance & Memory
+```
+lower,upper
+600,700
+800,900
+1000,1500
+```
 
-| Argument | Default | Description |
-|----------|---------|-------------|
-| `--threads` | detected | Worker threads; by default the processors this process may use (CPU affinity and cgroup quota respected) |
-| `--memory` | Required | Memory the run may use, in GiB; 80% is used for the in-memory dedup tables |
-| `--bucket_size` | 16 | Entries per bucket of the in-memory dedup tables |
-| `--max_file_handles` | 80% of RLIMIT_NOFILE, clamped 64–8192 (Windows: 2048) | Spill files open at once during traversal, over all writers |
-
-Queue depths and buffer sizes are derived from `--threads` and `--memory`; the
-fixed shares and sizes behind them, with the reason for each value, are in
-`src/config/defaults.rs`, together with the argument defaults.
-
-### How it works
-
-1. **Passes**: the merged query intervals are split into `--passes` contiguous groups of
-   roughly equal total width (intervals are never cut, so there may be fewer groups).
-   Groups are disjoint and a peptide's mass follows from its sequence, so each peptide
-   belongs to exactly one pass and deduplicating per pass is global.
-2. **Reading**: every pass reads the `.bpcsr` and lays each graph out in memory (one block
-   per node) while the previous graphs are traversed; accession names are learned on the
-   way. Nothing is converted to disk: a converted copy would be about as large (the pdb
-   intervals dominate) and parsing is not the limit.
-3. **Traversal**: per pass, all graphs are traversed against the pass's intervals. Results
-   are deduplicated in memory by sequence; when memory runs out, entries are spilled to
-   `<outdir>/tmp`. Complete results are written to the output right away.
-4. **Spilled entries** of all passes are deduplicated from their files at the end and appended.
-
-`<outdir>/tmp` is cleared at the start of a run and removed at the end.
-
-### Log and errors
-
-`exceptions.log` (in the working directory) has one line per event, each starting with a tag:
-`CONFIG`, `INPUT`, `QUERIES`, `PASS i/n`, `PROGRESS` (once a minute), `MERGE`, `OUTPUT` and
-`DONE` at `info`; `SIZING`, `WRITER`, `GRAPH`, `END` and `PASS timing` add internals at
-`debug`. Sizes are in MiB, times in seconds, masses in Da. Warnings also go to stderr.
-
-A failure ends the run with exit code 1 and one line on stderr (and in the log) that names
-what failed, from the outside in, e.g.
-`error: reading graph 1 of in.bpcsr: accession P29033: reading pdbs: unexpected end of file (truncated input?)`.
+Overlapping ranges are merged.
 
 ### Output
 
@@ -77,18 +53,74 @@ what failed, from the outside in, e.g.
 | `graphs.idx` | byte offset of every graph in the input `.bpcsr` (plus its path and size), for `recover_metadata`; never compressed. With gzipped input the offsets count decompressed bytes, and recovery decompresses the file up to the last graph it needs |
 | `run_params.txt` | the run's `max_variants`, `max_ptms`, `max_missed_cleavages` and merged query intervals (1e-9 Da), so `recover_metadata` can tell which paths the run emitted; never compressed |
 
-With `-z`, the first three are gzip compressed. `peptides.fasta.gz` and `metadata.bin.gz` are
-compressed in parallel as one gzip member per output batch; `gunzip`, `zcat` and
-multi-member decoders (Python's `gzip`, Rust's `MultiGzDecoder`) read them whole. Each accession is listed at most once per peptide.
+Each sequence appears once; each accession is listed at most once per peptide. A log,
+`exceptions.log`, is written to the working directory (see [Log and errors](#log-and-errors)).
 
-### Recovering how peptides were built
+## Choosing the peptides
+
+| Argument | Short | Long | Default | Description |
+|----------|-------|------|---------|-------------|
+| Max variants | `-v` | `--max_variants` | 3 | Maximum sequence variants per peptide (protgraph `VC`), at most 254 |
+| Max variable modifications | | `--max_ptms` | 3 | Maximum variable modifications per peptide, at most 254: `VARMOD` qualifiers of graphs built with protgraph `-vm` (an `OR` counts its smallest alternative). Set it to the search engine's maximum. protgraph builds the modifications into the graph, so the reader adds none itself |
+| Max missed cleavages | `-c` | `--max_missed_cleavages` | 3 | Maximum cleavage misses. For full digestion, this describes maximum peptide length |
+| Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da), clamps the ranges as a sanity check |
+| Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da), clamps the ranges as a sanity check |
+
+### Compressed output
+
+| Argument | Short | Long | Default | Description |
+|----------|-------|------|---------|-------------|
+| Zip output | `-z` | `--zip` | false | Gzip the output files (concatenated gzip members) |
+| Zip level | | `--zip_level` | 3 | gzip level (0–9) with `--zip`; 3 shrinks the output 3–4× |
+
+With `-z`, `peptides.fasta`, `metadata.bin` and `accessions.csv` are gzip compressed.
+`peptides.fasta.gz` and `metadata.bin.gz` are compressed in parallel as one gzip member per
+output batch; `gunzip`, `zcat` and multi-member decoders (Python's `gzip`, Rust's
+`MultiGzDecoder`) read them whole.
+
+### Example
+
+5 variants per peptide, 2 missed cleavages, masses clamped to 500–5000 Da, compressed
+output:
+
+```
+bpcsr_to_fasta \
+  -g proteins.bpcsr \
+  -q target_ranges.csv \
+  -o ./output \
+  -z \
+  -v 5 \
+  -c 2 \
+  -l 500 \
+  -u 5000 \
+  --memory 32
+```
+
+## Recovering how peptides were built
 
 The output keeps only sequences and accession ids. `recover_metadata` reads the graphs of
 selected peptides again (via `graphs.idx`, so the input `.bpcsr` must still exist, same size)
-and lists every path that spells each peptide:
+and lists every path that spells each peptide.
+
+Given the output directory of a run and the ids of some peptides (the `s` of their fasta
+header `>pg|s:c`), it writes a CSV to stdout:
 
 ```
-recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -l 500 -u 5000] [-v 3 --max_ptms 3 -c 30]
+recover_metadata -o results/ --ids 26739,35918
+```
+
+Everything else is optional: more ids from a file, the CSV to a file, the input if it
+moved, and other ranges or limits for the `EMITTED` column than the run's:
+
+```
+recover_metadata \
+  -o results/ \
+  --ids 26739,35918 \
+  --ids_file more_ids.txt \
+  --output recovered.csv \
+  -g moved/proteins.bpcsr \
+  -q ranges.csv -l 500 -u 5000 \
+  -v 3 --max_ptms 3 -c 30
 ```
 
 | Column | Content |
@@ -103,49 +135,62 @@ recover_metadata -o results/ --ids 26739,35918 [-q ranges.csv -l 500 -u 5000] [-
 | `QUALIFIERS` | non-empty qualifiers of the path's edges, `|`-separated |
 
 A peptide can come from several paths (e.g. with and without a modification, or from the
-reference and a variant); each is one row. `-g` gives the `.bpcsr` if it moved.
+reference and a variant); each is one row.
 
-### Minimal Example
-```
-bpcsr_to_fasta \
-  -g proteins.bpcsr \
-  -q ranges.csv \
-  -o results/ \
-  --memory 8
-```
+## Large runs: memory and performance
 
-### Input File Format For Ranges File (ranges.csv)
-```
-lower,upper
-600,700
-800,900
-1000,1500
-```
+The defaults suit most runs; only `--memory` must be given. 80% of it holds the in-memory
+dedup tables. When they are full, entries are spilled to `<outdir>/tmp` and deduplicated
+from there at the end, so a run with too little memory still finishes, only slower.
 
-### Full Example
+| Argument | Short | Default | Description |
+|----------|-------|---------|-------------|
+| `--memory` | | required | Memory the run may use, in GiB; 80% is used for the in-memory dedup tables |
+| `--threads` | | detected | Worker threads; by default the processors this process may use (CPU affinity and cgroup quota respected) |
+| `--passes` | `-p` | 1 | Divide the sequences into this many passes over all graphs (by sequence hash, so dedup stays exact). Less is deduplicated at a time and less spilled to disk, but every pass reads the input and repeats the search: only worth it when disk space for spilling is short |
+| `--bucket_size` | | 16 | Entries per bucket of the in-memory dedup tables |
+| `--max_file_handles` | | 80% of RLIMIT_NOFILE, clamped 64–8192 (Windows: 2048) | Spill files open at once during traversal, over all writers |
+| `--log_level` | | info | Detail of `exceptions.log`: `info` logs what the run did (input, passes, a progress line per minute, output, warnings); `debug` adds internals (table sizing, per-writer and eviction stats, one line per graph) |
 
-Processes with 5 variants per peptide, 2 missed cleavages, mass range clamped to 500–5000 Da, parallelized across 16 threads with 32 GiB of memory and larger dedup buckets, compressed output.
+Queue depths and buffer sizes are derived from `--threads` and `--memory`; the
+fixed shares and sizes behind them, with the reason for each value, are in
+`src/config/defaults.rs`, together with the argument defaults.
 
-```
-bpcsr_to_fasta \
-  -g proteins.bpcsr \
-  -q target_ranges.csv \
-  -o ./output \
-  -z \
-  -v 5 \
-  -c 2 \
-  -l 500 \
-  -u 5000 \
-  --threads 16 \
-  --memory 32 \
-  --bucket_size 16
-```
+## Pipeline overview
+
+1. **Passes**: with `--passes n`, each of the `n` passes searches all merged query
+   intervals and keeps the peptides whose sequence hash falls into its share. Each
+   sequence belongs to exactly one pass, also when it has several masses (e.g. with and
+   without a variable modification), so deduplicating per pass is global.
+2. **Reading**: every pass reads the `.bpcsr` and lays each graph out in memory (one block
+   per node) while the previous graphs are traversed; accession names are learned on the
+   way. Nothing is converted to disk: a converted copy would be about as large (the pdb
+   intervals dominate) and parsing is not the limit.
+3. **Traversal**: per pass, all graphs are traversed against the query intervals. Results
+   are deduplicated in memory by sequence; when memory runs out, entries are spilled to
+   `<outdir>/tmp`. Complete results are written to the output right away.
+4. **Spilled entries** of all passes are deduplicated from their files at the end and appended.
+
+`<outdir>/tmp` is cleared at the start of a run and removed at the end.
+
+## Log and errors
+
+`exceptions.log` (in the working directory) has one line per event, each starting with a tag:
+`CONFIG`, `INPUT`, `QUERIES`, `PASS i/n`, `PROGRESS` (once a minute), `MERGE`, `OUTPUT` and
+`DONE` at `info`; `SIZING`, `WRITER`, `GRAPH`, `END` and `PASS timing` add internals at
+`debug`. Sizes are in MiB, times in seconds, masses in Da. Warnings also go to stderr.
+
+A failure ends the run with exit code 1 and one line on stderr (and in the log) that names
+what failed, from the outside in, e.g.
+`error: reading graph 1 of in.bpcsr: accession P29033: reading pdbs: unexpected end of file (truncated input?)`.
+
 ## Code layout
 
 One directory per pipeline stage. Each `mod.rs` holds only docs, `mod` lines and
 re-exports, and names the stage's orchestrator, the file that shows its flow top-down.
 Business logic sits in subdirectories and is single-threaded; thread bodies are files
-next to the orchestrator that spawns them. Unit tests are in a `tests.rs` per directory.
+next to the orchestrator that spawns them. Unit tests are in a `tests.rs` per directory;
+end-to-end tests are in `tests/`.
 
 | Directory | Orchestrator | Contents |
 |---|---|---|
@@ -155,7 +200,7 @@ next to the orchestrator that spawns them. Unit tests are in a `tests.rs` per di
 | `support/` | – | logging, thread spawning |
 | `input/` | `source.rs` | the `.bpcsr`: `format/` parsing, `accessions.rs` names, `read_ahead.rs` thread |
 | `graph/` | `protein_graph.rs` | one graph: `layout/` arena, `traversal.rs` depth-first search |
-| `traversal/` | `pass.rs` | one pass: `sizing.rs`, `job.rs`, `batch.rs`; `reader.rs`, `worker.rs` (routing), `writer.rs` threads |
+| `traversal/` | `pass.rs` | one pass: `sizing.rs`, `job.rs`, `batch.rs`; `reader.rs`, `worker.rs` (routing, pass split), `writer.rs` threads |
 | `dedup/` | `partition.rs` | one writer's partition: `table/` dedup table, `spill/` shard files |
 | `merge/` | `shards.rs` | dedup of the spilled shards at the end: shard worker threads, `group.rs` |
 | `output/` | `sink.rs` | output files: `format/` names, formats and gzip, batches, run record; `file_stream.rs` file writer threads |
