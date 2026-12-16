@@ -1,8 +1,9 @@
 //! The reading stage of a pass, run on the calling thread: parses the graphs one after
-//! another and cuts each into jobs for the workers. Returning drops the job sender, which
-//! lets the rest of the pass run dry.
+//! another (or takes those kept from the first pass, see [`KeptGraphs`]) and cuts each into
+//! jobs for the workers. Returning drops the job sender, which lets the rest of the pass
+//! run dry.
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use anyhow::{Context, Result};
 use crossbeam_channel::Sender;
@@ -10,13 +11,48 @@ use tracing::{debug, info};
 
 use crate::{
     config::defaults::{DEEP_SPLIT_MIN_ROOT_EDGES, PROGRESS_INTERVAL, ROOT_EDGES_PER_JOB},
+    graph::ProteinGraph,
     input::BpcsrFile,
     traversal::TraversalJob,
 };
 
+/// Graphs kept for later passes, up to a memory limit. Past it they are dropped
+/// (`graphs` becomes `None`) and later passes read the input again.
+pub struct KeptGraphs {
+    pub graphs: Option<Vec<Arc<ProteinGraph>>>,
+    /// arena bytes of the graphs seen so far
+    pub bytes: usize,
+    pub limit: usize,
+}
+
+impl KeptGraphs {
+    pub fn up_to(limit: usize) -> Self {
+        Self {
+            graphs: Some(Vec::new()),
+            bytes: 0,
+            limit,
+        }
+    }
+
+    fn add(&mut self, graph: &Arc<ProteinGraph>) {
+        self.bytes += size_of_val(graph.arena());
+        if self.bytes > self.limit {
+            self.graphs = None;
+        }
+        if let Some(graphs) = &mut self.graphs {
+            graphs.push(Arc::clone(graph));
+        }
+    }
+}
+
 /// Reads all graphs of `source` from the start, splits each into jobs (root edges, and
-/// for big graphs their out-edges) and sends them to the workers. Returns the number of graphs read.
-pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<usize> {
+/// for big graphs their out-edges) and sends them to the workers; with `keep`, also
+/// keeps the graphs there for later passes. Returns the number of graphs read.
+pub fn read_graphs(
+    source: &BpcsrFile,
+    tx_jobs: Sender<TraversalJob>,
+    mut keep: Option<&mut KeptGraphs>,
+) -> Result<usize> {
     let mut graphs = source.graphs()?;
     let mut n = 0usize;
     // the failing graph's own accession may not be readable, so name the previous one
@@ -41,13 +77,11 @@ pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<
                 source.accessions().display(id)
             );
         }
-        let mut jobs = 0usize;
-        for job in TraversalJob::split(graph, ROOT_EDGES_PER_JOB, DEEP_SPLIT_MIN_ROOT_EDGES) {
-            tx_jobs
-                .send(job)
-                .context("all worker threads stopped early")?;
-            jobs += 1;
+        let graph = Arc::new(graph);
+        if let Some(keep) = keep.as_deref_mut() {
+            keep.add(&graph);
         }
+        let jobs = send_jobs(graph, &tx_jobs)?;
         // ids count up in file order, so the id doubles as progress
         debug!(
             "GRAPH {} (id {id}): {jobs} jobs",
@@ -55,4 +89,27 @@ pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<
         );
     }
     Ok(n)
+}
+
+/// Sends the jobs of graphs kept from the first pass, in file order. Returns their number.
+pub fn send_kept_graphs(
+    graphs: &[Arc<ProteinGraph>],
+    tx_jobs: Sender<TraversalJob>,
+) -> Result<usize> {
+    for graph in graphs {
+        send_jobs(Arc::clone(graph), &tx_jobs)?;
+    }
+    Ok(graphs.len())
+}
+
+/// Splits `graph` into jobs and sends them. Returns the number of jobs.
+fn send_jobs(graph: Arc<ProteinGraph>, tx_jobs: &Sender<TraversalJob>) -> Result<usize> {
+    let mut jobs = 0usize;
+    for job in TraversalJob::split(graph, ROOT_EDGES_PER_JOB, DEEP_SPLIT_MIN_ROOT_EDGES) {
+        tx_jobs
+            .send(job)
+            .context("all worker threads stopped early")?;
+        jobs += 1;
+    }
+    Ok(jobs)
 }

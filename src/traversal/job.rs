@@ -18,8 +18,12 @@ impl TraversalJob {
     /// root edges. Graphs with at least `deep_min_root_edges` root edges are cut one level
     /// deeper: each root edge whose target branches becomes one job per out-edge, so a
     /// single heavy start (a variant-dense region) is spread over the workers too.
-    pub fn split(graph: ProteinGraph, per_job: usize, deep_min_root_edges: usize) -> Vec<Self> {
-        let graph = Arc::new(graph);
+    pub fn split(
+        graph: impl Into<Arc<ProteinGraph>>,
+        per_job: usize,
+        deep_min_root_edges: usize,
+    ) -> Vec<Self> {
+        let graph: Arc<ProteinGraph> = graph.into();
         let per_job = per_job.max(1);
         let job = |root_edges: Range<usize>, inner| Self {
             graph: Arc::clone(&graph),

@@ -14,7 +14,7 @@ mod common;
 use bpcsr_to_fasta::{
     config::{RunParams, RunReport},
     graph::{MAX_PTMS, MAX_VARIANTS, PathLimits},
-    input::open_graphs,
+    input::{GRAPH_INDEX_FILE, open_graphs},
     model::{Interval, merge_intervals},
     run,
 };
@@ -289,5 +289,39 @@ fn passes_are_exact_for_sequences_with_several_masses() {
         });
         assert_eq!(got, want, "seed {seed}, {passes} passes");
         assert_eq!(report.passes, passes);
+    }
+}
+
+/// Graphs kept in memory after the first pass (the default) give the same output as
+/// reading them again in every pass (`--no_keep_graphs`): plain and gzipped input, roomy
+/// and small tables.
+#[test]
+fn kept_graphs_give_the_same_peptides_as_reading_again() {
+    for (seed, keep) in (720..736).zip([true, false].into_iter().cycle()) {
+        let case = random_case(seed);
+        let want = expected(&case.graphs, &case.intervals);
+        let passes = 2 + seed as usize % 3;
+        let gzip = seed % 2 == 0;
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("database.bpcsr");
+        write_input(&input, &case.graphs, gzip);
+        let outdir = dir.path().join("out");
+        let mut p = params(&outdir, false, 2, 64 << 20, 8);
+        p.passes = passes;
+        p.keep_graphs = keep;
+        if seed % 4 >= 2 {
+            // tables just big enough for the kept graphs' reservation: they spill
+            let input_size = std::fs::metadata(&input).unwrap().len() as usize;
+            tables(&mut p, input_size * 6, 1);
+        }
+        let report = run(&p, &case.intervals, open_graphs(&input).unwrap()).unwrap();
+        assert_eq!(report.passes, passes);
+        assert_eq!(
+            read_output(&outdir, false),
+            want,
+            "seed {seed}, gzip {gzip}"
+        );
+        // the first pass read the input to the end, so recovery has its index
+        assert!(outdir.join(GRAPH_INDEX_FILE).exists(), "seed {seed}");
     }
 }

@@ -29,6 +29,7 @@ fn params(exit_after_run: bool) -> RunParams {
         outdir: PathBuf::new(),
         zip: None,
         passes: 1,
+        keep_graphs: true,
         traversal: TraversalParams {
             threads: 1,
             limits: PathLimits {
@@ -40,6 +41,7 @@ fn params(exit_after_run: bool) -> RunParams {
             table_budget: (80 * GIB) as usize,
             batch_budget: 0,
             max_file_handles: None,
+            keep_graphs_up_to: None,
         },
         memory: 100 * GIB,
         dedup_budget: 70 * GIB,
@@ -200,6 +202,7 @@ fn cli_defaults_come_from_config_defaults() {
     assert_eq!(cli.passes, DEFAULT_PASSES);
     assert_eq!(cli.log_level, LogLevel::Info);
     assert!(!cli.zip);
+    assert!(!cli.no_keep_graphs, "graphs are kept by default");
     assert_eq!((cli.threads, cli.max_file_handles), (None, None));
     assert_eq!(cli.graphs, PathBuf::from("in.bpcsr"));
 }
@@ -230,6 +233,7 @@ fn cli_names_every_flag() {
         "4",
         "--max_file_handles",
         "100",
+        "--no_keep_graphs",
     ])
     .unwrap();
     assert!(cli.zip);
@@ -242,6 +246,7 @@ fn cli_names_every_flag() {
     assert_eq!((cli.bucket_size, cli.passes), (8, 3));
     assert_eq!(cli.log_level, LogLevel::Debug);
     assert_eq!((cli.threads, cli.max_file_handles), (Some(4), Some(100)));
+    assert!(cli.no_keep_graphs);
 }
 
 #[test]

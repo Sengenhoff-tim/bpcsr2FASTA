@@ -26,6 +26,9 @@ pub struct TraversalParams {
     /// [`FILE_HANDLE_PERCENT`](crate::config::defaults::FILE_HANDLE_PERCENT) of the
     /// process limit
     pub max_file_handles: Option<u32>,
+    /// keep the graphs the first pass reads in memory for the later passes, up to this
+    /// many bytes (reserved out of `table_budget`); beyond it they are dropped
+    pub keep_graphs_up_to: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]

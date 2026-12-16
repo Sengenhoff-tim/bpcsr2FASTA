@@ -47,6 +47,7 @@ pub fn params(
         outdir: outdir.to_path_buf(),
         zip: zip.then_some(3),
         passes: 1,
+        keep_graphs: true,
         exit_after_run: false,
         traversal: TraversalParams {
             threads,
@@ -55,6 +56,7 @@ pub fn params(
             table_budget,
             batch_budget: 0,
             max_file_handles: Some(8),
+            keep_graphs_up_to: None,
         },
         memory: table_budget as u64 + (64 << 20),
         dedup_budget: 64 << 20,

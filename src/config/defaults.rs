@@ -47,6 +47,15 @@ pub const BATCH_MEMORY_PERCENT: u64 = 5;
 /// Share for the final dedup of the spilled shards once the tables are freed. Chosen, not
 /// measured: leaves room for the output buffers and allocator overhead.
 pub const SHARD_DEDUP_MEMORY_PERCENT: u64 = 70;
+/// Memory of the graphs kept between passes (`--no_keep_graphs` off) per byte of plain
+/// input, in percent. Measured 101–110% (laid-out arenas vs file size); the margin keeps
+/// the reservation from running out on ordinary inputs (if it does, the graphs are dropped
+/// and every pass reads the input).
+pub const KEPT_GRAPHS_PERCENT: u64 = 115;
+/// Assumed ratio of decompressed to compressed size of a gzipped `.bpcsr`, to reserve
+/// memory for its kept graphs before reading it. Chosen, not measured; the run-time cap
+/// covers a wrong guess.
+pub const GZIP_RATIO_ESTIMATE: u64 = 4;
 /// Share of a table's budget used for its fixed slot array; the rest is the heap for
 /// entries that outgrow their slot. Few do: 1.3% of the test6 sequences (> 38 residues, or
 /// lists of > 8 accessions), and production had 0 heap-budget evictions.

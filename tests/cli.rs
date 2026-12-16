@@ -227,3 +227,35 @@ fn global_bounds_are_inclusive() {
         assert_eq!(!got.is_empty(), found, "{bound} {value}: {got:?}");
     }
 }
+
+/// With several passes the graphs are kept after the first one, and a warning on stderr
+/// says how much of --memory that reserves; one pass and `--no_keep_graphs` keep nothing.
+/// The peptides are the same.
+#[test]
+fn several_passes_keep_the_graphs_unless_told_not_to() {
+    let case = random_case(8);
+    let dir = setup(&case);
+    let want = expected(&case.graphs, &case.intervals);
+    let runs: [(&[&str], bool); 3] = [
+        (&["--passes", "3"], true),
+        (&["--passes", "1"], false),
+        (&["--passes", "3", "--no_keep_graphs"], false),
+    ];
+    for (extra, kept) in runs {
+        let out = bpcsr_to_fasta(dir.path(), &run_args(extra));
+        let err = stderr(&out);
+        assert!(out.status.success(), "{extra:?}: {err}");
+        assert_eq!(
+            read_output(&dir.path().join("out"), false),
+            want,
+            "{extra:?}"
+        );
+        assert_eq!(
+            err.contains("% of --memory) reserved"),
+            kept,
+            "{extra:?}: {err}"
+        );
+        let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+        assert_eq!(log.contains("kept in memory"), kept, "{extra:?}:\n{log}");
+    }
+}

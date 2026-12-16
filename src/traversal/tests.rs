@@ -155,6 +155,7 @@ fn params(threads: usize, max_file_handles: Option<u32>, batch_budget: usize) ->
         table_budget: 64 << 20,
         batch_budget,
         max_file_handles,
+        keep_graphs_up_to: None,
     }
 }
 
@@ -274,4 +275,57 @@ fn passes_split_the_hashes_independently_of_writers_and_buckets() {
         }
     }
     assert!((0..1000).all(|h| pass_of(h, 1) == 0));
+}
+
+/// With room to keep the graphs, only the first pass reads the input: a second pass still
+/// runs after the file is gone, and finds the same graphs. Without room (none, or less than
+/// the graphs need), it has to read the file again.
+#[test]
+fn kept_graphs_spare_later_passes_the_input() {
+    use crate::{
+        input::open_graphs,
+        model::Interval,
+        output::OutputSink,
+        test_common::fixture::{random_graph, write_bpcsr},
+        traversal::{PassFilter, Traversal},
+    };
+    use rand::{SeedableRng, rngs::StdRng};
+
+    let mut rng = StdRng::seed_from_u64(5);
+    let graphs: Vec<_> = (0..6).map(|_| random_graph(&mut rng, 20, 3)).collect();
+    let intervals = [Interval {
+        lower: 0,
+        upper: 1000,
+    }];
+    for (keep_graphs_up_to, kept) in [(Some(usize::MAX), true), (None, false), (Some(1000), false)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("database.bpcsr");
+        std::fs::write(&input, write_bpcsr(&graphs)).unwrap();
+        let sink = OutputSink::spawn(&dir.path().join("out"), None).unwrap();
+        let params = TraversalParams {
+            keep_graphs_up_to,
+            ..params(2, Some(8), 0)
+        };
+        let mut traversal = Traversal::new(
+            &params,
+            open_graphs(&input).unwrap(),
+            &dir.path().join("tmp"),
+            sink.sender(),
+        )
+        .unwrap();
+        let filter = |index| Some(PassFilter { index, count: 2 });
+
+        let first = traversal.run_pass(&intervals, filter(0)).unwrap();
+        assert_eq!(first.graphs, 6);
+        std::fs::remove_file(&input).unwrap();
+        let second = traversal.run_pass(&intervals, filter(1));
+        if kept {
+            assert_eq!(second.unwrap().graphs, 6);
+        } else {
+            assert!(second.is_err(), "the second pass reads the input again");
+        }
+        traversal.finish(true);
+        sink.finish().unwrap();
+    }
 }

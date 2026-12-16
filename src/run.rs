@@ -3,17 +3,18 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use tracing::{debug, info, warn};
 
 use crate::{
+    config::defaults::{GZIP_RATIO_ESTIMATE, KEPT_GRAPHS_PERCENT},
     config::{RunParams, RunReport},
-    input::{BpcsrFile, GRAPH_INDEX_FILE},
+    input::{BpcsrFile, GRAPH_INDEX_FILE, is_gzip},
     merge::{dedup_spilled, spill_need},
     model::Interval,
     output::{ACCESSIONS_FILE, OutputSink, RunRecord, write_accessions},
     support::count,
-    traversal::{PassFilter, PassReport, Traversal},
+    traversal::{PassFilter, PassReport, Traversal, TraversalParams},
 };
 
 /// Traverses `graphs` against all `intervals` (sorted and merged) and writes the
@@ -28,10 +29,11 @@ pub fn run(
     let tmp = params.outdir.join("tmp");
     remove_dir_if_exists(&tmp)?;
 
-    let sink = OutputSink::spawn(&params.outdir, params.zip)?;
-    let mut traversal = Traversal::new(&params.traversal, graphs.clone(), &tmp, sink.sender())?;
-
     let passes = plan_passes(params.passes, intervals);
+    let sink = OutputSink::spawn(&params.outdir, params.zip)?;
+    let traversal_params = keep_graphs_within_budget(params, passes.len(), &graphs)?;
+    let mut traversal = Traversal::new(&traversal_params, graphs.clone(), &tmp, sink.sender())?;
+
     let Passes { spilled, direct } = run_passes(&mut traversal, intervals, &passes, &graphs)?;
     let merge_budget = end_traversal(params, traversal, &spilled)?;
     write_run_files(params, intervals, &graphs)?;
@@ -72,6 +74,53 @@ fn plan_passes(passes: usize, intervals: &[Interval]) -> Vec<Option<PassFilter>>
             .map(|index| Some(PassFilter { index, count }))
             .collect(),
     }
+}
+
+/// The traversal parameters with memory reserved for keeping the graphs between passes:
+/// only with several passes, and taken from the tables' share so the run stays within
+/// `--memory`. The estimate comes from the input's size (see [`KEPT_GRAPHS_PERCENT`]); if
+/// it exceeds the tables' whole share, every pass reads the input instead.
+fn keep_graphs_within_budget(
+    params: &RunParams,
+    n_passes: usize,
+    graphs: &BpcsrFile,
+) -> Result<TraversalParams> {
+    let mut traversal = TraversalParams {
+        keep_graphs_up_to: None,
+        ..params.traversal.clone()
+    };
+    if !params.keep_graphs || n_passes < 2 {
+        return Ok(traversal);
+    }
+    let path = graphs.path();
+    let size = std::fs::metadata(path)
+        .with_context(|| format!("reading the size of {}", path.display()))?
+        .len();
+    let decompressed = if is_gzip(path)? {
+        size * GZIP_RATIO_ESTIMATE
+    } else {
+        size
+    };
+    let reserve = (decompressed / 100 * KEPT_GRAPHS_PERCENT) as usize;
+    let percent = reserve as f64 * 100.0 / params.memory as f64;
+    if reserve >= traversal.table_budget {
+        warn!(
+            "KEEP: keeping the graphs would take ~{} MiB ({percent:.0}% of --memory), more \
+             than the dedup tables' share; every pass reads the input instead",
+            reserve >> 20
+        );
+        return Ok(traversal);
+    }
+    traversal.table_budget -= reserve;
+    traversal.keep_graphs_up_to = Some(reserve);
+    warn!(
+        "KEEP: ~{} MiB ({percent:.0}% of --memory) reserved to keep the graphs for passes 2 \
+         to {n_passes}, taken from the dedup tables (now {} MiB); --no_keep_graphs leaves it \
+         to the tables and reads the input in every pass",
+        reserve >> 20,
+        traversal.table_budget >> 20
+    );
+    Ok(traversal)
 }
 
 /// What the passes left for the end of the run.

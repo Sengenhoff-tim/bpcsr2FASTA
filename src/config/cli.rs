@@ -135,6 +135,13 @@ pub struct Cli {
     )]
     pub passes: u32,
 
+    /// With --passes > 1, the graphs parsed in the first pass are kept in memory, so later
+    /// passes don't read and parse the .bpcsr again. Their memory (about the size of the
+    /// decompressed input) is taken from the dedup tables' share of --memory; this flag
+    /// leaves it to the tables, and every pass reads the input.
+    #[arg(long = "no_keep_graphs")]
+    pub no_keep_graphs: bool,
+
     /// Detail of exceptions.log: 'info' logs what the run did (input, passes, progress,
     /// output, warnings); 'debug' adds internals (table sizing, per-writer stats, one line
     /// per graph).

@@ -11,20 +11,26 @@ use std::{
 };
 
 use anyhow::{Result, anyhow, ensure};
-use tracing::debug;
+use tracing::{debug, info, warn};
 
-use super::{PassFilter, TraversalParams, reader::read_graphs, sizing::Sizing, stages};
+use super::{
+    PassFilter, TraversalParams,
+    reader::{KeptGraphs, read_graphs, send_kept_graphs},
+    sizing::Sizing,
+    stages,
+};
 use crate::{
     dedup::{Partition, PartitionReport, Spiller, TableStats},
-    graph::{MAX_PTMS, MAX_VARIANTS, PathLimits, TraversalContext},
+    graph::{MAX_PTMS, MAX_VARIANTS, PathLimits, ProteinGraph, TraversalContext},
     input::BpcsrFile,
     model::{Interval, QueryIndex},
     output::OutputSender,
-    support::join_all,
+    support::{count, join_all},
 };
 
 /// Runs traversal passes. The threads of a pass live only for that pass; the writers'
-/// dedup tables and spill files persist between passes.
+/// dedup tables and spill files persist between passes, and with `keep_graphs_up_to` so
+/// do the graphs the first pass read (if they fit).
 pub struct Traversal {
     tmp_dir: PathBuf,
     limits: PathLimits,
@@ -32,6 +38,12 @@ pub struct Traversal {
     source: Arc<BpcsrFile>,
     tx_out: OutputSender,
     partitions: Vec<Partition>,
+    /// keep the graphs of the first pass, up to this many bytes
+    keep_graphs_up_to: Option<usize>,
+    /// the graphs of the first pass, in file order, once it kept them
+    kept: Option<Vec<Arc<ProteinGraph>>>,
+    /// passes run so far
+    pass: usize,
 }
 
 impl Traversal {
@@ -84,6 +96,9 @@ impl Traversal {
             source,
             tx_out,
             partitions,
+            keep_graphs_up_to: params.keep_graphs_up_to,
+            kept: None,
+            pass: 0,
         })
     }
 
@@ -124,6 +139,14 @@ impl Traversal {
         };
         let sizing = &self.sizing;
         let (source, tx_out, partitions) = (&*self.source, &self.tx_out, &mut self.partitions);
+        let kept = self.kept.as_deref();
+        // graphs to keep: read in the first pass of a traversal that keeps them
+        let first = self.pass == 0;
+        let mut keep = self
+            .keep_graphs_up_to
+            .filter(|_| first)
+            .map(KeptGraphs::up_to);
+        self.pass += 1;
 
         let start = Instant::now();
         let (n_graphs, reports) = thread::scope(|s| -> Result<_> {
@@ -134,7 +157,10 @@ impl Traversal {
                 stages::spawn_workers(s, sizing, &ctx, filter, txs_writer, rx_reuse)?;
 
             // a read error closes the job channel as well, so the pass runs dry first
-            let read = read_graphs(source, tx_jobs);
+            let read = match kept {
+                Some(graphs) => send_kept_graphs(graphs, tx_jobs),
+                None => read_graphs(source, tx_jobs, keep.as_mut()),
+            };
             let read_s = start.elapsed().as_secs_f64();
             let traversed = join_all(worker_handles);
             let traversed_s = start.elapsed().as_secs_f64();
@@ -151,6 +177,25 @@ impl Traversal {
             Ok((n_graphs, reports?))
         })?;
 
+        if let Some(keep) = keep {
+            match keep.graphs {
+                Some(graphs) => {
+                    info!(
+                        "KEEP: {} kept in memory for the next passes ({} MiB of {} MiB \
+                         reserved)",
+                        count(graphs.len(), "graph"),
+                        keep.bytes >> 20,
+                        keep.limit >> 20
+                    );
+                    self.kept = Some(graphs);
+                }
+                None => warn!(
+                    "KEEP: the graphs outgrew the ~{} MiB reserved for them (estimated from the \
+                     input's size); dropped, every pass reads the input",
+                    keep.limit >> 20
+                ),
+            }
+        }
         let mut report = PassReport {
             graphs: n_graphs,
             ..PassReport::default()

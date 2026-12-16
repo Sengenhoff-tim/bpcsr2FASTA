@@ -21,6 +21,8 @@ pub struct RunParams {
     pub zip: Option<u32>,
     /// traversal passes over all graphs, each keeping its share of the sequences
     pub passes: usize,
+    /// keep the graphs of the first pass for the later ones (memory from the tables' share)
+    pub keep_graphs: bool,
     pub traversal: TraversalParams,
     /// all memory the run may use (`--memory`)
     pub memory: u64,
@@ -42,6 +44,7 @@ impl RunParams {
             outdir: cli.outdir.clone(),
             zip: cli.zip.then_some(cli.zip_level),
             passes: cli.passes as usize,
+            keep_graphs: !cli.no_keep_graphs,
             traversal: TraversalParams {
                 threads: worker_threads(cli.threads),
                 limits: PathLimits {
@@ -53,6 +56,7 @@ impl RunParams {
                 table_budget: share(TABLE_MEMORY_PERCENT) as usize,
                 batch_budget: share(BATCH_MEMORY_PERCENT) as usize,
                 max_file_handles: cli.max_file_handles,
+                keep_graphs_up_to: None,
             },
             memory,
             dedup_budget: share(SHARD_DEDUP_MEMORY_PERCENT),

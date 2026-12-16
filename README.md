@@ -148,6 +148,7 @@ from there at the end, so a run with too little memory still finishes, only slow
 | `--memory` | | required | Memory the run may use, in GiB; 80% is used for the in-memory dedup tables |
 | `--threads` | | detected | Worker threads; by default the processors this process may use (CPU affinity and cgroup quota respected) |
 | `--passes` | `-p` | 1 | Divide the sequences into this many passes over all graphs (by sequence hash, so dedup stays exact). Less is deduplicated at a time and less spilled to disk, but every pass reads the input and repeats the search: only worth it when disk space for spilling is short |
+| `--no_keep_graphs` | | off | With `--passes` > 1 the graphs parsed in the first pass are kept in memory, so later passes don't read and parse the input again. Their memory (about the size of the decompressed input) comes out of the dedup tables' share; a warning on stderr says how much of `--memory` that is. This flag leaves it to the tables and reads the input in every pass |
 | `--bucket_size` | | 16 | Entries per bucket of the in-memory dedup tables |
 | `--max_file_handles` | | 80% of RLIMIT_NOFILE, clamped 64–8192 (Windows: 2048) | Spill files open at once during traversal, over all writers |
 | `--log_level` | | info | Detail of `exceptions.log`: `info` logs what the run did (input, passes, a progress line per minute, output, warnings); `debug` adds internals (table sizing, per-writer and eviction stats, one line per graph) |
@@ -164,7 +165,9 @@ fixed shares and sizes behind them, with the reason for each value, are in
    without a variable modification), so deduplicating per pass is global.
 2. **Reading**: every pass reads the `.bpcsr` and lays each graph out in memory (one block
    per node) while the previous graphs are traversed; accession names are learned on the
-   way. Nothing is converted to disk: a converted copy would be about as large (the pdb
+   way. With several passes, the first pass keeps the laid-out graphs (in memory taken
+   from the dedup tables) and later passes take them from there; if they outgrow that
+   memory they are dropped with a warning and every pass reads the input. Nothing is converted to disk: a converted copy would be about as large (the pdb
    intervals dominate) and parsing is not the limit.
 3. **Traversal**: per pass, all graphs are traversed against the query intervals. Results
    are deduplicated in memory by sequence; when memory runs out, entries are spilled to
