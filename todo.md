@@ -48,15 +48,24 @@ fewer pdbs the threading below (writers, 3T threads on T cores) starts to matter
 pdbs, reading ~86–160 s → ~10–23 s (estimate). Pipeline: `protgraph_elbpcsr_pdb` (production
 30, pipeline default 100).
 
-- [ ] **Sparse queries** (needs measurement): 5k with 1 vs 30 pdbs against ~1% of the ranges (and a narrow
-  targeted set). With wide gaps between queries, coarse pdbs prune less and the traversal
+- **Measurements queued** (16 Dec, starting ~15:22 UTC, detached; `/home/ubuntu/bench_pdbs/queue.sh`,
+  progress in `queue.log`). Results, one line per run: `builds.txt` (protgraph builds: time,
+  size, tracebacks), `sparse.txt`, `cold.txt`, `dense.txt` (wall, peak RSS, `PASS timing`,
+  `DONE`). Reader flags as production (`-v 3 -c 30 -l 500 -u 5000`, 32 threads); trypsin
+  runs `-c 2`. Note: with `-u 5000`, the production ranges above 5000 Da (up to 7337 Da) are
+  now left out with a warning instead of shrunk onto 5000. The production pipeline output
+  of 11 Dec (`thp1_test_run/out/protgraph/...`, 2.3 GB) was already built with
+  `-elbpcsr_pdb 2`.
+- [ ] **Sparse queries** (queued: `sparse.txt`): 5k with 1/2/5/30 pdbs against all ranges,
+  every 100th (383), and those narrowed to ±0.002 Da, warm, 3 runs each. With wide gaps between queries, coarse pdbs prune less and the traversal
   could enumerate nearly every path below the upper bound. Decides between 1 and 2–5.
-- [ ] **Cold reading on production size** (needs measurement): full production input at 2–5 pdbs vs 30, page cache
-  dropped (root) or a file not read recently; confirms the estimate above. Also the protgraph
-  build time at full size.
-- [ ] **Variant-rich / trypsin graphs** (needs measurement): repeat on a partition with the densest variant
-  proteins (P35555 465 variants, Q12809, P51787) and on a trypsin build (merged nodes, fewer
-  edges to the end), where remaining-weight intervals are less continuous.
+- [ ] **Cold reading on production size** (queued: `cold.txt`, build time in `builds.txt`):
+  production at 2 (existing), 5 (built by the queue) and 30 pdbs (existing, 16.3 GB), page
+  cache dropped before each run, 2 runs each; confirms the estimate above.
+- [ ] **Variant-rich / trypsin graphs** (queued: `dense.txt`): the 200 most variant-dense
+  production proteins (56–1368 variants each, P04637 the most; `in/dense200.txt`) at
+  1/2/5/30 pdbs, and a trypsin build of the 5k sample (2 missed cleavages) at 2/30 pdbs,
+  where remaining-weight intervals are less continuous; warm, 3 runs each.
 - [ ] Then set `protgraph_elbpcsr_pdb` in the pipeline (expected 2–5; other repo).
 
 - If the disk stays the limit, the input must get smaller: fewer pdbs, or gzip it (read
@@ -178,17 +187,58 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   it keep that point (the bounds are inclusive); inverted ranges are still an error. The
   run warns with the number left out, and once more if none is left; `recover_metadata -q`
   warns on stderr.
-- [ ] **Read the pass-split benchmark digests** (`/home/ubuntu/bench_pass_split/`, started at the
-  end of the 16 Dec session). `digests.txt`: one line per run output
-  (`peptides= ids= fingerprint= duplicate_sequences=`). Every `A_*` run must match the A
-  baseline (911,771,710 peptides, fingerprint `927e579cb202b2059fd77acf4b6fc849`,
-  0 duplicates). `B_*` runs compare to `B_p1_m100`/`B_p1`. `duplicate_sequences > 0` is
-  expected only for `*_mass*` (the removed mass split). Timings: `timings.txt` (big runs),
-  `small.txt` (`--memory 1` matrix), `keep.txt` (kept graphs), `frames.txt` (spill frames
-  vs streaming encoders).
+- [ ] **Digest the kept benchmark outputs, then read the result** (not started yet: run
+  `cd /home/ubuntu/bench_pass_split && setsid nohup ./digest_all.sh >/dev/null 2>&1 &`; it
+  fingerprints every `*/out` into `digests.txt` and then deletes it, ~600 GB, hours).
+  `digests.txt`: one line per run (`peptides= ids= fingerprint= duplicate_sequences=`).
+  Every `A_*` run must match the A baseline (911,771,710 peptides, fingerprint
+  `927e579cb202b2059fd77acf4b6fc849`, 0 duplicates); `B_*` runs compare to
+  `B_p1_m100`/`B_p1`; `duplicate_sequences > 0` is expected only for `*_mass*` (the removed
+  mass split). Kept outputs: `A_p1_before`, `A_p1`, `A_mass2/4`, `A_hash2/4`, `A_hash4_keep`,
+  `A_p1_frames`, `A_p1_streams`, `A_merge_hashmap_1/2`, `A_merge_sort_1/2`, `B_*`.
+  Timings: `timings.txt` (pass split), `small.txt` (`--memory 1` matrix), `keep.txt` (kept
+  graphs), `frames.txt` (spill frames vs streaming encoders), `merge.txt` (sort vs hash-map
+  merge), `files.txt` (512 vs 8192 spill files), `passes.txt` (1/10/100 passes),
+  `memshare.txt` (table share).
 
 ## Done
 
+- [x] **Unused pdb slots are (-1, -1), not `i64::MAX`** (16 Dec): protgraph writes NaN as
+  8 bytes of `0xff`. The reader only dropped `i64::MAX` slots, so every unused slot became an
+  interval [-1, -1] (6.4% of the slots at 30 pdbs, in 12% of the nodes; 1 slot in 1.3% of
+  the nodes at 2 pdbs), letting a path pass when its mass so far was in a query shifted by
+  1e-9 Da, and a peptide 1e-9 Da above a query's upper bound be emitted. Now (-1, -1) is
+  dropped and any other negative bound refused; the fixtures write (-1, -1), so the tests
+  cover the real format (3 tests failed on the old reader). 5k at 30 and 2 pdbs, production
+  queries: identical output, traversal time unchanged (4.9–5.0 s at 30 pdbs).
+- [x] **Passes split by sequence hash** (16 Dec): every pass searches all intervals and keeps
+  the sequences whose re-mixed hash falls into its share (`traversal/worker.rs` `pass_of`),
+  so each sequence is deduplicated in exactly one pass, exact for any graphs. The mass split
+  (`split_intervals`) wrote a sequence with several masses (`-vm`) once per pass: 92k–354k
+  duplicates on the 5k `-vm` build. 1, 10 and 100 passes give the same fingerprint; every
+  pass repeats the search (~0.4 s per pass on the 1k sample), so `--passes` only helps runs
+  that spill a lot.
+- [x] **Graphs kept in memory between passes** (16 Dec, default, `--no_keep_graphs` to turn
+  off): the first pass keeps the parsed graphs, later passes take them from memory. The
+  memory (file size × 1.15, gzip × 4) is reserved from the tables' share with a warning
+  giving its share of `--memory`; graphs outgrowing it are dropped with a warning. A, 4
+  passes: 2:15 → 1:50.
+- [x] **Spill memory within `--memory`** (16 Dec): a 32 KiB buffer per spill file, compressed
+  as independent zstd frames by one compressor per writer, instead of a streaming encoder
+  per file (~970 KiB each, ~7.8 GiB for 8192 files beyond `--memory`). A at `--memory 32`:
+  peak 33.8 → 26.2 GiB, 2:19 → 1:58, spill +4%. 16 files per writer by default (512 at
+  16 threads, as fast as 8192), within the handle limit and 2% of `--memory`.
+- [x] **Exact merge memory, sort-based grouping, splitting** (16 Dec): each spill file ends
+  with its record count and decompressed size (a skippable zstd frame); the merge groups a
+  file by sorting a 16-byte (hash, offset) index (8% less CPU than the hash map, same wall
+  time: the merge is bound by writing the output), so a file needs exactly its size + 16 B
+  per record (`EXPANSION_ESTIMATE` is gone). Files larger than a merge thread's share are
+  split by a salted sequence hash until they fit, so a spill never fails for lack of merge
+  memory; only copies of one sequence larger than all merge memory are refused.
+- [x] **High-level tests** (16 Dec): `tests/invariants.rs` (oracle, partly spilled runs,
+  heavy duplication, bounds, long peptides, passes, kept graphs, forced splits),
+  `tests/cli.rs`, `tests/recover_metadata.rs`; mutation checks for the pdb bound, evicted
+  buckets, the pass hash and the split.
 - [x] **Code layout refactor** (11 Dec, see `refactor_plan.md` and the README's "Code
   layout"): a directory per stage with a logic-free `mod.rs` and an orchestrator; thread
   bodies in `threads/`, apart from the logic; tunables in `config/tuning.rs` (now `config/defaults.rs`) with their

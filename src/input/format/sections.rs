@@ -102,8 +102,13 @@ pub fn read_sequences<R: BufRead>(
     Ok((codes, ends))
 }
 
+/// An unused pdb slot: protgraph writes NaN as 8 bytes of `0xff`, which read as -1 in both
+/// bounds. Real bounds are remaining weights, never negative.
+const EMPTY_PDB: (i64, i64) = (-1, -1);
+
 /// PDBs: `n_pdbs` (lower, upper) slots per node. Returns the flat, per node sorted
-/// intervals without sentinels plus cumulative end offsets per node.
+/// intervals without the unused slots ([`EMPTY_PDB`]) plus cumulative end offsets per
+/// node.
 pub fn read_pdbs<R: BufRead>(
     reader: &mut R,
     n_nodes: usize,
@@ -118,14 +123,18 @@ pub fn read_pdbs<R: BufRead>(
             let lower = reader.read_i64::<BigEndian>()?;
             let upper = reader.read_i64::<BigEndian>()?;
 
-            // skip sentinel
-            if lower == i64::MAX {
+            if (lower, upper) == EMPTY_PDB {
                 continue;
             }
-            if upper != i64::MAX && upper < lower {
+            if lower < 0 || upper < lower {
                 bail!(
-                    "pdb interval {} Da of node {node}: upper bound below lower bound",
-                    Interval { lower, upper }
+                    "pdb interval {} Da of node {node}: {}",
+                    Interval { lower, upper },
+                    if lower < 0 {
+                        "negative remaining weight"
+                    } else {
+                        "upper bound below lower bound"
+                    }
                 );
             }
             all.push(Interval { lower, upper });

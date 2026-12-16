@@ -17,7 +17,7 @@ use crate::{
         GraphReader, ReadAhead, count_varmods, first_location, is_gzip, open_bpcsr, open_graphs,
         read_full_graph, read_single_graph,
     },
-    test_common::fixture::{TestGraph, ptm_count, random_graph, write_bpcsr},
+    test_common::fixture::{PDB_SENTINEL, TestGraph, ptm_count, random_graph, write_bpcsr},
 };
 
 /// Reads every graph of an in-memory .bpcsr with the production reader.
@@ -65,11 +65,45 @@ fn reader_keeps_first_accession_and_skips_start_end_sequences() {
         let mut expected: Vec<_> = tg.pdbs[tg.targets[i] as usize]
             .iter()
             .copied()
-            .filter(|&(lo, _)| lo != i64::MAX)
+            .filter(|&p| p != PDB_SENTINEL)
             .collect();
         expected.sort_by_key(|&(lo, _)| lo);
         let got: Vec<_> = target.pdbs().map(|p| p.0).collect();
         assert_eq!(got, expected.iter().map(|p| p.0).collect::<Vec<_>>());
+    }
+}
+
+/// protgraph writes unused pdb slots as NaN, 8 bytes of `0xff`, read as (-1, -1): they
+/// are dropped, not kept as an interval that lets masses 1e-9 Da beyond a query pass. Any
+/// other negative bound, or an upper bound below the lower one, is a broken file.
+#[test]
+fn unused_pdb_slots_are_dropped_and_broken_ones_refused() {
+    let mut rng = StdRng::seed_from_u64(9);
+    let mut g = random_graph(&mut rng, 4, 3);
+    for slots in &mut g.pdbs {
+        *slots = vec![(5, 9), PDB_SENTINEL, (0, 0)];
+    }
+    let (graphs, _) = read_all(&write_bpcsr(std::slice::from_ref(&g))).unwrap();
+    let graph = &graphs[0];
+    let mut seen = 0;
+    for edge in graph.node(0).edges() {
+        let pdbs: Vec<_> = graph.node(edge.target()).pdbs().collect();
+        assert_eq!(pdbs, [(0, 0), (5, 9)]);
+        seen += 1;
+    }
+    assert!(seen > 0);
+
+    for (slot, reason) in [
+        ((-2, 9), "negative remaining weight"),
+        ((-1, 9), "negative remaining weight"),
+        ((9, 5), "upper bound below lower bound"),
+    ] {
+        g.pdbs[1][1] = slot;
+        let Err(err) = read_all(&write_bpcsr(std::slice::from_ref(&g))) else {
+            panic!("{slot:?} accepted");
+        };
+        let err = format!("{err:#}");
+        assert!(err.contains(reason), "{slot:?}: {err}");
     }
 }
 

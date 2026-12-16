@@ -10,7 +10,9 @@ use rand::{prelude::*, rngs::StdRng};
 
 use super::Interval;
 
-pub const PDB_SENTINEL: (i64, i64) = (i64::MAX, i64::MAX);
+/// An unused pdb slot as protgraph writes it: NaN as 8 bytes of `0xff`, which reads as -1
+/// in both bounds.
+pub const PDB_SENTINEL: (i64, i64) = (-1, -1);
 
 /// Qualifier strings as protgraph writes them (`&` between features, `OR[alt|alt]` with `,`
 /// inside an alternative) and their variable modification count: `VARMOD` features, an
@@ -244,7 +246,7 @@ pub fn reference_peptides(
 ) -> Vec<String> {
     fn passes(g: &TestGraph, node: usize, mass: i64, queries: &[Interval]) -> bool {
         g.pdbs[node].iter().any(|&(lo, hi)| {
-            lo != i64::MAX
+            (lo, hi) != PDB_SENTINEL
                 && queries
                     .iter()
                     .any(|q| lo <= q.upper - mass && hi >= q.lower - mass)

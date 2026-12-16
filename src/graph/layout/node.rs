@@ -131,7 +131,7 @@ impl<'a> Node<'a> {
         let mut i = 0;
         for p in 0..self.n_pdbs {
             let pdb = self.pdb(p);
-            // unused pdb slots hold i64::MAX
+            // saturating: a pdb bound may be i64::MAX (no upper limit)
             i = i.max(queries.start(pdb.lower.saturating_add(offset)));
             while i < q.len() && q[i].upper - offset < pdb.lower {
                 i += 1;
