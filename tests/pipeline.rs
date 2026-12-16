@@ -5,189 +5,30 @@
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
-    io::{Read, Write},
     path::Path,
 };
 
-use flate2::read::MultiGzDecoder;
-use rand::{RngExt, SeedableRng, rngs::StdRng};
 use tempfile::tempdir;
 
 mod common;
 
 use bpcsr_to_fasta::{
-    config::{RunParams, RunReport},
-    graph::{MAX_PTMS, MAX_VARIANTS, PathLimits},
+    config::RunReport,
+    graph::{MAX_PTMS, MAX_VARIANTS},
     input::{GRAPH_INDEX_FILE, open_graphs},
-    model::{ACC_BYTES, Interval, decode_accs, merge_intervals},
+    model::Interval,
     output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RunRecord, output_path},
     recover::{EmitRules, recover},
     run,
     traversal::TraversalParams,
 };
-use common::fixture::{TestGraph, make_consistent, random_graph, reference_peptides, write_bpcsr};
-
-/// Limits of all runs: variants at the CLI default, modifications below it (so that they
-/// prune the fixture's qualifiers).
-const LIMITS: PathLimits = PathLimits {
-    variants: 3,
-    ptms: 1,
-    missed_cleavages: 2,
+use common::{
+    fixture::write_bpcsr,
+    run::{
+        Case, LIMITS, Peptides, expected, multi_pass_case, params, random_case, read_file,
+        read_output, write_input,
+    },
 };
-
-/// (sequence, sorted accession names), sorted
-type Peptides = Vec<(String, Vec<String>)>;
-
-fn params(
-    outdir: &Path,
-    zip: bool,
-    threads: usize,
-    table_budget: usize,
-    bucket_size: usize,
-) -> RunParams {
-    RunParams {
-        outdir: outdir.to_path_buf(),
-        zip: zip.then_some(3),
-        passes: 1,
-        exit_after_run: false,
-        traversal: TraversalParams {
-            threads,
-            limits: LIMITS,
-            bucket_size,
-            table_budget,
-            batch_budget: 0,
-            max_file_handles: Some(8),
-        },
-        memory: table_budget as u64 + (64 << 20),
-        dedup_budget: 64 << 20,
-    }
-}
-
-fn read_file(path: &Path, zip: bool) -> Vec<u8> {
-    let raw = fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    if !zip {
-        return raw;
-    }
-    let mut out = Vec::new();
-    MultiGzDecoder::new(&raw[..]).read_to_end(&mut out).unwrap();
-    out
-}
-
-/// Parses the three output files and checks their internal consistency.
-fn read_output(outdir: &Path, zip: bool) -> Peptides {
-    let fasta =
-        String::from_utf8(read_file(&output_path(outdir, PEPTIDES_FILE, zip), zip)).unwrap();
-    let meta = read_file(&output_path(outdir, METADATA_FILE, zip), zip);
-    let accessions: Vec<String> =
-        String::from_utf8(read_file(&output_path(outdir, ACCESSIONS_FILE, zip), zip))
-            .unwrap()
-            .lines()
-            .skip(1)
-            .enumerate()
-            .map(|(i, line)| {
-                let (id, acc) = line.split_once(',').unwrap();
-                assert_eq!(id.parse::<usize>().unwrap(), i);
-                acc.to_string()
-            })
-            .collect();
-
-    assert_eq!(meta[0] as usize, ACC_BYTES, "id width byte");
-    let ids: Vec<u32> = decode_accs(&meta[1..]).collect();
-    assert_eq!((meta.len() - 1) % ACC_BYTES, 0);
-
-    let mut next_start = 0usize;
-    let mut out = Vec::new();
-    for record in fasta.split('>').skip(1) {
-        let mut lines = record.lines();
-        let header = lines.next().unwrap();
-        let (start, count) = header.strip_prefix("pg|").unwrap().split_once(':').unwrap();
-        let (start, count) = (
-            start.parse::<usize>().unwrap(),
-            count.parse::<usize>().unwrap() + 1,
-        );
-        assert_eq!(start, next_start, "id ranges must be contiguous");
-        next_start += count;
-        let seq: String = lines.collect();
-        let mut accs: Vec<String> = ids[start..start + count]
-            .iter()
-            .map(|&id| accessions[id as usize].clone())
-            .collect();
-        accs.sort();
-        out.push((seq, accs));
-    }
-    assert_eq!(
-        next_start,
-        ids.len(),
-        "metadata holds ids no peptide refers to"
-    );
-    out.sort();
-    out
-}
-
-/// Reference: per interval, every matching path maps its sequence to its graph's
-/// accession; sequences are unique within an interval, mappings are unique.
-fn expected(graphs: &[TestGraph], intervals: &[Interval]) -> Peptides {
-    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
-    for g in graphs {
-        for seq in reference_peptides(
-            g,
-            intervals,
-            LIMITS.variants,
-            LIMITS.ptms,
-            LIMITS.missed_cleavages,
-        ) {
-            groups.entry(seq).or_default().push(g.accessions[0].clone());
-        }
-    }
-    let mut out: Peptides = groups
-        .into_iter()
-        .map(|(seq, mut accs)| {
-            accs.sort();
-            accs.dedup();
-            (seq, accs)
-        })
-        .collect();
-    out.sort();
-    out
-}
-
-struct Case {
-    graphs: Vec<TestGraph>,
-    intervals: Vec<Interval>,
-}
-
-fn random_case(seed: u64) -> Case {
-    random_case_with(seed, 1..5, 50..300)
-}
-
-/// Like `random_case`, with `n_intervals` intervals of width `width` before merging.
-fn random_case_with(
-    seed: u64,
-    n_intervals: std::ops::Range<usize>,
-    width: std::ops::Range<i64>,
-) -> Case {
-    let mut rng = StdRng::seed_from_u64(seed);
-    let graphs = (0..rng.random_range(3..10))
-        .map(|_| {
-            let (n, p) = (rng.random_range(5..40), rng.random_range(2..5));
-            let mut g = random_graph(&mut rng, n, p);
-            // shared accessions across graphs
-            g.accessions[0] = format!("P{}", rng.random_range(0..4));
-            g
-        })
-        .collect();
-    let intervals = (0..rng.random_range(n_intervals))
-        .map(|_| {
-            let lower = rng.random_range(0..700);
-            Interval {
-                lower,
-                upper: lower + rng.random_range(width.clone()),
-            }
-        })
-        .collect();
-    let intervals = merge_intervals(intervals).into_vec();
-    Case { graphs, intervals }
-}
 
 fn run_case(
     case: &Case,
@@ -255,16 +96,6 @@ fn spilling_dedup_matches_reference() {
         spilled >= 5,
         "tiny tables should spill ({spilled} of 15 runs)"
     );
-}
-
-/// A case for several passes: graphs consistent like real data (see `make_consistent`)
-/// and many narrow intervals, so the split has something to partition.
-fn multi_pass_case(seed: u64) -> Case {
-    let case = random_case_with(seed, 6..12, 5..40);
-    Case {
-        graphs: case.graphs.into_iter().map(make_consistent).collect(),
-        ..case
-    }
 }
 
 #[test]
@@ -472,24 +303,6 @@ fn recovery_explains_every_output_peptide() {
         assert!(by_seq.is_empty());
     }
     assert!(checked > 50, "too few peptides checked ({checked})");
-}
-
-/// Writes the graphs as a `.bpcsr`, gzipped if `gzip` (in two members, as `cat`ing
-/// gzipped parts would).
-fn write_input(path: &Path, graphs: &[TestGraph], gzip: bool) {
-    let bytes = write_bpcsr(graphs);
-    if !gzip {
-        fs::write(path, bytes).unwrap();
-        return;
-    }
-    let mut out = Vec::new();
-    let half = bytes.len() / 2;
-    for part in [&bytes[..half], &bytes[half..]] {
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        gz.write_all(part).unwrap();
-        out.extend(gz.finish().unwrap());
-    }
-    fs::write(path, out).unwrap();
 }
 
 /// A gzipped input gives the same output as the plain one, in one and several passes.

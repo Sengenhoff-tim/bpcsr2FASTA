@@ -1,13 +1,25 @@
 //! Graph locations, full graph reading and path recovery (`recover`).
 
-use std::io::{Cursor, Seek, SeekFrom};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::{Cursor, Seek, SeekFrom},
+    path::Path,
+};
 
 use rand::{SeedableRng, rngs::StdRng};
+use tempfile::tempdir;
 
 use crate::{
+    graph::PathLimits,
     input::{BpcsrGraphs, FullGraph, NO_POSITION, read_full_graph},
-    recover::{describe, find_paths},
-    test_common::fixture::{random_graph, write_bpcsr},
+    model::{Interval, encode_acc},
+    output::{ACCESSIONS_FILE, OutputBatch, OutputSink, output_path, write_accessions},
+    recover::{Construction, EmitRules, Recovered, Recovery, RunOutput, describe, find_paths},
+    test_common::{
+        fixture::{random_graph, write_bpcsr},
+        packed,
+    },
 };
 
 #[test]
@@ -166,4 +178,191 @@ fn a_first_residue_node_without_position_gives_an_unknown_start() {
     g.position[2] = NO_POSITION;
     let c = describe(&g, &find_paths(&g, b"PEPWDE")[0]);
     assert_eq!(c.start, None);
+}
+
+// ---- which paths the run emitted ----
+
+fn construction(variants: u32, ptms: u32, missed_cleavages: u32, mass: i64) -> Construction {
+    Construction {
+        accession: "P1".into(),
+        start: Some(3),
+        end: None,
+        missed_cleavages,
+        variants,
+        ptms,
+        mass,
+        qualifiers: Vec::new(),
+    }
+}
+
+#[test]
+fn emitted_checks_every_limit_and_inclusive_query_bounds() {
+    let intervals = [
+        Interval {
+            lower: 100,
+            upper: 200,
+        },
+        Interval {
+            lower: 300,
+            upper: 300,
+        },
+    ];
+    let rules = EmitRules {
+        limits: PathLimits {
+            variants: 2,
+            ptms: 1,
+            missed_cleavages: 3,
+        },
+        intervals: &intervals,
+    };
+    let emitted = |v, p, c, m| construction(v, p, c, m).emitted(&rules);
+    assert!(
+        emitted(2, 1, 3, 100),
+        "every count at its limit, mass at a lower bound"
+    );
+    assert!(
+        emitted(0, 0, 0, 200) && emitted(0, 0, 0, 300),
+        "upper bounds count"
+    );
+    assert!(!emitted(3, 0, 0, 150), "variants");
+    assert!(!emitted(0, 2, 0, 150), "modifications");
+    assert!(!emitted(0, 0, 4, 150), "missed cleavages");
+    assert!(!emitted(0, 0, 0, 99) && !emitted(0, 0, 0, 250) && !emitted(0, 0, 0, 301));
+}
+
+#[test]
+fn csv_has_one_row_per_path() {
+    let mut with_qualifiers = construction(1, 1, 0, 1_234_500_000_001);
+    with_qualifiers.end = Some(9);
+    with_qualifiers.qualifiers = vec!["VARIANT[4:4,A -> C]".into(), "VARMOD[5:5,M:16]".into()];
+    let recovery = Recovery {
+        rows: vec![
+            Recovered {
+                peptide: 7,
+                construction: construction(0, 0, 2, 500_000_000_000),
+            },
+            Recovered {
+                peptide: 7,
+                construction: with_qualifiers,
+            },
+        ],
+        unexplained: Vec::new(),
+    };
+    let csv = |rules: Option<&EmitRules>| {
+        let mut out = Vec::new();
+        recovery.write_csv(&mut out, rules).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    assert_eq!(
+        csv(None),
+        "ID,ACC,SPOS,EPOS,MSSCLVG,VARS,PTMS,MASS,EMITTED,QUALIFIERS\n\
+         7,P1,3,?,2,0,0,500.000000000,,\n\
+         7,P1,3,9,0,1,1,1234.500000001,,\"VARIANT[4:4,A -> C]|VARMOD[5:5,M:16]\"\n",
+        "a field with commas is quoted"
+    );
+    let intervals = [Interval {
+        lower: 0,
+        upper: 600_000_000_000,
+    }];
+    let rules = EmitRules {
+        limits: PathLimits {
+            variants: 3,
+            ptms: 3,
+            missed_cleavages: 3,
+        },
+        intervals: &intervals,
+    };
+    let rows: Vec<String> = csv(Some(&rules))
+        .lines()
+        .skip(1)
+        .map(String::from)
+        .collect();
+    assert!(
+        rows[0].contains(",true,") && rows[1].contains(",false,"),
+        "{rows:?}"
+    );
+}
+
+// ---- reading a run's output back ----
+
+/// Writes an output directory with peptides `seqs[k]` owning `accs[k]`.
+fn write_output(outdir: &Path, zip: bool, seqs: &[&str], accs: &[&[u32]]) {
+    let sink = OutputSink::spawn(outdir, zip.then_some(3)).unwrap();
+    let sender = sink.sender();
+    // two batches, so a zipped output has more than one gzip member
+    for half in [0..seqs.len() / 2, seqs.len() / 2..seqs.len()] {
+        let mut batch = OutputBatch::default();
+        for k in half {
+            let ids: Vec<u8> = accs[k].iter().flat_map(|&a| encode_acc(a)).collect();
+            batch.push(&packed(seqs[k]), &ids);
+        }
+        sender.send(batch).unwrap();
+    }
+    drop(sender);
+    sink.finish().unwrap();
+    let names: Vec<String> = (0..4).map(|i| format!("P{i}")).collect();
+    write_accessions(outdir, &names, zip.then_some(3)).unwrap();
+}
+
+#[test]
+fn run_output_reads_plain_and_zipped_output_alike() {
+    let seqs = [
+        "PEPTIDE",
+        "ACDK",
+        "KLMNPQRSTVWYACDEFGHIKLMNPQRSTVWYACDEFGHIKLMNPQRSTVWYACDEFGHIK",
+        "WW",
+    ];
+    let accs: [&[u32]; 4] = [&[0], &[1, 3], &[2], &[0, 1, 2]];
+    let dir = tempdir().unwrap();
+    for zip in [false, true] {
+        let outdir = dir.path().join(format!("zip_{zip}"));
+        write_output(&outdir, zip, &seqs, &accs);
+        let output = RunOutput::open(&outdir).unwrap();
+        assert_eq!(output.accessions().unwrap(), ["P0", "P1", "P2", "P3"]);
+
+        // header ids are the positions of the first accession: 0, 1, 3, 4
+        let got = output.peptides(&BTreeSet::from([4, 0, 3])).unwrap();
+        let summary: Vec<_> = got
+            .iter()
+            .map(|p| {
+                (
+                    p.id,
+                    String::from_utf8(p.seq.clone()).unwrap(),
+                    p.acc_ids.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (0, seqs[0].to_string(), vec![0]),
+                (3, seqs[2].to_string(), vec![2]),
+                (4, seqs[3].to_string(), vec![0, 1, 2]),
+            ],
+            "zip {zip}"
+        );
+
+        let err = output
+            .peptides(&BTreeSet::from([2]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("2 is not a peptide id"), "{err}");
+    }
+}
+
+#[test]
+fn run_output_refuses_incomplete_directories() {
+    let dir = tempdir().unwrap();
+    let err = RunOutput::open(dir.path()).err().unwrap().to_string();
+    assert!(err.contains("no peptides.fasta"), "{err}");
+
+    write_output(dir.path(), false, &["ACDK", "PEPTIDE"], &[&[0], &[1]]);
+    let accessions = output_path(dir.path(), ACCESSIONS_FILE, false);
+    fs::write(&accessions, "id,accession\n0,P0\n2,P2\n").unwrap();
+    let err = RunOutput::open(dir.path())
+        .unwrap()
+        .accessions()
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("ids must count up from 0"), "{err}");
 }

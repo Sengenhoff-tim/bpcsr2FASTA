@@ -7,3 +7,6 @@ mod table;
 pub use partition::{Partition, PartitionReport};
 pub use spill::{ShardBuffer, Spiller};
 pub use table::{DedupTable, Entry, TableConfig, TableStats};
+
+#[cfg(test)]
+mod tests;

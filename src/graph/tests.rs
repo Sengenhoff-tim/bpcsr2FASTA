@@ -5,7 +5,10 @@ use std::{io::Cursor, path::PathBuf};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 use crate::{
-    graph::{MAX_PTMS, MAX_VARIANTS, PathLimits, PathState, ProteinGraph, ROOT, TraversalContext},
+    graph::{
+        MAX_PTMS, MAX_VARIANTS, PathLimits, PathState, ProteinGraph, ROOT, RawEdge, RawNode,
+        TraversalContext,
+    },
     input::{AccessionTable, read_single_graph},
     model::{Interval, QueryIndex, WEIGHT_FACTOR, merge_intervals, pack_codes_into, unpack_into},
     test_common::fixture::{
@@ -413,5 +416,87 @@ impl ProteinGraph {
                 .iter()
                 .flat_map(|state| self.node(state.node).seq()),
         );
+    }
+}
+
+/// Each limit prunes exactly when exceeded: a path at the limit passes, one more fails.
+#[test]
+fn process_edge_prunes_exactly_above_each_limit() {
+    // root -> A -> terminal; the edge onto A applies 2 variants, 1 modification, 1 cleavage
+    let onto_a = [RawEdge {
+        target: 1,
+        variants: 2,
+        ptms: 1,
+        cleaved: true,
+    }];
+    let to_end = [RawEdge {
+        target: 2,
+        variants: 0,
+        ptms: 0,
+        cleaved: false,
+    }];
+    let everything = [Interval {
+        lower: 0,
+        upper: 1000,
+    }];
+    let seq = [1u8];
+    let nodes = [
+        RawNode {
+            mono_weight: 0,
+            pdbs: &everything,
+            edges: &onto_a,
+            seq: &[],
+        },
+        RawNode {
+            mono_weight: 71,
+            pdbs: &everything,
+            edges: &to_end,
+            seq: &seq,
+        },
+        RawNode {
+            mono_weight: 0,
+            pdbs: &everything,
+            edges: &[],
+            seq: &[],
+        },
+    ];
+    let graph = ProteinGraph::build(0, &nodes).unwrap();
+    let edge = graph.node(ROOT).edges().next().unwrap();
+    // a path that already has 1 of each
+    let current = PathState {
+        node: ROOT,
+        variants: 1,
+        ptms: 1,
+        missed_cleavages: 1,
+        mass: 29,
+    };
+    let at = PathLimits {
+        variants: 3,
+        ptms: 2,
+        missed_cleavages: 2,
+    };
+    let step = |limits: PathLimits| {
+        let ctx = TraversalContext {
+            limits,
+            queries: QueryIndex::new(merge_intervals(everything.to_vec())),
+        };
+        graph.process_edge(edge, &ctx, &current)
+    };
+
+    let next = step(at).expect("every count exactly at its limit");
+    assert_eq!(next.node, edge.target());
+    assert_eq!(
+        (next.variants, next.ptms, next.missed_cleavages, next.mass),
+        (3, 2, 2, 100)
+    );
+    for over in [
+        PathLimits { variants: 2, ..at },
+        PathLimits { ptms: 1, ..at },
+        PathLimits {
+            missed_cleavages: 1,
+            ..at
+        },
+    ] {
+        assert!(step(over).is_none(), "{over:?}");
     }
 }

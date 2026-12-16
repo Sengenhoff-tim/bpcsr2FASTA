@@ -1,0 +1,199 @@
+//! The `bpcsr_to_fasta` binary as a user runs it: flags, the query CSV, exit codes, error
+//! messages and `exceptions.log`.
+
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+use tempfile::{TempDir, tempdir};
+
+mod common;
+
+use bpcsr_to_fasta::{output::PEPTIDES_FILE, support::LOG_FILE};
+use common::run::{
+    Case, expected, multi_pass_case, random_case, read_output, write_input, write_queries,
+};
+
+/// A working directory with `database.bpcsr` and `queries.csv` of `case`.
+fn setup(case: &Case) -> TempDir {
+    let dir = tempdir().unwrap();
+    write_input(&dir.path().join("database.bpcsr"), &case.graphs, false);
+    write_queries(&dir.path().join("queries.csv"), &case.intervals);
+    dir
+}
+
+/// Runs the binary in `dir` (where it writes `exceptions.log`) with `args`.
+fn bpcsr_to_fasta(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bpcsr_to_fasta"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// The arguments of a run of the files of [`setup`] with the limits of `common::run::LIMITS`,
+/// output to `out`; the global bounds let every query through. `extra` replaces the value
+/// of a flag given here (clap refuses a flag given twice), other flags are appended.
+fn run_args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "-g",
+        "database.bpcsr",
+        "-q",
+        "queries.csv",
+        "-o",
+        "out",
+        "--max_variants",
+        "3",
+        "--max_ptms",
+        "1",
+        "--max_missed_cleavages",
+        "2",
+        "--lower_bound",
+        "0",
+        "--upper_bound",
+        "10",
+        "--threads",
+        "2",
+        "--memory",
+        "1",
+    ];
+    let mut extra = extra.iter().copied();
+    while let Some(arg) = extra.next() {
+        // only flags are looked up: a value such as "3" also occurs among the values here
+        match args.iter().position(|a| arg.starts_with('-') && *a == arg) {
+            Some(i) => args[i + 1] = extra.next().unwrap(),
+            None => args.push(arg),
+        }
+    }
+    args
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn a_run_writes_the_expected_peptides_and_its_log() {
+    let case = random_case(7);
+    let dir = setup(&case);
+    let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+
+    let got = read_output(&dir.path().join("out"), false);
+    assert!(!got.is_empty(), "the case should find peptides");
+    assert_eq!(got, expected(&case.graphs, &case.intervals));
+
+    let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+    for line in ["CONFIG:", "PASS 1/1", "DONE:"] {
+        assert!(log.contains(line), "{line} missing from the log:\n{log}");
+    }
+    assert!(!log.contains("ERROR"), "{log}");
+}
+
+/// `-z` output decompresses to the same peptides; other thread counts, bucket sizes and
+/// several passes give them too. (Spilling needs more data than `--memory 1` holds; the
+/// library tests in `pipeline.rs` cover it.)
+#[test]
+fn zipped_and_multi_pass_runs_give_the_same_peptides() {
+    // consistent graphs: a sequence has one mass, so it is found in one pass only
+    let case = multi_pass_case(8);
+    let dir = setup(&case);
+    let want = expected(&case.graphs, &case.intervals);
+    assert!(!want.is_empty(), "the case should find peptides");
+
+    let runs: [(&[&str], bool); 3] = [
+        (&["-z", "--zip_level", "1"], true),
+        (&["--threads", "1", "--bucket_size", "1"], false),
+        (&["--passes", "3", "-z"], true),
+    ];
+    for (extra, zip) in runs {
+        let out = bpcsr_to_fasta(dir.path(), &run_args(extra));
+        assert!(out.status.success(), "{extra:?}: {}", stderr(&out));
+        assert_eq!(read_output(&dir.path().join("out"), zip), want, "{extra:?}");
+        assert!(
+            !dir.path().join("out/tmp").exists(),
+            "{extra:?}: tmp dir left behind"
+        );
+    }
+    let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+    // the log is the last run's
+    assert!(log.contains("PASS 2/") && log.contains("DONE:"), "{log}");
+}
+
+/// Errors of the run exit with 1 and `error: <what>` on stderr.
+#[test]
+fn run_errors_exit_with_1_and_the_reason() {
+    let case = random_case(7);
+    let dir = setup(&case);
+    fs::write(dir.path().join("inverted.csv"), "lower,upper\n7,6\n").unwrap();
+    fs::write(dir.path().join("broken.csv"), "lower,upper\nsix,7\n").unwrap();
+
+    let cases: [(&[&str], &str); 5] = [
+        (&["-q", "missing.csv"], "missing.csv"),
+        (&["-q", "inverted.csv"], "lower bound above upper bound"),
+        (&["-q", "broken.csv"], "broken.csv"),
+        (&["-g", "missing.bpcsr"], "missing.bpcsr"),
+        (
+            &["--lower_bound", "20"],
+            "--lower_bound 20 is above --upper_bound 10",
+        ),
+    ];
+    for (extra, reason) in cases {
+        let _ = fs::remove_file(dir.path().join(LOG_FILE));
+        let out = bpcsr_to_fasta(dir.path(), &run_args(extra));
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(1), "{extra:?}: {err}");
+        assert!(
+            err.starts_with("error: ") && err.contains(reason),
+            "{extra:?}: {err}"
+        );
+        // the query file is read before logging starts; later errors are logged too
+        if extra[0] == "-g" {
+            let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+            assert!(log.contains("ERROR") && log.contains(reason), "{log}");
+        }
+    }
+    assert!(!dir.path().join("out").join(PEPTIDES_FILE).exists());
+}
+
+/// clap refuses bad command lines with 2 before anything runs (no log file).
+#[test]
+fn bad_command_lines_exit_with_2() {
+    let dir = tempdir().unwrap();
+    let cases: [(&[&str], &str); 7] = [
+        (&[], "--graphs"),
+        (&["--max_vars", "3"], "--max_vars"),
+        (&["--avail_memory", "1"], "--avail_memory"),
+        (&["--max_variants", "1000"], "1000"),
+        (&["--zip_level", "10"], "10"),
+        (&["--passes", "0"], "0"),
+        (&["--log_level", "trace"], "trace"),
+    ];
+    for (extra, named) in cases {
+        let args = if extra.is_empty() {
+            vec!["--memory", "1"]
+        } else {
+            run_args(extra)
+        };
+        let out = bpcsr_to_fasta(dir.path(), &args);
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}: {err}");
+        assert!(err.contains(named), "{extra:?}: {err}");
+    }
+    assert!(!dir.path().join(LOG_FILE).exists());
+
+    let help = bpcsr_to_fasta(dir.path(), &["--help"]);
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    for flag in [
+        "--graphs",
+        "--queries",
+        "--outdir",
+        "--max_variants",
+        "--memory",
+    ] {
+        assert!(help.contains(flag), "{flag} missing from --help");
+    }
+}

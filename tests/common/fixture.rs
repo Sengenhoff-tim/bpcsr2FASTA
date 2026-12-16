@@ -2,7 +2,7 @@
 //! .bpcsr graph, a writer and parser for the file format, a random graph generator and
 //! a naive reference traversal.
 //!
-//! Shared by the unit tests (included via `#[path]` from `src/tests/graph/mod.rs`) and the
+//! Shared by the unit tests (included via `#[path]` from `src/test_common.rs`) and the
 //! integration tests; the including module provides `Interval`.
 #![allow(dead_code)]
 

@@ -3,8 +3,19 @@ use std::{io::Write, path::PathBuf};
 use rand::{Rng, RngExt};
 use tempfile::NamedTempFile;
 
+use clap::{Parser, error::ErrorKind};
+use tracing::level_filters::LevelFilter;
+
 use crate::{
-    config::{defaults::GIB, read_query_csv},
+    config::{
+        Cli, LogLevel,
+        defaults::{
+            BATCH_MEMORY_PERCENT, DEFAULT_BUCKET_SIZE, DEFAULT_LIMIT, DEFAULT_LOWER_BOUND,
+            DEFAULT_PASSES, DEFAULT_UPPER_BOUND, DEFAULT_ZIP_LEVEL, GIB,
+            SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT,
+        },
+        read_query_csv,
+    },
     graph::PathLimits,
     model::WEIGHT_FACTOR,
     traversal::TraversalParams,
@@ -153,4 +164,150 @@ fn test_read_query_csv_rejects_inverted_bounds() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("--lower_bound"), "{err}");
+}
+
+// ---- command line ----
+
+/// The required arguments plus `extra`.
+fn parse(extra: &[&str]) -> Result<Cli, clap::Error> {
+    let required = [
+        "bpcsr_to_fasta",
+        "-g",
+        "in.bpcsr",
+        "-q",
+        "q.csv",
+        "-o",
+        "out",
+        "--memory",
+        "10",
+    ];
+    Cli::try_parse_from(required.iter().chain(extra))
+}
+
+#[test]
+fn cli_defaults_come_from_config_defaults() {
+    let cli = parse(&[]).unwrap();
+    assert_eq!(
+        (cli.max_variants, cli.max_ptms, cli.max_missed_cleavages),
+        (DEFAULT_LIMIT, DEFAULT_LIMIT, DEFAULT_LIMIT)
+    );
+    assert_eq!(
+        (cli.lower_bound, cli.upper_bound),
+        (DEFAULT_LOWER_BOUND, DEFAULT_UPPER_BOUND)
+    );
+    assert_eq!(cli.zip_level, DEFAULT_ZIP_LEVEL);
+    assert_eq!(cli.bucket_size, DEFAULT_BUCKET_SIZE);
+    assert_eq!(cli.passes, DEFAULT_PASSES);
+    assert_eq!(cli.log_level, LogLevel::Info);
+    assert!(!cli.zip);
+    assert_eq!((cli.threads, cli.max_file_handles), (None, None));
+    assert_eq!(cli.graphs, PathBuf::from("in.bpcsr"));
+}
+
+#[test]
+fn cli_names_every_flag() {
+    let cli = parse(&[
+        "-z",
+        "--zip_level",
+        "9",
+        "-v",
+        "5",
+        "--max_ptms",
+        "2",
+        "-c",
+        "1",
+        "-l",
+        "500",
+        "-u",
+        "5000",
+        "--bucket_size",
+        "8",
+        "-p",
+        "3",
+        "--log_level",
+        "debug",
+        "--threads",
+        "4",
+        "--max_file_handles",
+        "100",
+    ])
+    .unwrap();
+    assert!(cli.zip);
+    assert_eq!(cli.zip_level, 9);
+    assert_eq!(
+        (cli.max_variants, cli.max_ptms, cli.max_missed_cleavages),
+        (5, 2, 1)
+    );
+    assert_eq!((cli.lower_bound, cli.upper_bound), (500, 5000));
+    assert_eq!((cli.bucket_size, cli.passes), (8, 3));
+    assert_eq!(cli.log_level, LogLevel::Debug);
+    assert_eq!((cli.threads, cli.max_file_handles), (Some(4), Some(100)));
+}
+
+#[test]
+fn cli_refuses_missing_out_of_range_and_old_arguments() {
+    let no_memory = Cli::try_parse_from(["x", "-g", "a", "-q", "b", "-o", "c"]).unwrap_err();
+    assert_eq!(no_memory.kind(), ErrorKind::MissingRequiredArgument);
+    for bad in [
+        &["--max_variants", "255"][..],
+        &["--max_ptms", "255"],
+        &["--zip_level", "10"],
+        &["--passes", "0"],
+        &["--bucket_size", "0"],
+        &["--threads", "0"],
+        &["--log_level", "trace"],
+    ] {
+        assert!(parse(bad).is_err(), "{bad:?}");
+    }
+    // the names before the rename are gone
+    for old in ["--max_vars", "--avail_processors", "--avail_memory"] {
+        let err = parse(&[old, "3"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnknownArgument, "{old}");
+    }
+}
+
+#[test]
+fn run_params_follow_the_command_line() {
+    let cli = parse(&[
+        "-v",
+        "4",
+        "--max_ptms",
+        "2",
+        "-c",
+        "1",
+        "--threads",
+        "3",
+        "-p",
+        "2",
+    ])
+    .unwrap();
+    let p = RunParams::from_cli(&cli);
+    assert_eq!(
+        p.traversal.limits,
+        PathLimits {
+            variants: 4,
+            ptms: 2,
+            missed_cleavages: 1
+        }
+    );
+    assert_eq!((p.traversal.threads, p.passes), (3, 2));
+    assert_eq!(p.zip, None, "the level counts only with -z");
+    assert!(p.exit_after_run);
+    assert_eq!(p.outdir, PathBuf::from("out"));
+
+    let memory = 10 * GIB;
+    assert_eq!(p.memory, memory);
+    let share = |percent: u64| memory / 100 * percent;
+    assert_eq!(p.traversal.table_budget as u64, share(TABLE_MEMORY_PERCENT));
+    assert_eq!(p.traversal.batch_budget as u64, share(BATCH_MEMORY_PERCENT));
+    assert_eq!(p.dedup_budget, share(SHARD_DEDUP_MEMORY_PERCENT));
+
+    let zipped = RunParams::from_cli(&parse(&["-z", "--zip_level", "6"]).unwrap());
+    assert_eq!(zipped.zip, Some(6));
+}
+
+#[test]
+fn log_levels_map_to_filters() {
+    assert_eq!(LogLevel::Info.filter(), LevelFilter::INFO);
+    assert_eq!(LogLevel::Debug.filter(), LevelFilter::DEBUG);
 }

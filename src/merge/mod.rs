@@ -5,3 +5,6 @@ mod group;
 mod shards;
 
 pub use shards::{dedup_spilled, spill_need};
+
+#[cfg(test)]
+mod tests;

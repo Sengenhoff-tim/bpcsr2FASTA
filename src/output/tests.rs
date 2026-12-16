@@ -7,8 +7,8 @@ use flate2::{bufread::GzDecoder, read::MultiGzDecoder};
 use tempfile::tempdir;
 
 use super::{
-    FormattedBatch, METADATA_FILE, OutputBatch, OutputSink, PEPTIDES_FILE, RunRecord, output_path,
-    push_decimal,
+    ACCESSIONS_FILE, FileStream, FormattedBatch, METADATA_FILE, OutputBatch, OutputSink,
+    PEPTIDES_FILE, RunRecord, output_path, push_decimal, push_fasta, write_accessions,
 };
 use crate::{
     graph::PathLimits,
@@ -258,4 +258,110 @@ fn decimal_matches_format() {
         push_decimal(&mut buf, v);
         assert_eq!(buf, format!("x{v}").into_bytes(), "{v}");
     }
+}
+
+#[test]
+fn fasta_lines_wrap_at_60_residues() {
+    let residues = b"ACDEFGHIKLMNPQRSTVWY".repeat(7);
+    for len in [1, 59, 60, 61, 120, 121] {
+        let mut batch = OutputBatch::default();
+        batch.push(&packed(&residues[..len]), &ids(&[1, 2]));
+        let mut fasta = Vec::new();
+        push_fasta(&mut fasta, &batch, 41).unwrap();
+        let text = String::from_utf8(fasta).unwrap();
+        let mut lines = text.lines();
+        assert_eq!(
+            lines.next(),
+            Some(">pg|41:1"),
+            "id of the first accession, count - 1"
+        );
+        let lines: Vec<_> = lines.collect();
+        assert_eq!(lines.len(), len.div_ceil(60), "{len} residues");
+        assert!(lines.iter().all(|l| l.len() <= 60));
+        assert_eq!(lines.concat().as_bytes(), &residues[..len]);
+        assert!(text.ends_with('\n'));
+    }
+}
+
+#[test]
+fn malformed_batches_are_refused() {
+    let mut no_accessions = OutputBatch::default();
+    no_accessions.push(&packed(b"PEPTIDE"), &[]);
+    let mut fasta = Vec::new();
+    let err = push_fasta(&mut fasta, &no_accessions, 0).unwrap_err();
+    assert!(err.to_string().contains("without accessions"), "{err}");
+
+    let dir = tempdir().unwrap();
+    let sink = OutputSink::spawn(dir.path(), None).unwrap();
+    let sender = sink.sender();
+    let err = sender.format(OutputBatch::default()).err().unwrap();
+    assert!(err.to_string().contains("empty output batch"), "{err}");
+    let mut partial_id = OutputBatch::default();
+    partial_id.push(&packed(b"KR"), &[1, 0, 0]);
+    let err = sender.format(partial_id).err().unwrap();
+    assert!(err.to_string().contains("multiple of"), "{err}");
+    drop(sender);
+    sink.finish().unwrap();
+}
+
+#[test]
+fn the_sink_counts_peptides_and_accession_ids() {
+    let dir = tempdir().unwrap();
+    let sink = OutputSink::spawn(dir.path(), None).unwrap();
+    let sender = sink.sender();
+    for batch in batches_for_zip() {
+        sender.send(batch).unwrap();
+    }
+    drop(sender);
+    let stats = sink.finish().unwrap();
+    // 5 batches of 50 peptides with 2 accession ids each
+    assert_eq!((stats.peptides, stats.accessions), (250, 500));
+    let meta = fs::read(output_path(dir.path(), METADATA_FILE, false)).unwrap();
+    assert_eq!(meta.len(), 1 + 500 * ACC_BYTES);
+}
+
+#[test]
+fn output_paths_get_gz_with_zip() {
+    let dir = std::path::Path::new("out");
+    assert_eq!(
+        output_path(dir, PEPTIDES_FILE, false),
+        dir.join("peptides.fasta")
+    );
+    assert_eq!(
+        output_path(dir, PEPTIDES_FILE, true),
+        dir.join("peptides.fasta.gz")
+    );
+}
+
+#[test]
+fn accessions_csv_lists_ids_in_order() {
+    let dir = tempdir().unwrap();
+    let names = ["P12345".to_string(), "Q9-2".to_string()];
+    let expected = "id,accession\n0,P12345\n1,Q9-2\n";
+
+    let plain = dir.path().join("plain");
+    write_accessions(&plain, &names, None).unwrap();
+    let csv = fs::read_to_string(output_path(&plain, ACCESSIONS_FILE, false)).unwrap();
+    assert_eq!(csv, expected);
+
+    let zipped = dir.path().join("zipped");
+    write_accessions(&zipped, &names, Some(6)).unwrap();
+    let gz = fs::read(output_path(&zipped, ACCESSIONS_FILE, true)).unwrap();
+    assert_eq!(gunzip_all(&gz), expected.as_bytes());
+}
+
+#[test]
+fn file_stream_writes_in_queue_order() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("f");
+    let stream = FileStream::open(fs::File::create(&path).unwrap()).unwrap();
+    let mut expected = Vec::new();
+    // more buffers than the queue holds, one larger than the BufWriter's buffer
+    for i in 0..64u8 {
+        let chunk = vec![i; if i == 7 { 1 << 17 } else { i as usize + 1 }];
+        expected.extend(&chunk);
+        stream.write(chunk).unwrap();
+    }
+    stream.finish().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), expected);
 }
