@@ -152,11 +152,22 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
     matched reliably (variant nodes have no position).
 ## 4. Smaller open items (16 Dec)
 
-- [ ] **Dedup table share of `--memory`: try 85% and 90%** (`TABLE_MEMORY_PERCENT`, now
-  80%). Spill memory now counts against `--memory` (32 KiB frame buffers instead of a
-  streaming zstd encoder per shard, ~970 KiB each: 8192 shards had used ~7.8 GiB on top).
-  A spilling run on A at `--memory 32` now peaks at 26.2 GiB (82%), as runs that never
-  spill do. Measure A at 85% and 90% (peak RSS, wall) before raising the default.
+- [x] **Dedup table share of `--memory`: kept at 80%** (16 Dec, `TABLE_MEMORY_PERCENT`).
+  Spill memory now counts against `--memory` (32 KiB frame buffers instead of a streaming
+  zstd encoder per shard, ~970 KiB each: 8192 shards had used ~7.8 GiB on top), so a
+  spilling run peaks at 82%. Measured on A at `--memory 32`, one pass, alternating, 2 runs
+  each (`/home/ubuntu/bench_pass_split/memshare.txt`):
+
+  | Share | Wall | Peak RSS | Spill (compressed) |
+  |---|---|---|---|
+  | 80% | 1:58, 2:11 | 26.2–26.3 GiB | 15.25 GB |
+  | 85% | 2:02, 2:14 | 27.8–27.9 GiB | 15.22 GB |
+  | 90% | 2:05, 2:16 | 29.3 GiB | 15.18 GB |
+
+  All within the limit, but no gain: A has far more distinct peptides than any share holds,
+  so the spill barely shrinks (−0.4% at 90%) and the time does not improve (+3–7 s, within
+  the noise). A larger share only helps runs that nearly fit in memory, at the cost of
+  headroom on every run.
 - [ ] **Query file errors are not logged.** The query file is read before logging starts, so
   a bad `-q` file (unreadable, bad numbers, inverted range) is reported on stderr with exit
   code 1 but never reaches `exceptions.log`. Start logging first, or log the error once the
