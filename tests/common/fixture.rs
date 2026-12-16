@@ -234,20 +234,20 @@ pub fn random_graph(rng: &mut StdRng, n_nodes: usize, n_pdbs: usize) -> TestGrap
 
 /// Naive traversal straight from the file model: enumerates every root→end path within
 /// the limits where, after each step, some node interval overlaps some query interval
-/// shifted by the weight so far. Returns the sequences (without start/end node).
+/// shifted by the mass so far. Returns the sequences (without start/end node).
 pub fn reference_peptides(
     g: &TestGraph,
     queries: &[Interval],
-    max_vars: u16,
+    max_variants: u16,
     max_ptms: u16,
-    max_cleavages: u16,
+    max_missed_cleavages: u16,
 ) -> Vec<String> {
-    fn passes(g: &TestGraph, node: usize, tv: i64, queries: &[Interval]) -> bool {
+    fn passes(g: &TestGraph, node: usize, mass: i64, queries: &[Interval]) -> bool {
         g.pdbs[node].iter().any(|&(lo, hi)| {
             lo != i64::MAX
                 && queries
                     .iter()
-                    .any(|q| lo <= q.upper - tv && hi >= q.lower - tv)
+                    .any(|q| lo <= q.upper - mass && hi >= q.lower - mass)
         })
     }
 
@@ -257,10 +257,10 @@ pub fn reference_peptides(
         queries: &[Interval],
         limits: (u16, u16, u16),
         node: usize,
-        var: u16,
+        variants: u16,
         ptms: u16,
-        clv: u16,
-        tv: i64,
+        missed_cleavages: u16,
+        mass: i64,
         path: &mut Vec<usize>,
         out: &mut Vec<String>,
     ) {
@@ -275,15 +275,30 @@ pub fn reference_peptides(
         }
         for e in g.edges_of(node) {
             let t = g.targets[e] as usize;
-            let var = var + g.vc[e] as u16;
+            let variants = variants + g.vc[e] as u16;
             let ptms = ptms + ptm_count(&g.qualifiers[e]);
-            let clv = clv + (g.cleaved[e] != 0) as u16;
-            let tv = tv + g.weights[t];
-            if var > limits.0 || ptms > limits.1 || clv > limits.2 || !passes(g, t, tv, queries) {
+            let missed_cleavages = missed_cleavages + (g.cleaved[e] != 0) as u16;
+            let mass = mass + g.weights[t];
+            if variants > limits.0
+                || ptms > limits.1
+                || missed_cleavages > limits.2
+                || !passes(g, t, mass, queries)
+            {
                 continue;
             }
             path.push(t);
-            dfs(g, queries, limits, t, var, ptms, clv, tv, path, out);
+            dfs(
+                g,
+                queries,
+                limits,
+                t,
+                variants,
+                ptms,
+                missed_cleavages,
+                mass,
+                path,
+                out,
+            );
             path.pop();
         }
     }
@@ -292,7 +307,7 @@ pub fn reference_peptides(
     dfs(
         g,
         queries,
-        (max_vars, max_ptms, max_cleavages),
+        (max_variants, max_ptms, max_missed_cleavages),
         0,
         0,
         0,

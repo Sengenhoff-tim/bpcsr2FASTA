@@ -1,5 +1,6 @@
 //! The single-threaded depth-first search over a graph: its limits and queries
-//! ([`TraversalContext`]), the state per path step ([`PathState`]), and the search itself.
+//! ([`TraversalContext`], [`PathLimits`]), the state per path step ([`PathState`]), and
+//! the search itself.
 
 use std::ops::Range;
 
@@ -10,25 +11,35 @@ use crate::{
     model::QueryIndex,
 };
 
+/// The most a peptide may have of each count (`--max_variants`, `--max_ptms`,
+/// `--max_missed_cleavages`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PathLimits {
+    /// variants (protgraph `VC`)
+    pub variants: u16,
+    /// variable modifications (`VARMOD` qualifiers)
+    pub ptms: u16,
+    pub missed_cleavages: u16,
+}
+
 /// Limits and query intervals a traversal checks against.
 #[derive(Debug, Clone)]
 pub struct TraversalContext {
-    pub max_variants: u16,
-    pub max_ptms: u16,
-    pub max_missed_cleavages: u16,
+    pub limits: PathLimits,
     pub queries: QueryIndex,
 }
 
-/// State after stepping onto a node; a path is a list of these.
+/// State after stepping onto a node; a path is a list of these. The counts and the mass
+/// are sums over the path so far.
 #[derive(Debug, Clone, Copy)]
 pub struct PathState {
     /// word offset of the node block in the graph arena
     pub node: u32,
-    pub var: u16,
-    /// variable modifications so far
+    pub variants: u16,
     pub ptms: u16,
-    pub cleaves: u16,
-    pub tv: i64,
+    pub missed_cleavages: u16,
+    /// 1e-9 Da
+    pub mass: i64,
 }
 
 impl ProteinGraph {
@@ -40,32 +51,33 @@ impl ProteinGraph {
         ctx: &TraversalContext,
         current: &PathState,
     ) -> Option<PathState> {
-        let cleaves = current.cleaves + edge.cleaves();
-        if cleaves > ctx.max_missed_cleavages {
+        let limits = &ctx.limits;
+        let missed_cleavages = current.missed_cleavages + edge.cleaved() as u16;
+        if missed_cleavages > limits.missed_cleavages {
             return None;
         }
 
-        let var = current.var + edge.variants();
-        if var > ctx.max_variants {
+        let variants = current.variants + edge.variants();
+        if variants > limits.variants {
             return None;
         }
 
         let ptms = current.ptms + edge.ptms();
-        if ptms > ctx.max_ptms {
+        if ptms > limits.ptms {
             return None;
         }
 
         let target = edge.target();
         let node = self.node(target);
-        let tv = current.tv + node.mono_weight();
+        let mass = current.mass + node.mono_weight();
 
-        node.has_overlapping_interval(&ctx.queries, tv)
+        node.has_overlapping_interval(&ctx.queries, mass)
             .then_some(PathState {
                 node: target,
-                var,
+                variants,
                 ptms,
-                cleaves,
-                tv,
+                missed_cleavages,
+                mass,
             })
     }
 
@@ -84,10 +96,10 @@ impl ProteinGraph {
     ) -> Result<()> {
         let root = PathState {
             node: ROOT,
-            var: 0,
+            variants: 0,
             ptms: 0,
-            cleaves: 0,
-            tv: 0,
+            missed_cleavages: 0,
+            mass: 0,
         };
         let edges = self.node(ROOT).edges();
         for edge in edges.skip(root_edges.start).take(root_edges.len()) {

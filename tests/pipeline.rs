@@ -17,21 +17,23 @@ mod common;
 
 use bpcsr_to_fasta::{
     config::{RunParams, RunReport},
-    graph::{MAX_PTMS as MAX_PTMS_SUPPORTED, MAX_VARIANTS},
+    graph::{MAX_PTMS, MAX_VARIANTS, PathLimits},
     input::{GRAPH_INDEX_FILE, open_graphs},
     model::{ACC_BYTES, Interval, decode_accs, merge_intervals},
     output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RunRecord, output_path},
-    recover::{Limits, recover},
+    recover::{EmitRules, recover},
     run,
     traversal::TraversalParams,
 };
 use common::fixture::{TestGraph, make_consistent, random_graph, reference_peptides, write_bpcsr};
 
-/// Variant limit of all runs (the CLI default).
-const MAX_VARS: u16 = 3;
-/// Variable modification limit of all runs (below the CLI default, so that it prunes the
-/// fixture's qualifiers).
-const MAX_PTMS: u16 = 1;
+/// Limits of all runs: variants at the CLI default, modifications below it (so that they
+/// prune the fixture's qualifiers).
+const LIMITS: PathLimits = PathLimits {
+    variants: 3,
+    ptms: 1,
+    missed_cleavages: 2,
+};
 
 /// (sequence, sorted accession names), sorted
 type Peptides = Vec<(String, Vec<String>)>;
@@ -50,13 +52,11 @@ fn params(
         exit_after_run: false,
         traversal: TraversalParams {
             threads,
-            max_vars: MAX_VARS,
-            max_ptms: MAX_PTMS,
-            max_cleavages: 2,
+            limits: LIMITS,
             bucket_size,
             table_budget,
             batch_budget: 0,
-            max_handles: Some(8),
+            max_file_handles: Some(8),
         },
         memory: table_budget as u64 + (64 << 20),
         dedup_budget: 64 << 20,
@@ -129,7 +129,13 @@ fn read_output(outdir: &Path, zip: bool) -> Peptides {
 fn expected(graphs: &[TestGraph], intervals: &[Interval]) -> Peptides {
     let mut groups: HashMap<String, Vec<String>> = HashMap::new();
     for g in graphs {
-        for seq in reference_peptides(g, intervals, MAX_VARS, MAX_PTMS, 2) {
+        for seq in reference_peptides(
+            g,
+            intervals,
+            LIMITS.variants,
+            LIMITS.ptms,
+            LIMITS.missed_cleavages,
+        ) {
             groups.entry(seq).or_default().push(g.accessions[0].clone());
         }
     }
@@ -319,8 +325,8 @@ fn limits_above_the_edge_format_are_rejected() {
 
     type Set = fn(&mut TraversalParams);
     let cases: [(&str, Set); 2] = [
-        ("max_vars", |p| p.max_vars = MAX_VARIANTS + 1),
-        ("max_ptms", |p| p.max_ptms = MAX_PTMS_SUPPORTED + 1),
+        ("max_variants", |p| p.limits.variants = MAX_VARIANTS + 1),
+        ("max_ptms", |p| p.limits.ptms = MAX_PTMS + 1),
     ];
     for (name, set) in cases {
         let mut p = params(&outdir, false, 1, 1 << 20, 4);
@@ -433,31 +439,18 @@ fn recovery_explains_every_output_peptide() {
 
         let recovery = recover(&outdir, &ids, None).unwrap();
         assert!(recovery.unexplained.is_empty(), "seed {seed}");
-        let limits = Limits {
-            max_vars: MAX_VARS as u32,
-            max_ptms: MAX_PTMS as u32,
-            max_missed_cleavages: 2,
+        let rules = EmitRules {
+            limits: LIMITS,
             intervals: &case.intervals,
         };
         // the run recorded the same limits and intervals for recover_metadata
         let record = RunRecord::read(&outdir).unwrap().expect("run_params.txt");
-        assert_eq!(
-            (
-                record.max_vars,
-                record.max_ptms,
-                record.max_missed_cleavages
-            ),
-            (
-                limits.max_vars,
-                limits.max_ptms,
-                limits.max_missed_cleavages
-            )
-        );
+        assert_eq!(record.limits, LIMITS);
         assert_eq!(record.intervals, case.intervals);
         // emitted accessions per peptide id, in id order = fasta order
         let mut emitted: std::collections::BTreeMap<u64, BTreeSet<String>> = Default::default();
         for row in &recovery.rows {
-            if row.construction.emitted(&limits) {
+            if row.construction.emitted(&rules) {
                 emitted
                     .entry(row.peptide)
                     .or_default()

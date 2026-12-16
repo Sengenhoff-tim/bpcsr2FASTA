@@ -10,13 +10,18 @@ use super::{
     FormattedBatch, METADATA_FILE, OutputBatch, OutputSink, PEPTIDES_FILE, RunRecord, output_path,
     push_decimal,
 };
-use crate::model::{ACC_BYTES, Interval, decode_accs, encode_acc, encode_residue, pack_codes_into};
+use crate::{
+    graph::PathLimits,
+    model::{ACC_BYTES, Interval, decode_accs, encode_acc, encode_residue, pack_codes_into},
+};
 
 fn record() -> RunRecord {
     RunRecord {
-        max_vars: 3,
-        max_ptms: 1,
-        max_missed_cleavages: 30,
+        limits: PathLimits {
+            variants: 3,
+            ptms: 1,
+            missed_cleavages: 30,
+        },
         intervals: vec![
             Interval {
                 lower: 500_000_000_000,
@@ -45,15 +50,15 @@ fn run_record_roundtrips_exactly() {
 #[test]
 fn malformed_run_records_are_refused() {
     let dir = tempdir().unwrap();
-    let path = dir.path().join(super::RUN_PARAMS_FILE);
-    let full = "max_vars=3\nmax_ptms=1\nmax_missed_cleavages=30\ninterval=1,2\n";
+    let path = dir.path().join(super::RUN_RECORD_FILE);
+    let full = "max_variants=3\nmax_ptms=1\nmax_missed_cleavages=30\ninterval=1,2\n";
     for bad in [
-        "max_vars=3\nmax_ptms=1\ninterval=1,2\n", // missing key
-        "max_vars=x\nmax_ptms=1\nmax_missed_cleavages=30\n", // not a number
-        &format!("{full}interval=5,4\n"),         // empty interval
-        &format!("{full}interval=0,1\n"),         // not sorted
-        &format!("{full}speed=fast\n"),           // unknown key
-        &format!("{full}interval\n"),             // no '='
+        "max_variants=3\nmax_ptms=1\ninterval=1,2\n", // missing key
+        "max_variants=x\nmax_ptms=1\nmax_missed_cleavages=30\n", // not a number
+        &format!("{full}interval=5,4\n"),             // empty interval
+        &format!("{full}interval=0,1\n"),             // not sorted
+        &format!("{full}speed=fast\n"),               // unknown key
+        &format!("{full}interval\n"),                 // no '='
     ] {
         std::fs::write(&path, bad).unwrap();
         assert!(RunRecord::read(dir.path()).is_err(), "{bad:?}");

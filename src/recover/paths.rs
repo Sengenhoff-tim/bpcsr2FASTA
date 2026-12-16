@@ -1,6 +1,7 @@
 //! Finds the paths of a graph that spell a peptide and describes how each was built.
 
 use crate::{
+    graph::PathLimits,
     input::{FullGraph, NO_POSITION, count_varmods, first_location},
     model::Interval,
 };
@@ -15,7 +16,7 @@ pub struct Construction {
     pub start: Option<u32>,
     pub end: Option<u32>,
     pub missed_cleavages: u32,
-    /// VC sum (what `--max_vars` limits)
+    /// VC sum (what `--max_variants` limits)
     pub variants: u32,
     /// VARMOD qualifiers (an `OR` counts its smallest alternative; what `--max_ptms` limits)
     pub ptms: u32,
@@ -25,21 +26,21 @@ pub struct Construction {
     pub qualifiers: Vec<String>,
 }
 
-/// Run limits to tell which paths the run itself would have emitted.
-pub struct Limits<'a> {
-    pub max_vars: u32,
-    pub max_ptms: u32,
-    pub max_missed_cleavages: u32,
+/// What a run emits: paths within its limits whose mass is in one of its queries.
+pub struct EmitRules<'a> {
+    pub limits: PathLimits,
     /// sorted and merged query intervals (1e-9 Da)
     pub intervals: &'a [Interval],
 }
 
 impl Construction {
-    pub fn emitted(&self, limits: &Limits) -> bool {
-        self.variants <= limits.max_vars
-            && self.ptms <= limits.max_ptms
-            && self.missed_cleavages <= limits.max_missed_cleavages
-            && limits
+    /// Whether the run with `rules` would emit this path.
+    pub fn emitted(&self, rules: &EmitRules) -> bool {
+        let limits = &rules.limits;
+        self.variants <= limits.variants.into()
+            && self.ptms <= limits.ptms.into()
+            && self.missed_cleavages <= limits.missed_cleavages.into()
+            && rules
                 .intervals
                 .iter()
                 .any(|iv| iv.lower <= self.mass && self.mass <= iv.upper)

@@ -1,10 +1,10 @@
 //! Worker batches.
 
-use super::{MemBuffer, MemRecord};
+use super::{WorkerBatch, WorkerRecord};
 
 #[test]
 fn mem_buffer_roundtrip() {
-    let mut buf = MemBuffer::with_capacity(1024);
+    let mut buf = WorkerBatch::with_capacity(1024);
     buf.push(1, 10, b"abc");
     buf.push(2, 20, b"");
     buf.push(3, 30, b"defgh");
@@ -12,17 +12,17 @@ fn mem_buffer_roundtrip() {
     assert_eq!(
         recs,
         [
-            MemRecord {
+            WorkerRecord {
                 hash: 1,
                 acc: 10,
                 seq: b"abc"
             },
-            MemRecord {
+            WorkerRecord {
                 hash: 2,
                 acc: 20,
                 seq: b""
             },
-            MemRecord {
+            WorkerRecord {
                 hash: 3,
                 acc: 30,
                 seq: b"defgh"

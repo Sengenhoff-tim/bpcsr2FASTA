@@ -10,6 +10,7 @@ pub(crate) use layout::COUNT_CAP;
 pub(crate) use layout::{Edge, Node, RawEdge, RawNode};
 pub use layout::{MAX_PTMS, MAX_VARIANTS};
 pub(crate) use protein_graph::{ProteinGraph, ROOT};
+pub use traversal::PathLimits;
 #[cfg(test)]
 pub(crate) use traversal::PathState;
 pub(crate) use traversal::TraversalContext;

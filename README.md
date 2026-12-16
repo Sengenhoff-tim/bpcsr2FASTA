@@ -16,7 +16,7 @@ This tool processes protein graphs against mass range queries to identify matchi
 
 | Argument | Short | Long | Default | Description |
 |----------|-------|------|---------|-------------|
-| Max variants | `-v` | `--max_vars` | 3 | Maximum sequence variants per peptide (protgraph `VC`), at most 254 |
+| Max variants | `-v` | `--max_variants` | 3 | Maximum sequence variants per peptide (protgraph `VC`), at most 254 |
 | Max variable modifications | | `--max_ptms` | 3 | Maximum variable modifications per peptide, at most 254: `VARMOD` qualifiers of graphs built with protgraph `-vm` (an `OR` counts its smallest alternative). Set it to the search engine's maximum. protgraph builds the modifications into the graph, so the reader adds none itself |
 | Max missed cleavages | `-c` | `--max_missed_cleavages` | 3 | Maximum cleavage misses. For full digestion, this describes maximum peptide length |
 | Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da), clamps as sanity check |
@@ -30,12 +30,12 @@ This tool processes protein graphs against mass range queries to identify matchi
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `--avail_processors` | detected | Worker threads; by default the processors this process may use (CPU affinity and cgroup quota respected) |
-| `--avail_memory` | Required | Available RAM in GB; 80% is used for the in-memory dedup tables |
+| `--threads` | detected | Worker threads; by default the processors this process may use (CPU affinity and cgroup quota respected) |
+| `--memory` | Required | Memory the run may use, in GiB; 80% is used for the in-memory dedup tables |
 | `--bucket_size` | 16 | Entries per bucket of the in-memory dedup tables |
 | `--max_file_handles` | 80% of RLIMIT_NOFILE, clamped 64–8192 (Windows: 2048) | Spill files open at once during traversal, over all writers |
 
-Queue depths and buffer sizes are derived from `--avail_processors` and `--avail_memory`; the
+Queue depths and buffer sizes are derived from `--threads` and `--memory`; the
 fixed shares and sizes behind them, with the reason for each value, are in
 `src/config/defaults.rs`, together with the argument defaults.
 
@@ -75,7 +75,7 @@ what failed, from the outside in, e.g.
 | `metadata.bin` | first byte: id width, always 4; then the accession ids of all peptides in fasta order, u32 little endian each. Peptide ids `start .. start + count` belong to the header |
 | `accessions.csv` | `id,accession` |
 | `graphs.idx` | byte offset of every graph in the input `.bpcsr` (plus its path and size), for `recover_metadata`; never compressed. With gzipped input the offsets count decompressed bytes, and recovery decompresses the file up to the last graph it needs |
-| `run_params.txt` | the run's `max_vars`, `max_ptms`, `max_missed_cleavages` and merged query intervals (1e-9 Da), so `recover_metadata` can tell which paths the run emitted; never compressed |
+| `run_params.txt` | the run's `max_variants`, `max_ptms`, `max_missed_cleavages` and merged query intervals (1e-9 Da), so `recover_metadata` can tell which paths the run emitted; never compressed |
 
 With `-z`, the first three are gzip compressed. `peptides.fasta.gz` and `metadata.bin.gz` are
 compressed in parallel as one gzip member per output batch; `gunzip`, `zcat` and
@@ -111,7 +111,7 @@ bpcsr_to_fasta \
   -g proteins.bpcsr \
   -q ranges.csv \
   -o results/ \
-  --avail_memory 8
+  --memory 8
 ```
 
 ### Input File Format For Ranges File (ranges.csv)
@@ -124,7 +124,7 @@ lower,upper
 
 ### Full Example
 
-Processes with 5 variants per peptide, 2 missed cleavages, mass range clamped to 500–5000 Da, parallelized across 16 CPUs with 32 GB RAM and larger dedup buckets, compressed output.
+Processes with 5 variants per peptide, 2 missed cleavages, mass range clamped to 500–5000 Da, parallelized across 16 threads with 32 GiB of memory and larger dedup buckets, compressed output.
 
 ```
 bpcsr_to_fasta \
@@ -136,8 +136,8 @@ bpcsr_to_fasta \
   -c 2 \
   -l 500 \
   -u 5000 \
-  --avail_processors 16 \
-  --avail_memory 32 \
+  --threads 16 \
+  --memory 32 \
   --bucket_size 16
 ```
 ## Code layout

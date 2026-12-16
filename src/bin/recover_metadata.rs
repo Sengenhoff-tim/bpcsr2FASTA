@@ -11,7 +11,7 @@
 //! - `MSSCLVG`, `VARS`: missed cleavages and variant count, as the run counts them
 //! - `PTMS`: variable modifications (`VARMOD` qualifiers, protgraph `-vm`)
 //! - `MASS`: Da
-//! - `EMITTED`: whether the run would emit this path (within its `--max_vars`, `--max_ptms`
+//! - `EMITTED`: whether the run would emit this path (within its `--max_variants`, `--max_ptms`
 //!   and `--max_missed_cleavages`, mass in a query). The run's limits and merged queries
 //!   come from its `run_params.txt`; the flags below override them. Empty for older runs
 //!   without that file unless `--queries` is given.
@@ -32,9 +32,10 @@ use bpcsr_to_fasta::{
         defaults::{DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_UPPER_BOUND},
         read_query_csv,
     },
+    graph::PathLimits,
     model::{Interval, merge_intervals},
     output::RunRecord,
-    recover::{Limits, recover},
+    recover::{EmitRules, recover},
 };
 
 #[derive(Parser)]
@@ -61,22 +62,22 @@ struct Args {
     queries: Option<PathBuf>,
 
     #[arg(
-        short = 'v', long = "max_vars",
-        help = format!("--max_vars for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
+        short = 'v', long = "max_variants", value_name = "N",
+        help = format!("--max_variants for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
     )]
-    max_vars: Option<u32>,
+    max_variants: Option<u16>,
 
     #[arg(
-        long = "max_ptms",
+        long = "max_ptms", value_name = "N",
         help = format!("--max_ptms for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
     )]
-    max_ptms: Option<u32>,
+    max_ptms: Option<u16>,
 
     #[arg(
-        short = 'c', long = "max_missed_cleavages",
+        short = 'c', long = "max_missed_cleavages", value_name = "N",
         help = format!("--max_missed_cleavages for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
     )]
-    max_missed_cleavages: Option<u32>,
+    max_missed_cleavages: Option<u16>,
 
     /// --lower_bound in Da for the --queries CSV
     #[arg(short = 'l', long = "lower_bound", default_value_t = DEFAULT_LOWER_BOUND)]
@@ -130,14 +131,16 @@ fn try_main() -> Result<()> {
         (None, None) => None,
     };
     // a flag, else the run's value, else the run default
-    let limit = |flag: Option<u32>, of_run: fn(&RunRecord) -> u32| {
-        flag.or(record.as_ref().map(of_run))
-            .unwrap_or(DEFAULT_LIMIT.into())
+    let run_limits = record.as_ref().map(|r| r.limits);
+    let limit = |flag: Option<u16>, of_run: fn(PathLimits) -> u16| {
+        flag.or(run_limits.map(of_run)).unwrap_or(DEFAULT_LIMIT)
     };
-    let limits = intervals.as_deref().map(|intervals| Limits {
-        max_vars: limit(args.max_vars, |r| r.max_vars),
-        max_ptms: limit(args.max_ptms, |r| r.max_ptms),
-        max_missed_cleavages: limit(args.max_missed_cleavages, |r| r.max_missed_cleavages),
+    let rules = intervals.as_deref().map(|intervals| EmitRules {
+        limits: PathLimits {
+            variants: limit(args.max_variants, |l| l.variants),
+            ptms: limit(args.max_ptms, |l| l.ptms),
+            missed_cleavages: limit(args.max_missed_cleavages, |l| l.missed_cleavages),
+        },
         intervals,
     });
 
@@ -149,7 +152,7 @@ fn try_main() -> Result<()> {
         ),
         None => Box::new(io::stdout().lock()),
     };
-    recovery.write_csv(sink, limits.as_ref())?;
+    recovery.write_csv(sink, rules.as_ref())?;
 
     if !recovery.unexplained.is_empty() {
         bail!(

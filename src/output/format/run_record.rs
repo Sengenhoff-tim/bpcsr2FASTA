@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! # comment
-//! max_vars=3
+//! max_variants=3
 //! max_ptms=3
 //! max_missed_cleavages=30
 //! interval=500000000000,500002000000     one line per merged interval, 1e-9 Da
@@ -19,24 +19,22 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::model::Interval;
+use crate::{graph::PathLimits, model::Interval};
 
 /// Name of the run record in the output directory.
-pub const RUN_PARAMS_FILE: &str = "run_params.txt";
+pub const RUN_RECORD_FILE: &str = "run_params.txt";
 
 /// What decides whether a path is emitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRecord {
-    pub max_vars: u32,
-    pub max_ptms: u32,
-    pub max_missed_cleavages: u32,
+    pub limits: PathLimits,
     /// sorted and merged
     pub intervals: Vec<Interval>,
 }
 
 impl RunRecord {
     pub fn write(&self, outdir: &Path) -> Result<()> {
-        let path = outdir.join(RUN_PARAMS_FILE);
+        let path = outdir.join(RUN_RECORD_FILE);
         let file =
             fs::File::create(&path).with_context(|| format!("creating {}", path.display()))?;
         let mut w = BufWriter::new(file);
@@ -44,9 +42,10 @@ impl RunRecord {
             w,
             "# bpcsr_to_fasta run parameters for recover_metadata; masses in 1e-9 Da"
         )?;
-        writeln!(w, "max_vars={}", self.max_vars)?;
-        writeln!(w, "max_ptms={}", self.max_ptms)?;
-        writeln!(w, "max_missed_cleavages={}", self.max_missed_cleavages)?;
+        let limits = &self.limits;
+        writeln!(w, "max_variants={}", limits.variants)?;
+        writeln!(w, "max_ptms={}", limits.ptms)?;
+        writeln!(w, "max_missed_cleavages={}", limits.missed_cleavages)?;
         for iv in &self.intervals {
             writeln!(w, "interval={},{}", iv.lower, iv.upper)?;
         }
@@ -56,7 +55,7 @@ impl RunRecord {
 
     /// The record of the run in `outdir`, `None` if it wrote none (older runs).
     pub fn read(outdir: &Path) -> Result<Option<Self>> {
-        let path = outdir.join(RUN_PARAMS_FILE);
+        let path = outdir.join(RUN_RECORD_FILE);
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -68,7 +67,7 @@ impl RunRecord {
     }
 
     fn parse(text: &str) -> Result<Self> {
-        let (mut vars, mut ptms, mut cleavages) = (None, None, None);
+        let (mut variants, mut ptms, mut cleavages) = (None, None, None);
         let mut intervals = Vec::new();
         for line in text.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
@@ -77,9 +76,9 @@ impl RunRecord {
             let Some((key, value)) = line.split_once('=') else {
                 bail!("line without '=': {line:?}");
             };
-            let number = |v: &str| v.trim().parse::<u32>().with_context(|| format!("{line:?}"));
+            let number = |v: &str| v.trim().parse::<u16>().with_context(|| format!("{line:?}"));
             match key.trim() {
-                "max_vars" => vars = Some(number(value)?),
+                "max_variants" => variants = Some(number(value)?),
                 "max_ptms" => ptms = Some(number(value)?),
                 "max_missed_cleavages" => cleavages = Some(number(value)?),
                 "interval" => {
@@ -103,9 +102,11 @@ impl RunRecord {
             "intervals not sorted and merged"
         );
         Ok(Self {
-            max_vars: vars.context("max_vars missing")?,
-            max_ptms: ptms.context("max_ptms missing")?,
-            max_missed_cleavages: cleavages.context("max_missed_cleavages missing")?,
+            limits: PathLimits {
+                variants: variants.context("max_variants missing")?,
+                ptms: ptms.context("max_ptms missing")?,
+                missed_cleavages: cleavages.context("max_missed_cleavages missing")?,
+            },
             intervals,
         })
     }

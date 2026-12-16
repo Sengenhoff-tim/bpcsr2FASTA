@@ -1,3 +1,8 @@
+//! The orchestrator of the traversal ([`Traversal`]): it allocates the writers' dedup
+//! partitions once, then runs one pass per interval group. A pass spawns the threads
+//! (`stages.rs`), reads the graphs on the calling thread (`reader.rs`), joins the workers
+//! and then the writers, and sums their reports ([`PassReport`]).
+
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -11,7 +16,7 @@ use tracing::debug;
 use super::{TraversalParams, reader::read_graphs, sizing::Sizing, stages};
 use crate::{
     dedup::{Partition, PartitionReport, Spiller, TableStats},
-    graph::{MAX_PTMS, MAX_VARIANTS, TraversalContext},
+    graph::{MAX_PTMS, MAX_VARIANTS, PathLimits, TraversalContext},
     input::BpcsrFile,
     model::{Interval, QueryIndex},
     output::OutputSender,
@@ -22,9 +27,7 @@ use crate::{
 /// dedup tables and spill files persist between passes.
 pub struct Traversal {
     tmp_dir: PathBuf,
-    max_vars: u16,
-    max_ptms: u16,
-    max_cleavages: u16,
+    limits: PathLimits,
     sizing: Sizing,
     source: Arc<BpcsrFile>,
     tx_out: OutputSender,
@@ -40,15 +43,16 @@ impl Traversal {
         tmp_dir: &Path,
         tx_out: OutputSender,
     ) -> Result<Self> {
+        let limits = params.limits;
         ensure!(
-            params.max_vars <= MAX_VARIANTS,
-            "max_vars {} exceeds the supported maximum of {MAX_VARIANTS}",
-            params.max_vars
+            limits.variants <= MAX_VARIANTS,
+            "max_variants {} exceeds the supported maximum of {MAX_VARIANTS}",
+            limits.variants
         );
         ensure!(
-            params.max_ptms <= MAX_PTMS,
+            limits.ptms <= MAX_PTMS,
             "max_ptms {} exceeds the supported maximum of {MAX_PTMS}",
-            params.max_ptms
+            limits.ptms
         );
         let sizing = Sizing::new(params);
         sizing.log();
@@ -75,9 +79,7 @@ impl Traversal {
         );
         Ok(Self {
             tmp_dir: tmp_dir.to_path_buf(),
-            max_vars: params.max_vars,
-            max_ptms: params.max_ptms,
-            max_cleavages: params.max_cleavages,
+            limits,
             sizing,
             source,
             tx_out,
@@ -112,9 +114,7 @@ impl Traversal {
     /// (draining their tables).
     pub fn run_pass(&mut self, intervals: &[Interval]) -> Result<PassReport> {
         let ctx = TraversalContext {
-            max_variants: self.max_vars,
-            max_ptms: self.max_ptms,
-            max_missed_cleavages: self.max_cleavages,
+            limits: self.limits,
             queries: QueryIndex::new(intervals.into()),
         };
         let sizing = &self.sizing;

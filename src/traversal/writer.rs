@@ -10,7 +10,7 @@ use tracing::debug;
 use crate::{
     dedup::{Partition, PartitionReport},
     output::{OutputBatch, OutputSender},
-    traversal::MemBuffer,
+    traversal::WorkerBatch,
 };
 
 /// Inserts batches until every worker is done, then finishes the pass. Emptied buffers go
@@ -18,8 +18,8 @@ use crate::{
 pub fn writer_loop(
     idx: usize,
     partition: &mut Partition,
-    rx: Receiver<MemBuffer>,
-    tx_reuse: Sender<MemBuffer>,
+    rx: Receiver<WorkerBatch>,
+    tx_reuse: Sender<WorkerBatch>,
     tx_out: &OutputSender,
 ) -> Result<PartitionReport> {
     for mut batch in rx {

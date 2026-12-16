@@ -13,4 +13,4 @@ pub use fasta::push_fasta;
 pub use files::{
     ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, encode, output_path, write_accessions,
 };
-pub use run_record::{RUN_PARAMS_FILE, RunRecord};
+pub use run_record::{RUN_RECORD_FILE, RunRecord};

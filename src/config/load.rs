@@ -15,7 +15,7 @@ impl Config {
     /// Parses the command line and reads the query file it names.
     pub fn from_args() -> Result<Config> {
         let cli = Cli::parse();
-        let intervals = read_query_csv(&cli.query_input_path, cli.lower_bound, cli.upper_bound)?;
+        let intervals = read_query_csv(&cli.queries, cli.lower_bound, cli.upper_bound)?;
         Ok(Config {
             cli,
             intervals: merge_intervals(intervals),

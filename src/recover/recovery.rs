@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
-use super::{Construction, Limits, RunOutput, describe, find_paths};
+use super::{Construction, EmitRules, RunOutput, describe, find_paths};
 use crate::{
     input::{GRAPH_INDEX_FILE, GraphIndex, GraphReader},
     model::WEIGHT_FACTOR,
@@ -106,8 +106,8 @@ pub struct Recovery {
 
 impl Recovery {
     /// Writes one CSV row per recovered path (columns: see `recover_metadata`). `EMITTED`
-    /// stays empty without `limits`.
-    pub fn write_csv(&self, out: impl Write, limits: Option<&Limits>) -> Result<()> {
+    /// stays empty without `rules`.
+    pub fn write_csv(&self, out: impl Write, rules: Option<&EmitRules>) -> Result<()> {
         let mut csv = csv::Writer::from_writer(out);
         csv.write_record([
             "ID",
@@ -133,7 +133,7 @@ impl Recovery {
                 c.variants.to_string(),
                 c.ptms.to_string(),
                 format!("{}.{:09}", c.mass / WEIGHT_FACTOR, c.mass % WEIGHT_FACTOR),
-                limits.map_or(String::new(), |l| c.emitted(l).to_string()),
+                rules.map_or(String::new(), |r| c.emitted(r).to_string()),
                 c.qualifiers.join("|"),
             ])?;
         }

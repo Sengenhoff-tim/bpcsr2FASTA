@@ -6,16 +6,15 @@ use tracing::debug;
 use crate::{
     config::defaults::{JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, WRITERS_PER_THREAD},
     dedup::TableConfig,
+    graph::PathLimits,
 };
 
 /// Sizing and limits of the traversal pipeline.
 #[derive(Debug, Clone)]
 pub struct TraversalParams {
+    /// worker threads
     pub threads: usize,
-    pub max_vars: u16,
-    /// variable modifications (VARMOD) per peptide
-    pub max_ptms: u16,
-    pub max_cleavages: u16,
+    pub limits: PathLimits,
     /// entries per dedup bucket
     pub bucket_size: usize,
     /// memory for all dedup tables together
@@ -26,7 +25,7 @@ pub struct TraversalParams {
     /// open spill files over all writers; defaults to
     /// [`FILE_HANDLE_PERCENT`](crate::config::defaults::FILE_HANDLE_PERCENT) of the
     /// process limit
-    pub max_handles: Option<u32>,
+    pub max_file_handles: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -49,7 +48,7 @@ impl Sizing {
         let threads = params.threads.max(1);
         let n_writers = WRITERS_PER_THREAD * threads;
         let pool_size = threads * n_writers + n_writers;
-        let handles = params.max_handles.unwrap_or_else(sys_open_files) as usize;
+        let handles = params.max_file_handles.unwrap_or_else(sys_open_files) as usize;
         let n_shards = (handles / n_writers).max(1);
         Self {
             threads,

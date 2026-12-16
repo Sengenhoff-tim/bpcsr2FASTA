@@ -1,17 +1,17 @@
 //! Packed edge, one word:
-//! `target offset (bits 32..64) | ptms (bits 9..17) | variants (bits 1..9) | cleave (bit 0)`.
+//! `target offset (bits 32..64) | ptms (bits 9..17) | variants (bits 1..9) | cleaved (bit 0)`.
 //!
 //! Counts are capped at [`COUNT_CAP`]: a stored cap means "more than any allowed
-//! `max_vars` / `max_ptms`", so such edges are always pruned, exactly like with their real
+//! `--max_variants` / `--max_ptms`", so such edges are always pruned, exactly like with their real
 //! count.
 
 use anyhow::{Result, bail};
 
-/// Bits per count. 8 bits fit both counts beside a 32-bit target and the cleave flag in one
+/// Bits per count. 8 bits fit both counts beside a 32-bit target and the cleaved flag in one
 /// word; real graphs need far less (production: VC ≤ 3).
 const COUNT_BITS: u32 = 8;
 const COUNT_MASK: u64 = (1 << COUNT_BITS) - 1;
-/// Bit 0 is the cleave flag, the counts follow.
+/// Bit 0 is the cleaved flag, the counts follow.
 const VARIANTS_SHIFT: u32 = 1;
 const PTMS_SHIFT: u32 = VARIANTS_SHIFT + COUNT_BITS;
 /// The target takes the upper half of the word.
@@ -20,9 +20,9 @@ const TARGET_SHIFT: u32 = 32;
 pub const MAX_OFFSET: usize = u32::MAX as usize;
 /// Counts of this value or more are stored as this value.
 pub const COUNT_CAP: u8 = COUNT_MASK as u8;
-/// Largest `max_vars` the edge format supports exactly: one below the cap.
+/// Largest `--max_variants` the edge format supports exactly: one below the cap.
 pub const MAX_VARIANTS: u16 = COUNT_CAP as u16 - 1;
-/// Largest `max_ptms` the edge format supports exactly: one below the cap.
+/// Largest `--max_ptms` the edge format supports exactly: one below the cap.
 pub const MAX_PTMS: u16 = COUNT_CAP as u16 - 1;
 
 /// Edge as stored in a node block. The target is the word offset of the target block.
@@ -47,9 +47,10 @@ impl Edge {
         ((self.0 >> PTMS_SHIFT) & COUNT_MASK) as u16
     }
 
+    /// Whether the edge is a missed cleavage (`CL`).
     #[inline]
-    pub fn cleaves(self) -> u16 {
-        (self.0 & 1) as u16
+    pub fn cleaved(self) -> bool {
+        self.0 & 1 != 0
     }
 }
 
@@ -59,7 +60,7 @@ pub struct RawEdge {
     pub target: u32,
     pub variants: u8,
     pub ptms: u8,
-    pub cleave: bool,
+    pub cleaved: bool,
 }
 
 impl RawEdge {
@@ -75,7 +76,7 @@ impl RawEdge {
             (target as u64) << TARGET_SHIFT
                 | ptms << PTMS_SHIFT
                 | variants << VARIANTS_SHIFT
-                | self.cleave as u64,
+                | self.cleaved as u64,
         ))
     }
 }

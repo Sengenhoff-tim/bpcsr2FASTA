@@ -5,5 +5,5 @@ mod spill;
 mod table;
 
 pub use partition::{Partition, PartitionReport};
-pub use spill::{DiskBuffer, Spiller};
+pub use spill::{ShardBuffer, Spiller};
 pub use table::{DedupTable, Entry, TableConfig, TableStats};

@@ -11,7 +11,7 @@ use tracing::{debug, warn};
 
 use crate::{
     config::defaults::{EXPANSION_ESTIMATE, SHARD_PATHS_PER_WORKER},
-    dedup::DiskBuffer,
+    dedup::ShardBuffer,
     output::OutputSender,
     support::{count, join, spawn},
 };
@@ -73,7 +73,7 @@ pub fn dedup_spilled(
     if max_file > memory_budget {
         bail!(
             "spill file {} ({} MiB) does not fit into the memory left for merging ({} MiB); \
-             raise --avail_memory or use more --passes",
+             raise --memory or use more --passes",
             files[0].path.display(),
             max_file >> 20,
             memory_budget >> 20
@@ -124,7 +124,7 @@ pub fn dedup_spilled(
 /// to the output.
 /// Processed shard files are deleted.
 fn shard_worker(rx_paths: Receiver<PathBuf>, tx_out: OutputSender) -> Result<()> {
-    let mut buffer = DiskBuffer::default();
+    let mut buffer = ShardBuffer::default();
     for path in rx_paths {
         group_shard(&path, &mut buffer, |batch| tx_out.send(batch))?;
         fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;

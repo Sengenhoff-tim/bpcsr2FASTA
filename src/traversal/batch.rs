@@ -10,7 +10,7 @@ struct RecRef {
 
 /// One traversal result: packed sequence, its hash and the accession id it came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MemRecord<'a> {
+pub struct WorkerRecord<'a> {
     pub hash: u64,
     pub acc: u32,
     pub seq: &'a [u8],
@@ -18,12 +18,12 @@ pub struct MemRecord<'a> {
 
 /// Flat batch of records: all sequences in one byte vector, no allocation per record.
 #[derive(Debug, Default)]
-pub struct MemBuffer {
+pub struct WorkerBatch {
     seqs: Vec<u8>,
     recs: Vec<RecRef>,
 }
 
-impl MemBuffer {
+impl WorkerBatch {
     pub fn with_capacity(bytes: usize) -> Self {
         Self {
             seqs: Vec::with_capacity(bytes / 2),
@@ -60,8 +60,8 @@ impl MemBuffer {
         self.recs.is_empty()
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = MemRecord<'_>> {
-        self.recs.iter().map(|r| MemRecord {
+    pub fn iter(&self) -> impl Iterator<Item = WorkerRecord<'_>> {
+        self.recs.iter().map(|r| WorkerRecord {
             hash: r.hash,
             acc: r.acc,
             seq: &self.seqs[r.start..r.start + r.len as usize],

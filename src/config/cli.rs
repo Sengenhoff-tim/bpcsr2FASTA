@@ -1,3 +1,5 @@
+//! The command line.
+
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
@@ -32,143 +34,133 @@ impl LogLevel {
     }
 }
 
+/// Help texts are doc comments; `help = format!(…)` only where they show a constant.
 #[derive(Parser, Debug)]
 pub struct Cli {
-    // i/o args
-    #[arg(
-        short = 'g',
-        long = "graphs",
-        value_name = "PATH",
-        help = "Path to protein graph file (.bpcsr from ProtGraph)"
-    )]
-    pub graph_input_path: PathBuf,
+    // ---- input and output ----
+    /// Path to protein graph file (.bpcsr from ProtGraph), plain or gzipped
+    #[arg(short = 'g', long = "graphs", value_name = "PATH")]
+    pub graphs: PathBuf,
 
-    #[arg(
-        short = 'q',
-        long = "queries",
-        value_name = "PATH",
-        help = "Path to query CSV file. Format: 'lower,upper\\n600,700\\n...' (inclusive ranges in Da)"
-    )]
-    pub query_input_path: PathBuf,
+    /// Path to query CSV file. Format: 'lower,upper\n600,700\n...' (inclusive ranges in Da)
+    #[arg(short = 'q', long = "queries", value_name = "PATH")]
+    pub queries: PathBuf,
 
-    #[arg(
-        short = 'o',
-        long = "outdir",
-        value_name = "PATH",
-        help = "Output directory"
-    )]
-    pub outdir_path: PathBuf,
+    /// Output directory
+    #[arg(short = 'o', long = "outdir", value_name = "PATH")]
+    pub outdir: PathBuf,
 
-    #[arg(
-        short = 'z',
-        long = "zip",
-        help = "Gzip the output files (as concatenated gzip members, readable by any gzip tool)"
-    )]
+    /// Gzip the output files (as concatenated gzip members, readable by any gzip tool)
+    #[arg(short = 'z', long = "zip")]
     pub zip: bool,
 
+    /// gzip level with --zip. The default shrinks the output 3-4x; higher levels compress
+    /// more but take longer at the end of each pass.
     #[arg(
         long = "zip_level",
         value_name = "0-9",
         default_value_t = DEFAULT_ZIP_LEVEL,
-        value_parser = clap::value_parser!(u32).range(0..=9),
-        help = "gzip level with --zip. The default shrinks the output 3-4x; higher levels compress more but take longer at the end of each pass."
+        value_parser = clap::value_parser!(u32).range(0..=9)
     )]
     pub zip_level: u32,
 
-    // functional arguments
+    // ---- which peptides ----
     #[arg(
         short = 'v',
-        long = "max_vars",
-        value_name = "U16",
+        long = "max_variants",
+        value_name = "N",
         default_value_t = DEFAULT_LIMIT,
         value_parser = clap::value_parser!(u16).range(0..=MAX_VARIANTS as i64),
         help = format!("Maximum variants per peptide (protgraph VC), at most {MAX_VARIANTS}.")
     )]
-    pub max_vars: u16,
+    pub max_variants: u16,
 
     #[arg(
         long = "max_ptms",
-        value_name = "U16",
+        value_name = "N",
         default_value_t = DEFAULT_LIMIT,
         value_parser = clap::value_parser!(u16).range(0..=MAX_PTMS as i64),
         help = format!("Maximum variable modifications per peptide (VARMOD qualifiers of graphs built with protgraph -vm), at most {MAX_PTMS}. Set it to the search engine's maximum of variable modifications.")
     )]
     pub max_ptms: u16,
 
+    /// Maximum missed cleavages per peptide.
     #[arg(
         short = 'c',
         long = "max_missed_cleavages",
-        value_name = "U16",
-        default_value_t = DEFAULT_LIMIT,
-        help = "Maximum missed cleavages per peptide."
+        value_name = "N",
+        default_value_t = DEFAULT_LIMIT
     )]
-    pub max_cleavages: u16,
+    pub max_missed_cleavages: u16,
 
+    /// Global minimum peptide mass in Da.
     #[arg(
         short = 'l',
         long = "lower_bound",
-        value_name = "I64",
-        default_value_t = DEFAULT_LOWER_BOUND,
-        help = "Global minimum peptide weight in Da."
+        value_name = "DA",
+        default_value_t = DEFAULT_LOWER_BOUND
     )]
     pub lower_bound: i64,
 
+    /// Global maximum peptide mass in Da.
     #[arg(
         short = 'u',
         long = "upper_bound",
-        value_name = "I64",
-        default_value_t = DEFAULT_UPPER_BOUND,
-        help = "Global maximum peptide weight in Da."
+        value_name = "DA",
+        default_value_t = DEFAULT_UPPER_BOUND
     )]
     pub upper_bound: i64,
 
+    // ---- how the run works ----
+    /// Entries per bucket of the in-memory dedup tables. Larger buckets evict less once the
+    /// tables fill up; a lookup scans the bucket's 16-bit tags.
     #[arg(
         long = "bucket_size",
-        value_name = "U8",
+        value_name = "1-255",
         default_value_t = DEFAULT_BUCKET_SIZE,
-        value_parser = clap::value_parser!(u8).range(1..),
-        help = "Entries per bucket of the in-memory dedup tables. Larger buckets evict less once the tables fill up; a lookup scans the bucket's 16-bit tags."
+        value_parser = clap::value_parser!(u8).range(1..)
     )]
     pub bucket_size: u8,
 
+    /// Split the query intervals into this many groups of roughly equal total width and
+    /// traverse all graphs once per group. Less memory per pass, but the .bpcsr is read
+    /// and parsed once per pass.
     #[arg(
         short = 'p',
         long = "passes",
-        value_name = "U32",
+        value_name = "N",
         default_value_t = DEFAULT_PASSES,
-        value_parser = clap::value_parser!(u32).range(1..),
-        help = "Split the query intervals into this many groups of roughly equal total width and traverse all graphs once per group. Less memory per pass, but the .bpcsr is read and parsed once per pass."
+        value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub passes: u32,
 
-    #[arg(
-        long = "log_level",
-        value_enum,
-        default_value_t = LogLevel::Info,
-        help = "Detail of exceptions.log: 'info' logs what the run did (input, passes, progress, output, warnings); 'debug' adds internals (table sizing, per-writer stats, one line per graph)."
-    )]
+    /// Detail of exceptions.log: 'info' logs what the run did (input, passes, progress,
+    /// output, warnings); 'debug' adds internals (table sizing, per-writer stats, one line
+    /// per graph).
+    #[arg(long = "log_level", value_enum, default_value_t = LogLevel::Info)]
     pub log_level: LogLevel,
 
-    // memory/processing constraints
+    // ---- resources ----
+    /// Number of worker threads. Defaults to the processors this process may use (CPU
+    /// affinity and cgroup quota respected).
     #[arg(
-        long = "avail_processors",
-        value_name = "U64",
-        value_parser = clap::value_parser!(u64).range(1..),
-        help = "Number of worker threads. Defaults to the processors this process may use (CPU affinity and cgroup quota respected)."
+        long = "threads",
+        value_name = "N",
+        value_parser = clap::value_parser!(u64).range(1..)
     )]
-    pub avail_processors: Option<u64>,
+    pub threads: Option<u64>,
 
     #[arg(
-        long = "avail_memory",
-        value_name = "U64",
-        help = format!("Available memory in GB. During traversal {TABLE_MEMORY_PERCENT}% is used for the in-memory dedup tables (results that do not fit are spilled to disk), {SHARD_DEDUP_MEMORY_PERCENT}% for the final dedup of spilled files.")
+        long = "memory",
+        value_name = "GIB",
+        help = format!("Memory the run may use, in GiB. During traversal {TABLE_MEMORY_PERCENT}% is used for the in-memory dedup tables (results that do not fit are spilled to disk), {SHARD_DEDUP_MEMORY_PERCENT}% for the final dedup of spilled files.")
     )]
-    pub avail_memory: usize,
+    pub memory: usize,
 
     #[arg(
         long = "max_file_handles",
-        value_name = "U32",
+        value_name = "N",
         help = format!("Maximum number of spill files open at once during traversal, over all writers. Defaults to {FILE_HANDLE_PERCENT}% of RLIMIT_NOFILE, clamped between {MIN_FILE_HANDLES} and {MAX_FILE_HANDLES} (Windows: {WINDOWS_FILE_HANDLES}).")
     )]
-    pub max_handles: Option<u32>,
+    pub max_file_handles: Option<u32>,
 }

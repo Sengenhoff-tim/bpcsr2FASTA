@@ -15,7 +15,7 @@ use std::time::Duration;
 
 // ==== argument defaults ====
 
-/// Default of `--max_vars`, `--max_ptms` and `--max_missed_cleavages`, also used by
+/// Default of `--max_variants`, `--max_ptms` and `--max_missed_cleavages`, also used by
 /// `recover_metadata` for runs without a run record.
 pub const DEFAULT_LIMIT: u16 = 3;
 /// gzip level with `--zip`: shrinks the output 3–4×; higher levels gain little and take
@@ -32,10 +32,10 @@ pub const DEFAULT_PASSES: u32 = 1;
 
 // ==== internal values ====
 
-/// Bytes per GiB, the unit of `--avail_memory`.
+/// Bytes per GiB, the unit of `--memory`.
 pub const GIB: u64 = 1 << 30;
 
-// ---- memory shares of `--avail_memory` ----
+// ---- memory shares of `--memory` ----
 
 /// Share for the dedup tables during traversal. The rest is headroom for the worker
 /// batches, graphs in flight, spill encoders and allocator overhead. Production runs at
@@ -73,7 +73,7 @@ pub const JOBS_PER_THREAD: usize = 2;
 pub const ROOT_EDGES_PER_JOB: usize = 64;
 /// Graphs with at least this many root edges are also cut below the root: one job per
 /// out-edge of each branching start, so a single heavy start (variant-dense, high
-/// `--max_vars`/`--max_cleavages`) does not run on one core while the others wait at the
+/// `--max_variants`/`--max_missed_cleavages`) does not run on one core while the others wait at the
 /// end of the pass. Small graphs stay cut at the root only, to keep the job count low.
 /// Chosen, not measured: ~the longest 1–2% of proteins.
 pub const DEEP_SPLIT_MIN_ROOT_EDGES: usize = 4096;

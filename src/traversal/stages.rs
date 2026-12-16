@@ -11,7 +11,7 @@ use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
 use super::sizing::Sizing;
-use super::{MemBuffer, TraversalJob, worker::worker_loop, writer::writer_loop};
+use super::{TraversalJob, WorkerBatch, worker::worker_loop, writer::writer_loop};
 use crate::{
     dedup::{Partition, PartitionReport},
     graph::TraversalContext,
@@ -24,10 +24,10 @@ type Stage<'s, Tx, T> = (Tx, Vec<Handle<'s, T>>);
 
 /// Pool of batch buffers shared by workers (take empty ones) and writers (return them).
 /// Its size bounds the batches in flight: workers block while writers are behind.
-pub(super) fn batch_pool(sizing: &Sizing) -> Result<(Sender<MemBuffer>, Receiver<MemBuffer>)> {
-    let (tx, rx) = bounded::<MemBuffer>(sizing.pool_size);
+pub(super) fn batch_pool(sizing: &Sizing) -> Result<(Sender<WorkerBatch>, Receiver<WorkerBatch>)> {
+    let (tx, rx) = bounded::<WorkerBatch>(sizing.pool_size);
     for _ in 0..sizing.pool_size {
-        tx.send(MemBuffer::with_capacity(sizing.batch_bytes))?;
+        tx.send(WorkerBatch::with_capacity(sizing.batch_bytes))?;
     }
     Ok((tx, rx))
 }
@@ -36,13 +36,13 @@ pub(super) fn batch_pool(sizing: &Sizing) -> Result<(Sender<MemBuffer>, Receiver
 pub(super) fn spawn_writers<'s>(
     s: &'s Scope<'s, '_>,
     partitions: &'s mut [Partition],
-    tx_reuse: Sender<MemBuffer>,
+    tx_reuse: Sender<WorkerBatch>,
     tx_out: &'s OutputSender,
-) -> Result<Stage<'s, Vec<Sender<MemBuffer>>, PartitionReport>> {
+) -> Result<Stage<'s, Vec<Sender<WorkerBatch>>, PartitionReport>> {
     let mut txs = Vec::with_capacity(partitions.len());
     let mut handles = Vec::with_capacity(partitions.len());
     for (idx, partition) in partitions.iter_mut().enumerate() {
-        let (tx, rx) = unbounded::<MemBuffer>();
+        let (tx, rx) = unbounded::<WorkerBatch>();
         let tx_reuse = tx_reuse.clone();
         handles.push(spawn_scoped(s, format!("writer {idx}"), move || {
             writer_loop(idx, partition, rx, tx_reuse, tx_out)
@@ -57,8 +57,8 @@ pub(super) fn spawn_workers<'s>(
     s: &'s Scope<'s, '_>,
     sizing: &Sizing,
     ctx: &'s TraversalContext,
-    txs_writer: Vec<Sender<MemBuffer>>,
-    rx_reuse: Receiver<MemBuffer>,
+    txs_writer: Vec<Sender<WorkerBatch>>,
+    rx_reuse: Receiver<WorkerBatch>,
 ) -> Result<Stage<'s, Sender<TraversalJob>, ()>> {
     let (tx_jobs, rx_jobs) = bounded::<TraversalJob>(sizing.queue_depth);
     let batch_bytes = sizing.batch_bytes;

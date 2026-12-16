@@ -38,14 +38,14 @@ fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
     let config = Config::from_args()?;
     *log_guard = Some(init_logging(config.cli.log_level.filter())?);
     let params = RunParams::from_cli(&config.cli);
-    let p = &params.traversal;
+    let limits = &params.traversal.limits;
     info!(
         "CONFIG: {} GiB memory, max {} variants, {} modifications, {} missed cleavages; \
          output to {}{}",
-        config.cli.avail_memory,
-        p.max_vars,
-        p.max_ptms,
-        p.max_cleavages,
+        config.cli.memory,
+        limits.variants,
+        limits.ptms,
+        limits.missed_cleavages,
         params.outdir.display(),
         match params.zip {
             Some(level) => format!(" (gzip level {level})"),
@@ -53,7 +53,7 @@ fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
         }
     );
 
-    let graphs = open_graphs(&config.cli.graph_input_path)?;
+    let graphs = open_graphs(&config.cli.graphs)?;
 
     info!(
         "QUERIES: {} after merging, in up to {}",

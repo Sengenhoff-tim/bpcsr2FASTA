@@ -117,9 +117,7 @@ fn write_run_files(params: &RunParams, intervals: &[Interval], graphs: &BpcsrFil
     write_accessions(&params.outdir, &accessions, params.zip)?;
     // lets `recover_metadata` tell which paths this run emitted
     RunRecord {
-        max_vars: params.traversal.max_vars.into(),
-        max_ptms: params.traversal.max_ptms.into(),
-        max_missed_cleavages: params.traversal.max_cleavages.into(),
+        limits: params.traversal.limits,
         intervals: intervals.to_vec(),
     }
     .write(&params.outdir)?;

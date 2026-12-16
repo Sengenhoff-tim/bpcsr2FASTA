@@ -9,7 +9,7 @@ pub(crate) use file_stream::FileStream;
 #[cfg(test)]
 pub(crate) use format::push_decimal;
 pub use format::{
-    ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RUN_PARAMS_FILE, RunRecord, output_path,
+    ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RUN_RECORD_FILE, RunRecord, output_path,
 };
 pub(crate) use format::{OutputBatch, encode, push_fasta, write_accessions};
 #[cfg(test)]

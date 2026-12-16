@@ -29,19 +29,20 @@ pub fn write_record<W: Write>(out: &mut W, seq: &[u8], accs: &[u8]) -> Result<()
     Ok(())
 }
 
+/// The bytes of one shard file, read whole and reused from file to file.
 #[derive(Debug, Default)]
-pub struct DiskBuffer {
+pub struct ShardBuffer {
     data: Vec<u8>,
 }
 
 /// One shard record: a sequence and its accession id bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DiskRecord<'a> {
+pub struct ShardRecord<'a> {
     pub seq: &'a [u8],
     pub accs: &'a [u8],
 }
 
-impl DiskBuffer {
+impl ShardBuffer {
     #[cfg(test)]
     pub fn as_bytes(&self) -> &[u8] {
         &self.data
@@ -61,7 +62,7 @@ impl DiskBuffer {
     }
 
     /// Iterates the records; a truncated trailing record ends the iteration with an error.
-    pub fn iter(&self) -> impl Iterator<Item = Result<DiskRecord<'_>>> {
+    pub fn iter(&self) -> impl Iterator<Item = Result<ShardRecord<'_>>> {
         let data = &self.data[..];
         let mut offset = 0usize;
         std::iter::from_fn(move || {
@@ -81,7 +82,7 @@ impl DiskBuffer {
                 return Some(Err(anyhow::anyhow!("truncated shard record")));
             }
             offset += total;
-            Some(Ok(DiskRecord {
+            Some(Ok(ShardRecord {
                 seq: &rest[HEADER_LEN..HEADER_LEN + seq_len],
                 accs: &rest[HEADER_LEN + seq_len..total],
             }))

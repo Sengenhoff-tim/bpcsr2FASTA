@@ -6,6 +6,7 @@ use crate::{
     config::defaults::{
         BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT,
     },
+    graph::PathLimits,
     output::OutputStats,
     support::count,
     traversal::TraversalParams,
@@ -21,7 +22,7 @@ pub struct RunParams {
     /// number of groups the query intervals are split into, one traversal pass each
     pub passes: usize,
     pub traversal: TraversalParams,
-    /// all memory the run may use (`--avail_memory`)
+    /// all memory the run may use (`--memory`)
     pub memory: u64,
     /// memory for the final shard dedup when the dedup tables are freed first
     pub dedup_budget: u64,
@@ -32,27 +33,29 @@ pub struct RunParams {
 }
 
 impl RunParams {
-    /// Splits `avail_memory` into the tables' and the batches' share during traversal and
+    /// Splits `--memory` into the tables' and the batches' share during traversal and
     /// the shard dedup's share at the end (see `config::defaults`).
     pub fn from_cli(cli: &Cli) -> Self {
-        let memory = cli.avail_memory as u64 * GIB;
-        let share = |percent: u64| (memory / 100 * percent) as usize;
+        let memory = cli.memory as u64 * GIB;
+        let share = |percent: u64| memory / 100 * percent;
         Self {
-            outdir: cli.outdir_path.clone(),
+            outdir: cli.outdir.clone(),
             zip: cli.zip.then_some(cli.zip_level),
             passes: cli.passes as usize,
             traversal: TraversalParams {
-                threads: worker_threads(cli.avail_processors),
-                max_vars: cli.max_vars,
-                max_ptms: cli.max_ptms,
-                max_cleavages: cli.max_cleavages,
+                threads: worker_threads(cli.threads),
+                limits: PathLimits {
+                    variants: cli.max_variants,
+                    ptms: cli.max_ptms,
+                    missed_cleavages: cli.max_missed_cleavages,
+                },
                 bucket_size: cli.bucket_size as usize,
-                table_budget: share(TABLE_MEMORY_PERCENT),
-                batch_budget: share(BATCH_MEMORY_PERCENT),
-                max_handles: cli.max_handles,
+                table_budget: share(TABLE_MEMORY_PERCENT) as usize,
+                batch_budget: share(BATCH_MEMORY_PERCENT) as usize,
+                max_file_handles: cli.max_file_handles,
             },
             memory,
-            dedup_budget: memory / 100 * SHARD_DEDUP_MEMORY_PERCENT,
+            dedup_budget: share(SHARD_DEDUP_MEMORY_PERCENT),
             exit_after_run: true,
         }
     }
@@ -89,11 +92,11 @@ impl RunParams {
     }
 }
 
-/// `--avail_processors` if given, else the processors this process may use.
+/// `--threads` if given, else the processors this process may use.
 fn worker_threads(arg: Option<u64>) -> usize {
     match arg {
         Some(n) => {
-            info!("CONFIG: {} (--avail_processors)", count(n, "worker thread"));
+            info!("CONFIG: {} (--threads)", count(n, "worker thread"));
             n as usize
         }
         None => {

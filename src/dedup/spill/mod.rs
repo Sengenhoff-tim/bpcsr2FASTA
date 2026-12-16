@@ -4,8 +4,8 @@ mod records;
 mod spiller;
 
 #[cfg(test)]
-pub use records::DiskRecord;
-pub use records::{DiskBuffer, write_record};
+pub use records::ShardRecord;
+pub use records::{ShardBuffer, write_record};
 pub use spiller::Spiller;
 
 #[cfg(test)]

@@ -128,7 +128,7 @@ fn read_graph_body<R: BufRead>(
             target: targets[e],
             variants: ft_count[e],
             ptms: ptms[e],
-            cleave: cleaved[e] != 0,
+            cleaved: cleaved[e] != 0,
         })
         .collect();
 

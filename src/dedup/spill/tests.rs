@@ -1,10 +1,10 @@
 //! Shard records.
 
-use super::{DiskBuffer, DiskRecord};
+use super::{ShardBuffer, ShardRecord};
 
 #[test]
 fn disk_buffer_roundtrip() {
-    let mut buf = DiskBuffer::default();
+    let mut buf = ShardBuffer::default();
     buf.push(b"seq1", &[1, 0, 0, 0, 2, 0, 0, 0]).unwrap();
     buf.push(&[7; 300], &[9, 9, 9, 9]).unwrap();
     assert!(
@@ -15,7 +15,7 @@ fn disk_buffer_roundtrip() {
     let recs: Vec<_> = buf.iter().collect::<anyhow::Result<_>>().unwrap();
     assert_eq!(
         recs[0],
-        DiskRecord {
+        ShardRecord {
             seq: b"seq1",
             accs: &[1, 0, 0, 0, 2, 0, 0, 0]
         }
@@ -25,7 +25,7 @@ fn disk_buffer_roundtrip() {
 
     // a truncated buffer reports an error instead of silently stopping
     let bytes = buf.as_bytes()[..buf.as_bytes().len() - 1].to_vec();
-    let mut truncated = DiskBuffer::default();
+    let mut truncated = ShardBuffer::default();
     truncated.read_from(&mut &bytes[..]).unwrap();
     let results: Vec<_> = truncated.iter().collect();
     assert_eq!(results.len(), 2);

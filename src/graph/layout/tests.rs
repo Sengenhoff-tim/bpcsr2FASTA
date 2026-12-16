@@ -9,12 +9,12 @@ fn codes(s: &str) -> Vec<u8> {
     s.bytes().map(|c| encode_residue(c).unwrap()).collect()
 }
 
-fn edge(target: u32, variants: u8, cleave: bool) -> RawEdge {
+fn edge(target: u32, variants: u8, cleaved: bool) -> RawEdge {
     RawEdge {
         target,
         variants,
         ptms: 0,
-        cleave,
+        cleaved,
     }
 }
 
@@ -79,10 +79,10 @@ fn node_accessors_roundtrip() {
     assert_eq!(edges.len(), 3);
     let flags: Vec<_> = edges
         .iter()
-        .map(|e| (e.variants(), e.ptms(), e.cleaves()))
+        .map(|e| (e.variants(), e.ptms(), e.cleaved()))
         .collect();
     let cap = COUNT_CAP as u16;
-    assert_eq!(flags, [(0, 0, 0), (7, 2, 1), (cap, cap, 0)]);
+    assert_eq!(flags, [(0, 0, false), (7, 2, true), (cap, cap, false)]);
 
     // targets are offsets of the referenced blocks, all edges into node 3 agree
     let n1 = g.node(edges[0].target());
@@ -154,13 +154,16 @@ fn capped_counts_exceed_every_limit() {
     let stored: Vec<_> = g
         .node(0)
         .edges()
-        .map(|e| (e.variants(), e.ptms(), e.cleaves()))
+        .map(|e| (e.variants(), e.ptms(), e.cleaved()))
         .collect();
-    assert_eq!(stored, [(253, 253, 1), (254, 254, 1), (255, 255, 1)]);
+    assert_eq!(
+        stored,
+        [(253, 253, true), (254, 254, true), (255, 255, true)]
+    );
     let cap = COUNT_CAP as u16;
     assert!(
         MAX_VARIANTS < cap,
-        "a capped edge must exceed every allowed max_vars"
+        "a capped edge must exceed every allowed max_variants"
     );
     assert!(
         MAX_PTMS < cap,
@@ -204,8 +207,8 @@ fn root_with_more_than_u16_edges() {
     for (i, e) in root.edges().enumerate() {
         let t = i as u32 + 1;
         assert_eq!(
-            (e.variants(), e.cleaves()),
-            ((t % 3) as u16, (t.is_multiple_of(2)) as u16)
+            (e.variants(), e.cleaved()),
+            ((t % 3) as u16, t.is_multiple_of(2))
         );
         let target = g.node(e.target());
         assert_eq!(target.seq().collect::<Vec<_>>(), seq);

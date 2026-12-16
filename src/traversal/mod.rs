@@ -25,9 +25,9 @@ mod stages;
 mod worker;
 mod writer;
 
-pub(crate) use batch::MemBuffer;
+pub(crate) use batch::WorkerBatch;
 #[cfg(test)]
-pub(crate) use batch::MemRecord;
+pub(crate) use batch::WorkerRecord;
 pub(crate) use job::TraversalJob;
 pub(crate) use pass::{PassReport, Traversal};
 pub use sizing::TraversalParams;

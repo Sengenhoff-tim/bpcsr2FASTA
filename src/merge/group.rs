@@ -7,14 +7,15 @@ use std::{collections::HashMap, fs, mem, path::Path};
 use anyhow::{Context, Result};
 
 use crate::{
-    config::defaults::OUTPUT_BATCH_BYTES, dedup::DiskBuffer, model::dedup_accs, output::OutputBatch,
+    config::defaults::OUTPUT_BATCH_BYTES, dedup::ShardBuffer, model::dedup_accs,
+    output::OutputBatch,
 };
 
 /// Reads the shard file at `path` into `buffer` and emits its sequences, each once with
 /// all of its accessions, in batches.
 pub fn group_shard(
     path: &Path,
-    buffer: &mut DiskBuffer,
+    buffer: &mut ShardBuffer,
     mut emit: impl FnMut(OutputBatch) -> Result<()>,
 ) -> Result<()> {
     let file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;

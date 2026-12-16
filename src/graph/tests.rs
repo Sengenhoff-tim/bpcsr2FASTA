@@ -5,7 +5,7 @@ use std::{io::Cursor, path::PathBuf};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 use crate::{
-    graph::{MAX_PTMS, MAX_VARIANTS, PathState, ProteinGraph, ROOT, TraversalContext},
+    graph::{MAX_PTMS, MAX_VARIANTS, PathLimits, PathState, ProteinGraph, ROOT, TraversalContext},
     input::{AccessionTable, read_single_graph},
     model::{Interval, QueryIndex, WEIGHT_FACTOR, merge_intervals, pack_codes_into, unpack_into},
     test_common::fixture::{
@@ -24,20 +24,22 @@ fn to_graph(tg: &TestGraph) -> ProteinGraph {
     .unwrap()
 }
 
-fn ctx(queries: Vec<Interval>, max_vars: u16, max_cleavages: u16) -> TraversalContext {
-    ctx_ptms(queries, max_vars, MAX_PTMS, max_cleavages)
+fn ctx(queries: Vec<Interval>, max_variants: u16, max_missed_cleavages: u16) -> TraversalContext {
+    ctx_ptms(queries, max_variants, MAX_PTMS, max_missed_cleavages)
 }
 
 fn ctx_ptms(
     queries: Vec<Interval>,
-    max_vars: u16,
+    max_variants: u16,
     max_ptms: u16,
-    max_cleavages: u16,
+    max_missed_cleavages: u16,
 ) -> TraversalContext {
     TraversalContext {
-        max_variants: max_vars,
-        max_ptms,
-        max_missed_cleavages: max_cleavages,
+        limits: PathLimits {
+            variants: max_variants,
+            ptms: max_ptms,
+            missed_cleavages: max_missed_cleavages,
+        },
         queries: QueryIndex::new(merge_intervals(queries)),
     }
 }
@@ -68,10 +70,10 @@ fn arena_peptides(graph: &ProteinGraph, ctx: &TraversalContext) -> Vec<String> {
     let mut out = Vec::new();
     let mut root = vec![PathState {
         node: 0,
-        var: 0,
+        variants: 0,
         ptms: 0,
-        cleaves: 0,
-        tv: 0,
+        missed_cleavages: 0,
+        mass: 0,
     }];
     collect(graph, ctx, &mut root, &mut out);
     out.sort();
@@ -146,16 +148,16 @@ fn traversal_matches_reference_on_random_graphs() {
                 rng.random_range(0..=small)
             }
         };
-        let (max_vars, max_ptms) = (limit(4), limit(3));
-        let max_cleavages = rng.random_range(0..4);
-        let ctx = ctx_ptms(queries, max_vars, max_ptms, max_cleavages);
+        let (max_variants, max_ptms) = (limit(4), limit(3));
+        let max_missed_cleavages = rng.random_range(0..4);
+        let ctx = ctx_ptms(queries, max_variants, max_ptms, max_missed_cleavages);
 
         let expected = reference_peptides(
             &tg,
             ctx.queries.intervals(),
-            max_vars,
+            max_variants,
             max_ptms,
-            max_cleavages,
+            max_missed_cleavages,
         );
         let graph = to_graph(&tg);
         assert_eq!(arena_peptides(&graph, &ctx), expected, "round {round}");

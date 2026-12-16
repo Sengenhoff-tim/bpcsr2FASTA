@@ -49,7 +49,7 @@ fn reader_keeps_first_accession_and_skips_start_end_sequences() {
     for (e, i) in root.edges().zip(tg.edges_of(0)) {
         assert_eq!(e.variants(), tg.vc[i] as u16);
         assert_eq!(e.ptms(), ptm_count(&tg.qualifiers[i]));
-        assert_eq!(e.cleaves(), (tg.cleaved[i] != 0) as u16);
+        assert_eq!(e.cleaved(), tg.cleaved[i] != 0);
         let target = g.node(e.target());
         assert_eq!(target.mono_weight(), tg.weights[tg.targets[i] as usize]);
 

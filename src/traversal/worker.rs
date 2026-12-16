@@ -8,20 +8,20 @@ use crate::{
     config::defaults::SEED,
     graph::TraversalContext,
     model::pack_codes_into,
-    traversal::{MemBuffer, TraversalJob},
+    traversal::{TraversalJob, WorkerBatch},
 };
 
 /// Traverses jobs and batches the results per writer. When the job channel closes (the
 /// pass is traversed), sends the partially filled batches and returns.
 pub fn worker_loop(
     rx_jobs: Receiver<TraversalJob>,
-    rx_reuse: Receiver<MemBuffer>,
-    txs_writer: Vec<Sender<MemBuffer>>,
+    rx_reuse: Receiver<WorkerBatch>,
+    txs_writer: Vec<Sender<WorkerBatch>>,
     ctx: &TraversalContext,
-    batch_target_size: usize,
+    batch_bytes: usize,
 ) -> Result<()> {
     let n_writers = txs_writer.len();
-    let mut batches: Vec<MemBuffer> = (0..n_writers)
+    let mut batches: Vec<WorkerBatch> = (0..n_writers)
         .map(|_| take_empty(&rx_reuse))
         .collect::<Result<_>>()?;
     let mut sequence_buffer: Vec<u8> = Vec::new();
@@ -41,7 +41,7 @@ pub fn worker_loop(
                 pack_codes_into(&mut sequence_buffer, codes.iter().copied());
                 let (hash, idx) = route(&sequence_buffer, n_writers);
                 batches[idx].push(hash, acc, &sequence_buffer);
-                if batches[idx].byte_len() >= batch_target_size {
+                if batches[idx].byte_len() >= batch_bytes {
                     let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);
                     txs_writer[idx]
                         .send(full)
@@ -61,7 +61,7 @@ pub fn worker_loop(
 }
 
 /// An empty batch buffer from the pool; blocks while the writers are behind.
-fn take_empty(rx_reuse: &Receiver<MemBuffer>) -> Result<MemBuffer> {
+fn take_empty(rx_reuse: &Receiver<WorkerBatch>) -> Result<WorkerBatch> {
     rx_reuse.recv().context("all writer threads stopped early")
 }
 

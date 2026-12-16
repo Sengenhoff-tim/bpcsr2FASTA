@@ -1,3 +1,7 @@
+//! The reading stage of a pass, run on the calling thread: parses the graphs one after
+//! another and cuts each into jobs for the workers. Returning drops the job sender, which
+//! lets the rest of the pass run dry.
+
 use std::time::Instant;
 
 use anyhow::{Context, Result};

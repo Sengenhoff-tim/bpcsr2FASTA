@@ -5,6 +5,7 @@ use tempfile::NamedTempFile;
 
 use crate::{
     config::{defaults::GIB, read_query_csv},
+    graph::PathLimits,
     model::WEIGHT_FACTOR,
     traversal::TraversalParams,
 };
@@ -19,13 +20,15 @@ fn params(exit_after_run: bool) -> RunParams {
         passes: 1,
         traversal: TraversalParams {
             threads: 1,
-            max_vars: 3,
-            max_ptms: 3,
-            max_cleavages: 3,
+            limits: PathLimits {
+                variants: 3,
+                ptms: 3,
+                missed_cleavages: 3,
+            },
             bucket_size: 16,
             table_budget: (80 * GIB) as usize,
             batch_budget: 0,
-            max_handles: None,
+            max_file_handles: None,
         },
         memory: 100 * GIB,
         dedup_budget: 70 * GIB,
