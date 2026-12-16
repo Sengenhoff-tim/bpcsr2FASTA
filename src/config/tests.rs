@@ -12,7 +12,7 @@ use crate::{
         defaults::{
             BATCH_MEMORY_PERCENT, DEFAULT_BUCKET_SIZE, DEFAULT_LIMIT, DEFAULT_LOWER_BOUND,
             DEFAULT_PASSES, DEFAULT_UPPER_BOUND, DEFAULT_ZIP_LEVEL, GIB,
-            SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT,
+            SHARD_DEDUP_MEMORY_PERCENT, SPILL_BUFFER_PERCENT, TABLE_MEMORY_PERCENT,
         },
         read_query_csv,
     },
@@ -40,6 +40,7 @@ fn params(exit_after_run: bool) -> RunParams {
             bucket_size: 16,
             table_budget: (80 * GIB) as usize,
             batch_budget: 0,
+            spill_budget: 0,
             max_file_handles: None,
             keep_graphs_up_to: None,
         },
@@ -306,6 +307,7 @@ fn run_params_follow_the_command_line() {
     let share = |percent: u64| memory / 100 * percent;
     assert_eq!(p.traversal.table_budget as u64, share(TABLE_MEMORY_PERCENT));
     assert_eq!(p.traversal.batch_budget as u64, share(BATCH_MEMORY_PERCENT));
+    assert_eq!(p.traversal.spill_budget as u64, share(SPILL_BUFFER_PERCENT));
     assert_eq!(p.dedup_budget, share(SHARD_DEDUP_MEMORY_PERCENT));
 
     let zipped = RunParams::from_cli(&parse(&["-z", "--zip_level", "6"]).unwrap());

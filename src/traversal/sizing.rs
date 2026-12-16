@@ -4,7 +4,10 @@
 use tracing::debug;
 
 use crate::{
-    config::defaults::{JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, WRITERS_PER_THREAD},
+    config::defaults::{
+        JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES,
+        WRITERS_PER_THREAD,
+    },
     dedup::TableConfig,
     graph::PathLimits,
 };
@@ -22,6 +25,9 @@ pub struct TraversalParams {
     /// upper bound for the worker → writer batch pool (buffers are at most
     /// [`MAX_BATCH_BYTES`] each)
     pub batch_budget: usize,
+    /// upper bound for the spill buffers of all writers ([`SPILL_BUFFER_BYTES`] per shard
+    /// file), which caps the default shard count
+    pub spill_budget: usize,
     /// open spill files over all writers; defaults to
     /// [`FILE_HANDLE_PERCENT`](crate::config::defaults::FILE_HANDLE_PERCENT) of the
     /// process limit
@@ -42,7 +48,7 @@ pub(crate) struct Sizing {
     pub pool_size: usize,
     pub batch_bytes: usize,
     pub table: TableConfig,
-    /// spill files per writer and pass
+    /// spill files per writer and pass, each with a [`SPILL_BUFFER_BYTES`] buffer
     pub n_shards: usize,
 }
 
@@ -51,8 +57,16 @@ impl Sizing {
         let threads = params.threads.max(1);
         let n_writers = WRITERS_PER_THREAD * threads;
         let pool_size = threads * n_writers + n_writers;
-        let handles = params.max_file_handles.unwrap_or_else(sys_open_files) as usize;
-        let n_shards = (handles / n_writers).max(1);
+        // a given handle count is used as is; by default SHARDS_PER_WRITER, within the
+        // handle limit and the spill buffers' memory
+        let n_shards = match params.max_file_handles {
+            Some(n) => n as usize / n_writers,
+            None => (sys_open_files() as usize)
+                .min(params.spill_budget / SPILL_BUFFER_BYTES)
+                .div_euclid(n_writers)
+                .min(SHARDS_PER_WRITER),
+        }
+        .max(1);
         Self {
             threads,
             n_writers,

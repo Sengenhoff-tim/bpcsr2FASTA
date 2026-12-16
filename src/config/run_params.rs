@@ -4,7 +4,8 @@ use tracing::info;
 
 use crate::{
     config::defaults::{
-        BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT,
+        BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, SPILL_BUFFER_PERCENT,
+        TABLE_MEMORY_PERCENT,
     },
     graph::PathLimits,
     output::OutputStats,
@@ -55,6 +56,7 @@ impl RunParams {
                 bucket_size: cli.bucket_size as usize,
                 table_budget: share(TABLE_MEMORY_PERCENT) as usize,
                 batch_budget: share(BATCH_MEMORY_PERCENT) as usize,
+                spill_budget: share(SPILL_BUFFER_PERCENT) as usize,
                 max_file_handles: cli.max_file_handles,
                 keep_graphs_up_to: None,
             },
@@ -64,13 +66,14 @@ impl RunParams {
         }
     }
 
-    /// What happens to the dedup tables after the traversal. `spill_need` is the estimated
-    /// memory of the shard dedup (see `dedup_spilled`), `None` if nothing spilled.
+    /// What happens to the dedup tables after the traversal. `spill_need` is the memory
+    /// the shard dedup needs on all threads without splitting (see `spill_need`), `None` if
+    /// nothing spilled.
     ///
     /// Freeing the tables visits every entry (~7 s for ~88 GB), while the kernel reclaims
     /// leaked pages at exit without touching them. So they are freed only when the shard
-    /// dedup needs their memory: when its whole input does not fit into the memory the
-    /// tables leave free. Callers that run several times in one process always free them.
+    /// dedup needs their memory: when it does not fit into the memory the tables leave
+    /// free. Callers that run several times in one process always free them.
     pub fn end_of_traversal(&self, spill_need: Option<u64>) -> EndOfTraversal {
         let free_all = EndOfTraversal {
             free_tables: true,

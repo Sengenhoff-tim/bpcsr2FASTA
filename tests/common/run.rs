@@ -55,6 +55,7 @@ pub fn params(
             bucket_size,
             table_budget,
             batch_budget: 0,
+            spill_budget: usize::MAX,
             max_file_handles: Some(8),
             keep_graphs_up_to: None,
         },

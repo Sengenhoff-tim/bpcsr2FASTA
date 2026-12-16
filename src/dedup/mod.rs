@@ -5,7 +5,7 @@ mod spill;
 mod table;
 
 pub use partition::{Partition, PartitionReport};
-pub use spill::{ShardBuffer, Spiller};
+pub use spill::{ShardBuffer, ShardFile, ShardSet, Spiller, read_record};
 pub use table::{DedupTable, Entry, TableConfig, TableStats};
 
 #[cfg(test)]

@@ -1,46 +1,96 @@
 //! Deduplicating one shard file. Every copy of a sequence within a pass is in the same
 //! shard, so merging the accession lists per sequence (without repeats) gives the final
 //! result.
+//!
+//! The file is read whole; its records are sorted by (sequence hash, sequence) through an
+//! index of [`MERGE_INDEX_BYTES`] per record, and each run of equal sequences is written
+//! once. No allocation per sequence: the memory is the file's decompressed size plus the
+//! index ([`merge_need`]).
 
-use std::{collections::HashMap, fs, mem, path::Path};
+use std::{fs, mem};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+use xxhash_rust::xxh64::xxh64;
 
 use crate::{
-    config::defaults::OUTPUT_BATCH_BYTES, dedup::ShardBuffer, model::dedup_accs,
+    config::defaults::{MERGE_INDEX_BYTES, OUTPUT_BATCH_BYTES, SEED},
+    dedup::{ShardBuffer, ShardFile},
+    model::dedup_accs,
     output::OutputBatch,
 };
 
-/// Reads the shard file at `path` into `buffer` and emits its sequences, each once with
-/// all of its accessions, in batches.
+/// Memory to group `file`: its records plus the sort index.
+pub fn merge_need(file: &ShardFile) -> u64 {
+    file.raw + file.records * MERGE_INDEX_BYTES as u64
+}
+
+/// Buffers of a shard worker, reused from file to file.
+#[derive(Debug, Default)]
+pub struct GroupBuffers {
+    data: ShardBuffer,
+    /// (sequence hash, record offset)
+    index: Vec<(u64, u64)>,
+    accs: Vec<u8>,
+    ids: Vec<u32>,
+}
+
+/// Reads `file` and emits its sequences, each once with all of its accessions, in batches.
 pub fn group_shard(
-    path: &Path,
-    buffer: &mut ShardBuffer,
+    file: &ShardFile,
+    buffers: &mut GroupBuffers,
     mut emit: impl FnMut(OutputBatch) -> Result<()>,
 ) -> Result<()> {
-    let file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    let mut decoder = zstd::stream::read::Decoder::new(file)?;
-    buffer
-        .read_from(&mut decoder)
+    let path = &file.path;
+    let GroupBuffers {
+        data,
+        index,
+        accs,
+        ids,
+    } = buffers;
+    let reader = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut decoder = zstd::stream::read::Decoder::new(reader)?;
+    let read = data
+        .read_from(&mut decoder, file.raw as usize)
         .with_context(|| format!("reading {}", path.display()))?;
+    ensure!(
+        read as u64 == file.raw,
+        "{} holds {read} bytes, its counts say {}",
+        path.display(),
+        file.raw
+    );
 
-    let mut groups: HashMap<&[u8], Vec<u8>> = HashMap::new();
-    for record in buffer.iter() {
-        let record = record.with_context(|| format!("parsing {}", path.display()))?;
-        groups
-            .entry(record.seq)
-            .or_default()
-            .extend_from_slice(record.accs);
+    index.clear();
+    index.reserve_exact(file.records as usize);
+    for record in data.iter_offsets() {
+        let (offset, record) = record.with_context(|| format!("parsing {}", path.display()))?;
+        index.push((xxh64(record.seq, SEED), offset as u64));
     }
+    let seq = |offset: u64| data.record_at(offset as usize).seq;
+    index.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| seq(a.1).cmp(seq(b.1))));
 
     let mut out = OutputBatch::default();
-    for (seq, mut accs) in groups {
-        // an evicted entry and a later copy of the sequence can share accessions
-        dedup_accs(&mut accs);
-        out.push(seq, &accs);
+    let mut start = 0;
+    while start < index.len() {
+        let first = data.record_at(index[start].1 as usize);
+        accs.clear();
+        accs.extend_from_slice(first.accs);
+        let mut end = start + 1;
+        while end < index.len() && index[end].0 == index[start].0 {
+            let next = data.record_at(index[end].1 as usize);
+            if next.seq != first.seq {
+                break;
+            }
+            accs.extend_from_slice(next.accs);
+            end += 1;
+        }
+        // an evicted entry and a later copy of the sequence can share accessions; the
+        // ids are written sorted
+        dedup_accs(accs, ids);
+        out.push(first.seq, accs);
         if out.byte_len() >= OUTPUT_BATCH_BYTES {
             emit(mem::take(&mut out))?;
         }
+        start = end;
     }
     if !out.is_empty() {
         emit(out)?;

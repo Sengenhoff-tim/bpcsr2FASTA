@@ -9,10 +9,16 @@ use std::{
 use smallvec::SmallVec;
 use tempfile::tempdir;
 
-use super::{dedup_spilled, group::group_shard, spill_need};
+use super::{
+    dedup_spilled,
+    group::{GroupBuffers, group_shard, merge_need},
+    shards::split_oversized,
+    spill_need,
+    split::part_of,
+};
 use crate::{
-    config::defaults::{EXPANSION_ESTIMATE, OUTPUT_BATCH_BYTES},
-    dedup::{Entry, ShardBuffer, Spiller},
+    config::defaults::{MERGE_INDEX_BYTES, OUTPUT_BATCH_BYTES, SPILL_BUFFER_BYTES},
+    dedup::{Entry, ShardFile, Spiller},
     model::{decode_accs, encode_acc, unpack_into},
     output::{OutputBatch, OutputSink},
     test_common::{packed, read_plain_output},
@@ -51,10 +57,14 @@ fn shard_paths(dir: &Path) -> Vec<PathBuf> {
 /// Every peptide `group_shard` emits for `path`: letters → accession ids, plus the batches.
 fn group(path: &Path) -> (BTreeMap<String, Vec<u32>>, Vec<OutputBatch>) {
     let mut batches = Vec::new();
-    group_shard(path, &mut ShardBuffer::default(), |b| {
-        batches.push(b);
-        Ok(())
-    })
+    group_shard(
+        &ShardFile::read(path).unwrap(),
+        &mut GroupBuffers::default(),
+        |b| {
+            batches.push(b);
+            Ok(())
+        },
+    )
     .unwrap();
     let mut peptides = BTreeMap::new();
     let mut letters = Vec::new();
@@ -125,7 +135,17 @@ fn a_truncated_shard_names_its_file() {
     fs::write(&path, zstd::encode_all(&[3u8, 0, 0, 0, 1][..], 1).unwrap()).unwrap();
     let err = format!(
         "{:#}",
-        group_shard(&path, &mut ShardBuffer::default(), |_| Ok(())).unwrap_err()
+        group_shard(
+            &ShardFile {
+                path: path.clone(),
+                compressed: 0,
+                raw: 5,
+                records: 1,
+            },
+            &mut GroupBuffers::default(),
+            |_| Ok(())
+        )
+        .unwrap_err()
     );
     assert!(
         err.contains("shard_0.zst") && err.contains("truncated"),
@@ -134,7 +154,7 @@ fn a_truncated_shard_names_its_file() {
 }
 
 #[test]
-fn spill_need_counts_shard_files_only() {
+fn spill_need_counts_the_largest_files_per_thread() {
     let tmp = tempdir().unwrap();
     let dir = spill(
         tmp.path(),
@@ -142,18 +162,19 @@ fn spill_need_counts_shard_files_only() {
         4,
         &[
             (0, entry("ACDK", &[1])),
+            (0, entry("ACDK", &[2])),
             (1, entry("EFGH", &[2])),
             (3, entry("KLMN", &[3])),
         ],
     );
-    let shards: u64 = shard_paths(&dir)
-        .iter()
-        .map(|p| fs::metadata(p).unwrap().len())
-        .sum();
-    // neither a stray file in a writer directory nor one beside them counts
+    // a record: 8 B header, 3 B packed sequence, 4 B id; plus its index entry
+    let one = 15 + MERGE_INDEX_BYTES as u64;
+    // neither a stray file in a writer directory nor a .zst beside them counts
     fs::write(dir.join("w0").join("notes.txt"), [0u8; 4096]).unwrap();
     fs::write(dir.join("stray.zst"), [0u8; 4096]).unwrap();
-    assert_eq!(spill_need(&[dir]).unwrap(), shards * EXPANSION_ESTIMATE);
+    assert_eq!(spill_need(std::slice::from_ref(&dir), 1).unwrap(), 2 * one);
+    assert_eq!(spill_need(std::slice::from_ref(&dir), 2).unwrap(), 3 * one);
+    assert_eq!(spill_need(&[dir], 8).unwrap(), 4 * one);
 }
 
 #[test]
@@ -216,4 +237,156 @@ fn dedup_spilled_without_shard_files_emits_nothing() {
     dedup_spilled(&[empty], 4, 1 << 20, sink.sender()).unwrap();
     assert_eq!(sink.finish().unwrap().peptides, 0);
     assert!(read_plain_output(&outdir).is_empty());
+}
+
+/// Sequence `i` as residues, one per decimal digit.
+fn name(i: u32) -> String {
+    format!("{i:0>5}")
+        .bytes()
+        .map(|d| b"ACDEFGHIKL"[(d - b'0') as usize] as char)
+        .collect()
+}
+
+#[test]
+fn a_shard_of_many_frames_reads_back_whole() {
+    let tmp = tempdir().unwrap();
+    // ~10 buffers of records, a record larger than a buffer, and copies of one sequence
+    // in different frames; shards 1 to 7 get nothing
+    let mut entries: Vec<(usize, Entry)> = (0..12_000u32)
+        .map(|i| (8 * i as usize, entry(&format!("PEPTW{}", name(i)), &[i])))
+        .collect();
+    let big: Vec<u32> = (0..SPILL_BUFFER_BYTES as u32).collect();
+    entries.insert(5000, (0, entry("MMMM", &big)));
+    entries.push((0, entry(&format!("PEPTW{}", name(0)), &[7])));
+    let dir = spill(tmp.path(), 0, 8, &entries);
+
+    let shards = shard_paths(&dir);
+    assert_eq!(shards.len(), 1, "no files for shards without records");
+    // record header, packed sequence, accession ids
+    let raw: usize = entries
+        .iter()
+        .map(|(_, e)| 8 + e.seq.len() + e.accs.len())
+        .sum();
+    assert!(raw > 10 * SPILL_BUFFER_BYTES);
+
+    let (peptides, _) = group(&shards[0]);
+    assert_eq!(peptides.len(), 12_001);
+    assert_eq!(peptides["MMMM"], big);
+    assert_eq!(peptides[&format!("PEPTW{}", name(0))], [0, 7]);
+    assert_eq!(peptides[&format!("PEPTW{}", name(11_999))], [11_999]);
+}
+
+/// Every peptide of all shard files under `dir`, merged as `dedup_spilled` would.
+fn merge_all(dir: &Path, threads: usize, budget: u64) -> Peptides {
+    let tmp = tempdir().unwrap();
+    let outdir = tmp.path().join("out");
+    let sink = OutputSink::spawn(&outdir, None).unwrap();
+    dedup_spilled(&[dir.to_path_buf()], threads, budget, sink.sender()).unwrap();
+    sink.finish().unwrap();
+    assert!(shard_paths(dir).is_empty(), "merged files are removed");
+    read_plain_output(&outdir)
+}
+
+/// Peptides as letters → accession ids.
+type Peptides = BTreeMap<String, Vec<u32>>;
+
+/// 3000 sequences over 4 shards, each in two copies with an id each, the second copy
+/// 1500 entries later.
+fn copies() -> (Vec<(usize, Entry)>, Peptides) {
+    let mut entries = Vec::new();
+    let mut expected = BTreeMap::new();
+    for round in 0..2u32 {
+        for i in 0..3000u32 {
+            let id = 2 * i + round;
+            entries.push((i as usize, entry(&name(i), &[id])));
+            expected.entry(name(i)).or_insert_with(Vec::new).push(id);
+        }
+    }
+    (entries, expected)
+}
+
+#[test]
+fn files_larger_than_a_threads_share_are_split_until_they_fit() {
+    let tmp = tempdir().unwrap();
+    let (entries, expected) = copies();
+    let dir = spill(tmp.path(), 0, 4, &entries);
+    let files: Vec<_> = shard_paths(&dir)
+        .iter()
+        .map(|p| ShardFile::read(p).unwrap())
+        .collect();
+    let need: u64 = files.iter().map(merge_need).sum();
+
+    // a share of a 50th of the spill: several rounds of 2 parts (the buffers of more
+    // parts would not fit the share)
+    let share = need / 50;
+    let split = split_oversized(files, share, 3).unwrap();
+    assert!(split.len() >= 50, "{} files", split.len());
+    assert!(split.iter().all(|f| merge_need(f) <= share));
+    assert_eq!(split.iter().map(|f| f.records).sum::<u64>(), 6000);
+    assert_eq!(
+        shard_paths(&dir).len(),
+        split.len(),
+        "split files are removed"
+    );
+
+    // the merge splits by itself, on any thread count
+    for threads in [1, 4] {
+        let tmp = tempdir().unwrap();
+        let dir = spill(tmp.path(), 0, 4, &entries);
+        assert_eq!(merge_all(&dir, threads, need / 20), expected);
+    }
+}
+
+#[test]
+fn a_file_of_copies_of_one_sequence_is_merged_whole_or_refused() {
+    let tmp = tempdir().unwrap();
+    let entries: Vec<_> = (0..2000u32).map(|i| (0, entry("PEPTIDE", &[i]))).collect();
+    let dir = spill(tmp.path(), 0, 1, &entries);
+    let file = ShardFile::read(&shard_paths(&dir)[0]).unwrap();
+    let need = merge_need(&file);
+
+    // no split divides it: tried once, then left whole
+    let split = split_oversized(vec![file], need / 10, 2).unwrap();
+    assert_eq!(split.len(), 1);
+    assert_eq!(split[0].records, 2000);
+
+    // fits the whole budget: merged on one thread
+    let peptides = merge_all(&dir, 4, need);
+    assert_eq!(peptides["PEPTIDE"], (0..2000).collect::<Vec<_>>());
+
+    let dir = spill(&tmp.path().join("b"), 0, 1, &entries);
+    let sink = OutputSink::spawn(&tmp.path().join("out"), None).unwrap();
+    let err = dedup_spilled(&[dir], 4, need / 2, sink.sender())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("can't be split") && err.contains("raise --memory"),
+        "{err}"
+    );
+    sink.finish().unwrap();
+}
+
+#[test]
+fn split_parts_spread_evenly_and_anew_at_every_depth() {
+    let hashes: Vec<u64> = (0..200_000u64)
+        .map(|i| xxhash_rust::xxh64::xxh64(&i.to_le_bytes(), 0))
+        .collect();
+    let spread = |hashes: &[u64], depth, parts: usize| {
+        let mut counts = vec![0usize; parts];
+        for &h in hashes {
+            counts[part_of(h, depth, parts)] += 1;
+        }
+        let mean = hashes.len() / parts;
+        counts.iter().all(|&c| c.abs_diff(mean) < mean / 10)
+    };
+    assert!(spread(&hashes, 0, 16));
+    // the records of one part of depth 0 spread over all parts of depth 1
+    let part0: Vec<u64> = hashes
+        .iter()
+        .copied()
+        .filter(|&h| part_of(h, 0, 4) == 0)
+        .collect();
+    assert!(spread(&part0, 1, 16));
+    // and over the passes, which use the raw hash
+    assert!(spread(&part0, 1, 4));
 }

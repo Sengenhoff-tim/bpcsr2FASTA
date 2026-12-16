@@ -9,7 +9,10 @@ use super::{
     worker::{pass_of, writer_of},
 };
 use crate::{
-    config::defaults::{JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, WRITERS_PER_THREAD},
+    config::defaults::{
+        JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES,
+        WRITERS_PER_THREAD,
+    },
     dedup::{PartitionReport, TableConfig, TableStats},
     graph::{PathLimits, ProteinGraph, RawEdge, RawNode},
 };
@@ -154,6 +157,7 @@ fn params(threads: usize, max_file_handles: Option<u32>, batch_budget: usize) ->
         bucket_size: 16,
         table_budget: 64 << 20,
         batch_budget,
+        spill_budget: usize::MAX,
         max_file_handles,
         keep_graphs_up_to: None,
     }
@@ -192,6 +196,26 @@ fn batch_buffers_and_shards_stay_within_their_bounds() {
     assert_eq!(between.batch_bytes, 100_000);
     // fewer handles than writers: still one shard each
     assert_eq!(Sizing::new(&params(8, Some(3), 0)).n_shards, 1);
+    // by default SHARDS_PER_WRITER, fewer if the spill buffers' memory is lower; given
+    // handles are used as is
+    let mut p = params(2, None, 0);
+    p.spill_budget = usize::MAX;
+    assert_eq!(Sizing::new(&p).n_shards, SHARDS_PER_WRITER);
+    p.spill_budget = 40 * SPILL_BUFFER_BYTES + 1;
+    let s = Sizing::new(&p);
+    assert_eq!(s.n_shards, 40 / s.n_writers);
+    p.spill_budget = 0;
+    assert_eq!(
+        Sizing::new(&p).n_shards,
+        1,
+        "one shard each, even without a budget"
+    );
+    p.max_file_handles = Some(1000);
+    assert_eq!(
+        Sizing::new(&p).n_shards,
+        1000 / s.n_writers,
+        "given handles win"
+    );
 }
 
 #[test]

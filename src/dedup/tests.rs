@@ -54,7 +54,7 @@ fn spilled_records(dir: &Path) -> usize {
     let mut n = 0;
     for shard in fs::read_dir(dir).unwrap() {
         let file = fs::File::open(shard.unwrap().path()).unwrap();
-        buf.read_from(&mut zstd::stream::read::Decoder::new(file).unwrap())
+        buf.read_from(&mut zstd::stream::read::Decoder::new(file).unwrap(), 0)
             .unwrap();
         n += buf.iter().map(Result::unwrap).count();
     }

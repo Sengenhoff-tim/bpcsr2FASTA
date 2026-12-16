@@ -157,7 +157,7 @@ fn run_passes(
 /// their memory, else leaves them to the process exit. Returns the merge's memory budget.
 fn end_traversal(params: &RunParams, traversal: Traversal, spilled: &[PathBuf]) -> Result<u64> {
     let need = (!spilled.is_empty())
-        .then(|| spill_need(spilled))
+        .then(|| spill_need(spilled, params.traversal.threads))
         .transpose()?;
     let end = params.end_of_traversal(need);
     match need {

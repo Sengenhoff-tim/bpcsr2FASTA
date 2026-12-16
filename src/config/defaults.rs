@@ -38,12 +38,18 @@ pub const GIB: u64 = 1 << 30;
 // ---- memory shares of `--memory` ----
 
 /// Share for the dedup tables during traversal. The rest is headroom for the worker
-/// batches, graphs in flight, spill encoders and allocator overhead. Production runs at
+/// batches, the spill buffers, graphs in flight and allocator overhead. Production runs at
 /// 110 GB stayed below the limit with it; chosen, not measured further.
 pub const TABLE_MEMORY_PERCENT: u64 = 80;
 /// Upper bound for the worker batch buffers during traversal. The pool grows with
 /// threads², so this only caps it on many threads (see `MIN/MAX_BATCH_BYTES`).
 pub const BATCH_MEMORY_PERCENT: u64 = 5;
+/// Upper bound for the spill buffers during traversal ([`SPILL_BUFFER_BYTES`] per shard
+/// file): it caps the default shard count on small `--memory` (a given
+/// `--max_file_handles` is used as is). 8192 shards (the most file handles
+/// used) take 256 MiB, so from ~13 GiB on the handles are the limit. Chosen, not measured:
+/// fewer shards only make the files the final dedup reads larger.
+pub const SPILL_BUFFER_PERCENT: u64 = 2;
 /// Share for the final dedup of the spilled shards once the tables are freed. Chosen, not
 /// measured: leaves room for the output buffers and allocator overhead.
 pub const SHARD_DEDUP_MEMORY_PERCENT: u64 = 70;
@@ -60,10 +66,16 @@ pub const GZIP_RATIO_ESTIMATE: u64 = 4;
 /// entries that outgrow their slot. Few do: 1.3% of the test6 sequences (> 38 residues, or
 /// lists of > 8 accessions), and production had 0 heap-budget evictions.
 pub const FIXED_SHARE_PERCENT: usize = 95;
-/// Rough ratio of the shard dedup's peak memory (decompressed shard plus grouping) to the
-/// compressed shard file size. Chosen, not measured: a measured peak per compressed byte
-/// would replace it. Decides whether the tables can stay allocated beside the shard dedup.
-pub const EXPANSION_ESTIMATE: u64 = 4;
+/// Bytes per spilled record of the merge's sort index (sequence hash and offset). A spill
+/// file needs its decompressed size plus this per record (`merge::group`), both counted
+/// when it is written.
+pub const MERGE_INDEX_BYTES: usize = 16;
+/// Spill files whose merge needs more than a merge thread's share of the memory are split
+/// into parts of at most this share, in percent: hash shares vary a little.
+pub const SPLIT_FILL_PERCENT: u64 = 80;
+/// Most parts per split. More parts per round mean fewer rounds, but each part holds a
+/// [`SPILL_BUFFER_BYTES`] buffer while the file is split.
+pub const MAX_SPLIT_PARTS: usize = 256;
 
 // ---- threads and queues ----
 
@@ -122,6 +134,17 @@ pub const READ_AHEAD_DEPTH: usize = 4;
 /// zstd level of the temporary spill files: written once and read once, so speed beats
 /// size.
 pub const SPILL_ZSTD_LEVEL: i32 = 1;
+/// Records a spill shard collects before they are compressed into a frame of their own.
+/// Measured on production peptides: 32 KiB frames compress 1.49x, a streaming encoder
+/// (512 KiB window) 1.55x, 8 KiB frames 1.45x.
+pub const SPILL_BUFFER_BYTES: usize = 32 * 1024;
+/// Spill files per writer and pass when `--max_file_handles` is not given (fewer if the
+/// handle limit or [`SPILL_BUFFER_PERCENT`] is lower). Enough files for a parallel merge on
+/// any thread count (2 writers per thread); fewer, larger files mean fewer, larger writes.
+/// A file too large to merge in memory is split at the end, which costs one more read and
+/// write of it: on A at `--memory 32` that starts beyond ~200 GB to merge (A: 39 GB).
+/// Chosen, not measured further.
+pub const SHARDS_PER_WRITER: usize = 16;
 /// Share of the process' file handle limit (`RLIMIT_NOFILE`) used for spill shards, when
 /// `--max_file_handles` is not given; the rest stays for the input, output and logs.
 pub const FILE_HANDLE_PERCENT: u64 = 80;

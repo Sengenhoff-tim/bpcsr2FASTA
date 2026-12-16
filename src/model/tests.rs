@@ -21,7 +21,7 @@ fn accession_ids_roundtrip() {
 fn accession_lists_are_deduplicated() {
     let ids = [200u32, 2, 200, 1 << 20, 2, 0];
     let mut bytes: Vec<u8> = ids.iter().flat_map(|&id| encode_acc(id)).collect();
-    dedup_accs(&mut bytes);
+    dedup_accs(&mut bytes, &mut Vec::new());
     assert_eq!(
         decode_accs(&bytes).collect::<Vec<_>>(),
         [0, 2, 200, 1 << 20]

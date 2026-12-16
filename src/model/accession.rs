@@ -20,13 +20,14 @@ pub fn decode_accs(bytes: &[u8]) -> impl Iterator<Item = u32> + '_ {
         .map(|&c| u32::from_le_bytes(c))
 }
 
-/// Sorts a list of stored ids and removes repeats, in place.
-pub fn dedup_accs(accs: &mut Vec<u8>) {
-    let mut ids: Vec<u32> = decode_accs(accs).collect();
+/// Sorts a list of stored ids and removes repeats, in place. `ids` is scratch space.
+pub fn dedup_accs(accs: &mut Vec<u8>, ids: &mut Vec<u32>) {
+    ids.clear();
+    ids.extend(decode_accs(accs));
     ids.sort_unstable();
     ids.dedup();
     accs.clear();
-    for id in ids {
+    for &id in ids.iter() {
         accs.extend_from_slice(&encode_acc(id));
     }
 }

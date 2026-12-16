@@ -132,6 +132,27 @@ fn partly_spilled_runs_merge_memory_and_disk_exactly() {
     assert!(partly >= 9, "only {partly} of 18 runs spilled in part");
 }
 
+/// A merge with far less memory than the spill: the spill files are split (by sequence
+/// hash) until each fits a merge thread, and the result is still exact.
+#[test]
+fn spill_files_larger_than_the_merge_memory_are_split_exactly() {
+    let mut spilled = 0;
+    for seed in 0..6 {
+        let case = big_case(seed);
+        let want = expected_by_mass(&case.graphs, &case.intervals, LIMITS);
+        for dedup_budget in [2 << 10, 8 << 10] {
+            let (got, report) = run_case(&case, |p| {
+                p.traversal.threads = 3;
+                tables(p, 8 << 10, 4);
+                p.dedup_budget = dedup_budget;
+            });
+            assert_eq!(got, want, "seed {seed}, {dedup_budget} B to merge");
+            spilled += report.spilled as usize;
+        }
+    }
+    assert!(spilled >= 8, "only {spilled} of 12 runs spilled");
+}
+
 /// One sequence found in many graphs, many times each: all copies merge into one entry
 /// with each accession once, whether they meet in memory, on disk or both.
 #[test]

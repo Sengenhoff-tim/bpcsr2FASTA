@@ -150,7 +150,7 @@ from there at the end, so a run with too little memory still finishes, only slow
 | `--passes` | `-p` | 1 | Divide the sequences into this many passes over all graphs (by sequence hash, so dedup stays exact). Less is deduplicated at a time and less spilled to disk, but every pass reads the input and repeats the search: only worth it when disk space for spilling is short |
 | `--no_keep_graphs` | | off | With `--passes` > 1 the graphs parsed in the first pass are kept in memory, so later passes don't read and parse the input again. Their memory (about the size of the decompressed input) comes out of the dedup tables' share; a warning on stderr says how much of `--memory` that is. This flag leaves it to the tables and reads the input in every pass |
 | `--bucket_size` | | 16 | Entries per bucket of the in-memory dedup tables |
-| `--max_file_handles` | | 80% of RLIMIT_NOFILE, clamped 64–8192 (Windows: 2048) | Spill files open at once during traversal, over all writers |
+| `--max_file_handles` | | 16 per writer (2 writers per thread), fewer if 80% of RLIMIT_NOFILE (clamped 64–8192; Windows: 2048) or 2% of `--memory` (32 KiB buffer per file) is lower | Spill files open at once during traversal, over all writers. Spill files too large to merge in memory are split at the end, so more files only save that step |
 | `--log_level` | | info | Detail of `exceptions.log`: `info` logs what the run did (input, passes, a progress line per minute, output, warnings); `debug` adds internals (table sizing, per-writer and eviction stats, one line per graph) |
 
 Queue depths and buffer sizes are derived from `--threads` and `--memory`; the
@@ -173,6 +173,8 @@ fixed shares and sizes behind them, with the reason for each value, are in
    are deduplicated in memory by sequence; when memory runs out, entries are spilled to
    `<outdir>/tmp`. Complete results are written to the output right away.
 4. **Spilled entries** of all passes are deduplicated from their files at the end and appended.
+   Each file is read whole and grouped by sorting; a file too large for a merge thread's
+   share of the memory is first split into smaller files by sequence hash.
 
 `<outdir>/tmp` is cleared at the start of a run and removed at the end.
 

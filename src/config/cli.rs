@@ -9,7 +9,8 @@ use crate::{
     config::defaults::{
         DEFAULT_BUCKET_SIZE, DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_PASSES,
         DEFAULT_UPPER_BOUND, DEFAULT_ZIP_LEVEL, FILE_HANDLE_PERCENT, MAX_FILE_HANDLES,
-        MIN_FILE_HANDLES, SHARD_DEDUP_MEMORY_PERCENT, TABLE_MEMORY_PERCENT, WINDOWS_FILE_HANDLES,
+        MIN_FILE_HANDLES, SHARD_DEDUP_MEMORY_PERCENT, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES,
+        SPILL_BUFFER_PERCENT, TABLE_MEMORY_PERCENT, WINDOWS_FILE_HANDLES, WRITERS_PER_THREAD,
     },
     graph::{MAX_PTMS, MAX_VARIANTS},
 };
@@ -168,7 +169,7 @@ pub struct Cli {
     #[arg(
         long = "max_file_handles",
         value_name = "N",
-        help = format!("Maximum number of spill files open at once during traversal, over all writers. Defaults to {FILE_HANDLE_PERCENT}% of RLIMIT_NOFILE, clamped between {MIN_FILE_HANDLES} and {MAX_FILE_HANDLES} (Windows: {WINDOWS_FILE_HANDLES}).")
+        help = format!("Spill files open at once during traversal, over all writers ({WRITERS_PER_THREAD} per thread). Defaults to {SHARDS_PER_WRITER} per writer, fewer if {FILE_HANDLE_PERCENT}% of RLIMIT_NOFILE (clamped between {MIN_FILE_HANDLES} and {MAX_FILE_HANDLES}; Windows: {WINDOWS_FILE_HANDLES}) or {SPILL_BUFFER_PERCENT}% of --memory ({} KiB buffer per file) is lower. Spill files too large to merge in memory are split at the end, so more files only save that step.", SPILL_BUFFER_BYTES >> 10)
     )]
     pub max_file_handles: Option<u32>,
 }
