@@ -369,7 +369,7 @@ fn overlap_check_matches_brute_force() {
             })
             .collect();
         pdbs.sort_by_key(|p| p.lower);
-        // queries sorted and disjoint, as produced by `merge_and_sort`
+        // queries sorted and disjoint, as produced by `merge_intervals`
         let mut queries = Vec::new();
         let mut pos = rng.random_range(-200..200);
         for _ in 0..rng.random_range(0..40) {

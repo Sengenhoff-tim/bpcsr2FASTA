@@ -26,14 +26,13 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 
 use crate::{
     config::defaults::OUTPUT_QUEUE_DEPTH,
-    model::{ACC_BYTES, unpack_into},
+    model::ACC_BYTES,
     support::{join, spawn},
 };
 
-use super::{FileStream, METADATA_FILE, OutputBatch, PEPTIDES_FILE, encode, output_path};
-
-/// Residues per line of `peptides.fasta`.
-pub const FASTA_LINE_LEN: usize = 60;
+use super::{
+    FileStream, METADATA_FILE, OutputBatch, PEPTIDES_FILE, encode, output_path, push_fasta,
+};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct OutputStats {
@@ -82,38 +81,16 @@ impl OutputSender {
 
         // packed residues grow by 8/5, plus line breaks and the header
         let mut fasta = Vec::with_capacity(batch.byte_len() * 2 + batch.len() * 16);
-        let mut residues = Vec::new();
-        let mut id = first_id;
-        for (packed, accs) in batch.iter() {
-            let n = (accs.len() / ACC_BYTES) as u64;
-            ensure!(n > 0, "peptide without accessions");
-            // `>pg|{id}:{n - 1}`; `write!` would cost ~3x as much
-            fasta.extend_from_slice(b">pg|");
-            push_decimal(&mut fasta, id);
-            fasta.push(b':');
-            push_decimal(&mut fasta, n - 1);
-            fasta.push(b'\n');
-            unpack_into(&mut residues, packed.iter().copied());
-            for line in residues.chunks(FASTA_LINE_LEN) {
-                fasta.extend_from_slice(line);
-                fasta.push(b'\n');
-            }
-            id += n;
-        }
+        push_fasta(&mut fasta, &batch, first_id)?;
         let peptides = batch.len() as u64;
         let metadata = batch.into_accs();
         Ok(FormattedBatch {
             first_id,
             ids,
             peptides,
-            fasta: self.encode(fasta)?,
-            metadata: self.encode(metadata)?,
+            fasta: encode(fasta, self.zip)?,
+            metadata: encode(metadata, self.zip)?,
         })
-    }
-
-    /// `bytes` as they go into the file: a gzip member of their own with `zip`.
-    fn encode(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
-        encode(bytes, self.zip)
     }
 
     /// Sends a batch from [`Self::format`]; blocks while the output queue is full.
@@ -205,33 +182,4 @@ fn sink_loop(
         peptides: peptide_count,
         accessions: next_id,
     })
-}
-
-/// Two decimal digits per value 0..100.
-const DIGIT_PAIRS: &[u8; 200] = b"\
-    0001020304050607080910111213141516171819\
-    2021222324252627282930313233343536373839\
-    4041424344454647484950515253545556575859\
-    6061626364656667686970717273747576777879\
-    8081828384858687888990919293949596979899";
-
-/// Appends `n` in decimal, two digits per step (~3x faster than `write!`).
-pub(crate) fn push_decimal(buf: &mut Vec<u8>, mut n: u64) {
-    let mut tmp = [0u8; 20];
-    let mut i = tmp.len();
-    while n >= 100 {
-        let d = (n % 100) as usize * 2;
-        n /= 100;
-        i -= 2;
-        tmp[i..i + 2].copy_from_slice(&DIGIT_PAIRS[d..d + 2]);
-    }
-    if n >= 10 {
-        let d = n as usize * 2;
-        i -= 2;
-        tmp[i..i + 2].copy_from_slice(&DIGIT_PAIRS[d..d + 2]);
-    } else {
-        i -= 1;
-        tmp[i] = b'0' + n as u8;
-    }
-    buf.extend_from_slice(&tmp[i..]);
 }

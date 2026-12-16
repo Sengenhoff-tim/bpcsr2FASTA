@@ -7,7 +7,7 @@ use rand::{RngExt, SeedableRng, rngs::StdRng};
 use crate::{
     graph::{MAX_PTMS, MAX_VARIANTS, PathState, ProteinGraph, ROOT, TraversalContext},
     input::{AccessionTable, read_single_graph},
-    model::{Interval, IntervalVecExt, QueryIndex, WEIGHT_FACTOR, pack_codes_into, unpack_into},
+    model::{Interval, QueryIndex, WEIGHT_FACTOR, merge_intervals, pack_codes_into, unpack_into},
     test_common::fixture::{
         PDB_SENTINEL, TestGraph, parse_bpcsr, random_graph, reference_peptides, write_bpcsr,
     },
@@ -38,7 +38,7 @@ fn ctx_ptms(
         max_variants: max_vars,
         max_ptms,
         max_missed_cleavages: max_cleavages,
-        queries: QueryIndex::new(queries.merge_and_sort().unwrap()),
+        queries: QueryIndex::new(merge_intervals(queries)),
     }
 }
 

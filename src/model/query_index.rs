@@ -22,7 +22,7 @@ pub struct QueryIndex {
 }
 
 impl QueryIndex {
-    /// `intervals` must be sorted and disjoint (as produced by `merge_and_sort`).
+    /// `intervals` must be sorted and disjoint (as produced by [`merge_intervals`](super::merge_intervals)).
     pub fn new(intervals: Box<[Interval]>) -> Self {
         let max_upper = intervals.last().map_or(0, |iv| iv.upper.max(0));
         let bucket = WEIGHT_FACTOR.max(max_upper / MAX_BUCKETS + 1);

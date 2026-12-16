@@ -26,6 +26,13 @@ pub struct Peptide {
     pub acc_ids: Vec<u32>,
 }
 
+/// One record of `peptides.fasta`: header `>pg|s:c` and sequence.
+struct FastaRecord {
+    /// accession ids of the peptide, `c + 1`
+    n_accs: u64,
+    seq: Vec<u8>,
+}
+
 /// A run's output directory, plain or zipped.
 pub struct RunOutput {
     dir: PathBuf,
@@ -78,7 +85,7 @@ impl RunOutput {
 
     /// The peptides with header ids `ids`, in id order. Fails if an id is no header id.
     pub fn peptides(&self, ids: &BTreeSet<u64>) -> Result<Vec<Peptide>> {
-        let found = self.sequences(ids)?;
+        let found = self.records(ids)?;
         if let Some(missing) = ids.iter().find(|id| !found.contains_key(id)) {
             bail!("{missing} is not a peptide id in {PEPTIDES_FILE} (ids are the s of >pg|s:c)");
         }
@@ -86,17 +93,22 @@ impl RunOutput {
         Ok(found
             .into_iter()
             .zip(accs)
-            .map(|((id, (_, seq)), acc_ids)| Peptide { id, seq, acc_ids })
+            .map(|((id, record), acc_ids)| Peptide {
+                id,
+                seq: record.seq,
+                acc_ids,
+            })
             .collect())
     }
 
-    /// (id count, sequence) of the wanted ids, from one pass over the fasta.
-    fn sequences(&self, ids: &BTreeSet<u64>) -> Result<BTreeMap<u64, (u64, Vec<u8>)>> {
+    /// The fasta records of the wanted ids, from one pass over the fasta.
+    fn records(&self, ids: &BTreeSet<u64>) -> Result<BTreeMap<u64, FastaRecord>> {
         let mut found = BTreeMap::new();
-        let mut current: Option<(u64, u64, Vec<u8>)> = None;
-        let finish = |cur: Option<(u64, u64, Vec<u8>)>, found: &mut BTreeMap<_, _>| {
-            if let Some((id, n, seq)) = cur {
-                found.insert(id, (n, seq));
+        // the wanted record being read, with its id
+        let mut current: Option<(u64, FastaRecord)> = None;
+        let finish = |cur: Option<(u64, FastaRecord)>, found: &mut BTreeMap<_, _>| {
+            if let Some((id, record)) = cur {
+                found.insert(id, record);
             }
         };
         for line in self.open_file(PEPTIDES_FILE)?.split(b'\n') {
@@ -112,10 +124,14 @@ impl RunOutput {
                 })?;
                 let id: u64 = s.parse()?;
                 if ids.contains(&id) {
-                    current = Some((id, c.parse::<u64>()? + 1, Vec::new()));
+                    let record = FastaRecord {
+                        n_accs: c.parse::<u64>()? + 1,
+                        seq: Vec::new(),
+                    };
+                    current = Some((id, record));
                 }
-            } else if let Some((_, _, seq)) = &mut current {
-                seq.extend_from_slice(&line);
+            } else if let Some((_, record)) = &mut current {
+                record.seq.extend_from_slice(&line);
             }
         }
         finish(current, &mut found);
@@ -123,7 +139,7 @@ impl RunOutput {
     }
 
     /// Accession ids of each found peptide, in id order.
-    fn acc_ids(&self, found: &BTreeMap<u64, (u64, Vec<u8>)>) -> Result<Vec<Vec<u32>>> {
+    fn acc_ids(&self, found: &BTreeMap<u64, FastaRecord>) -> Result<Vec<Vec<u32>>> {
         let path = output_path(&self.dir, METADATA_FILE, self.zip);
         let mut out = Vec::with_capacity(found.len());
         let mut buf = Vec::new();
@@ -132,7 +148,7 @@ impl RunOutput {
             let mut r = self.open_file(METADATA_FILE)?;
             check_width(&mut r)?;
             let mut pos = 0u64;
-            for (&id, &(n, _)) in found {
+            for (&id, &FastaRecord { n_accs: n, .. }) in found {
                 skip_bytes(&mut r, (id - pos) as usize * ACC_BYTES)
                     .with_context(|| format!("{METADATA_FILE} ends early"))?;
                 read_ids(&mut r, n, &mut buf)?;
@@ -143,7 +159,7 @@ impl RunOutput {
             let mut file =
                 File::open(&path).with_context(|| format!("opening {}", path.display()))?;
             check_width(&mut file)?;
-            for (&id, &(n, _)) in found {
+            for (&id, &FastaRecord { n_accs: n, .. }) in found {
                 file.seek(SeekFrom::Start(1 + id * ACC_BYTES as u64))?;
                 read_ids(&mut file, n, &mut buf)?;
                 out.push(decode_accs(&buf).collect());

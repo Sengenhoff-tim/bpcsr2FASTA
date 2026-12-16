@@ -20,11 +20,21 @@ use super::group::group_shard;
 
 /// Estimated memory to deduplicate all shard files under `dirs` at once.
 pub fn spill_need(dirs: &[PathBuf]) -> Result<u64> {
-    Ok(shard_files(dirs)?.iter().map(|f| f.1).sum::<u64>() * EXPANSION_ESTIMATE)
+    Ok(total_bytes(&shard_files(dirs)?) * EXPANSION_ESTIMATE)
+}
+
+/// A shard file and its (compressed) size.
+struct ShardFile {
+    path: PathBuf,
+    bytes: u64,
+}
+
+fn total_bytes(files: &[ShardFile]) -> u64 {
+    files.iter().map(|f| f.bytes).sum()
 }
 
 /// Shard files (`*.zst`) of the given pass directories (`dir/w*/shard_*.zst`).
-fn shard_files(dirs: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>> {
+fn shard_files(dirs: &[PathBuf]) -> Result<Vec<ShardFile>> {
     let mut files = Vec::new();
     for dir in dirs {
         for writer_dir in read_dir(dir)? {
@@ -36,7 +46,8 @@ fn shard_files(dirs: &[PathBuf]) -> Result<Vec<(PathBuf, u64)>> {
                 let shard = shard?;
                 let path = shard.path();
                 if path.is_file() && path.extension().is_some_and(|e| e == "zst") {
-                    files.push((path, shard.metadata()?.len()));
+                    let bytes = shard.metadata()?.len();
+                    files.push(ShardFile { path, bytes });
                 }
             }
         }
@@ -56,14 +67,14 @@ pub fn dedup_spilled(
         return Ok(());
     }
     // largest first, so the most memory hungry shards don't end up running alone at the end
-    files.sort_by_key(|f| std::cmp::Reverse(f.1));
+    files.sort_by_key(|f| std::cmp::Reverse(f.bytes));
 
-    let max_file = files[0].1;
+    let max_file = files[0].bytes;
     if max_file > memory_budget {
         bail!(
             "spill file {} ({} MiB) does not fit into the memory left for merging ({} MiB); \
              raise --avail_memory or use more --passes",
-            files[0].0.display(),
+            files[0].path.display(),
             max_file >> 20,
             memory_budget >> 20
         );
@@ -81,7 +92,7 @@ pub fn dedup_spilled(
     debug!(
         "MERGE: {} ({} MiB compressed) with {}",
         count(files.len(), "spill file"),
-        files.iter().map(|f| f.1).sum::<u64>() >> 20,
+        total_bytes(&files) >> 20,
         count(workers, "thread")
     );
 
@@ -95,7 +106,7 @@ pub fn dedup_spilled(
     drop((rx_paths, tx_out));
 
     let mut send_err = None;
-    for (path, _) in files {
+    for ShardFile { path, .. } in files {
         if let Err(e) = tx_paths.send(path) {
             send_err = Some(anyhow!("all merge threads stopped early: {e}"));
             break;

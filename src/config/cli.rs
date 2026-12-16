@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
+use tracing::level_filters::LevelFilter;
 
 use crate::{
     config::defaults::{
@@ -19,6 +20,16 @@ pub enum LogLevel {
     /// Also internals for tuning and debugging: sizing, table and writer stats, one line
     /// per graph.
     Debug,
+}
+
+impl LogLevel {
+    /// The level of this crate's events in the log file.
+    pub fn filter(self) -> LevelFilter {
+        match self {
+            LogLevel::Info => LevelFilter::INFO,
+            LogLevel::Debug => LevelFilter::DEBUG,
+        }
+    }
 }
 
 #[derive(Parser, Debug)]

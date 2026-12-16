@@ -1,29 +1,24 @@
 use anyhow::Result;
 use clap::Parser;
 
-use super::Cli;
-use super::read_query_csv;
-use crate::model::{Interval, IntervalVecExt};
+use super::{Cli, read_query_csv};
+use crate::model::{Interval, merge_intervals};
 
-/// struct containing the collated input
+/// What a run is given: the command line and the query intervals.
 pub struct Config {
     pub cli: Cli,
+    /// clamped to the global bounds, sorted and merged
     pub intervals: Box<[Interval]>,
 }
 
 impl Config {
-    pub fn new() -> Result<Config> {
+    /// Parses the command line and reads the query file it names.
+    pub fn from_args() -> Result<Config> {
         let cli = Cli::parse();
-
-        // queries are read from query input csv in Da
         let intervals = read_query_csv(&cli.query_input_path, cli.lower_bound, cli.upper_bound)?;
-
-        // intervals are sorted, adjacent intervals are merged
-        let normalized = intervals.merge_and_sort()?;
-
         Ok(Config {
             cli,
-            intervals: normalized,
+            intervals: merge_intervals(intervals),
         })
     }
 }

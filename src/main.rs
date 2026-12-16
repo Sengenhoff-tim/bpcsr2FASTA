@@ -2,14 +2,14 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use mimalloc::MiMalloc;
-use tracing::{info, level_filters::LevelFilter};
+use tracing::info;
 use tracing_appender::non_blocking::WorkerGuard;
 
 use bpcsr_to_fasta::{
-    config::{Config, LogLevel, RunParams},
+    config::{Config, RunParams},
     input::open_graphs,
     run,
-    support::{LoggingConfig, count, init_logging, report_error},
+    support::{count, init_logging, report_error},
 };
 
 #[global_allocator]
@@ -35,14 +35,8 @@ fn main() -> ExitCode {
 }
 
 fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
-    let config = Config::new()?;
-    *log_guard = Some(init_logging(LoggingConfig {
-        level: match config.cli.log_level {
-            LogLevel::Info => LevelFilter::INFO,
-            LogLevel::Debug => LevelFilter::DEBUG,
-        },
-        ..LoggingConfig::default()
-    })?);
+    let config = Config::from_args()?;
+    *log_guard = Some(init_logging(config.cli.log_level.filter())?);
     let params = RunParams::from_cli(&config.cli);
     let p = &params.traversal;
     info!(

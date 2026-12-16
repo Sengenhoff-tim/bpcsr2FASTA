@@ -19,7 +19,7 @@ use bpcsr_to_fasta::{
     config::{RunParams, RunReport},
     graph::{MAX_PTMS as MAX_PTMS_SUPPORTED, MAX_VARIANTS},
     input::{GRAPH_INDEX_FILE, open_graphs},
-    model::{ACC_BYTES, Interval, IntervalVecExt, decode_accs},
+    model::{ACC_BYTES, Interval, decode_accs, merge_intervals},
     output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RunRecord, output_path},
     recover::{Limits, recover},
     run,
@@ -178,10 +178,8 @@ fn random_case_with(
                 upper: lower + rng.random_range(width.clone()),
             }
         })
-        .collect::<Vec<_>>()
-        .merge_and_sort()
-        .unwrap()
-        .into_vec();
+        .collect();
+    let intervals = merge_intervals(intervals).into_vec();
     Case { graphs, intervals }
 }
 

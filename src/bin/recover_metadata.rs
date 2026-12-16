@@ -32,7 +32,7 @@ use bpcsr_to_fasta::{
         defaults::{DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_UPPER_BOUND},
         read_query_csv,
     },
-    model::{Interval, IntervalVecExt},
+    model::{Interval, merge_intervals},
     output::RunRecord,
     recover::{Limits, recover},
 };
@@ -121,9 +121,11 @@ fn try_main() -> Result<()> {
 
     let record = RunRecord::read(&args.outdir)?;
     let intervals: Option<Box<[Interval]>> = match (&args.queries, &record) {
-        (Some(q), _) => {
-            Some(read_query_csv(q, args.lower_bound, args.upper_bound)?.merge_and_sort()?)
-        }
+        (Some(q), _) => Some(merge_intervals(read_query_csv(
+            q,
+            args.lower_bound,
+            args.upper_bound,
+        )?)),
         (None, Some(r)) => Some(r.intervals.clone().into_boxed_slice()),
         (None, None) => None,
     };

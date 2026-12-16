@@ -17,23 +17,24 @@ impl Interval {
         self.lower <= other.upper && other.lower <= self.upper
     }
 
-    pub fn merge_with(&mut self, other: &Interval) -> &mut Self {
+    /// Widens `self` to cover `other` as well.
+    pub fn merge_with(&mut self, other: &Interval) {
         self.lower = self.lower.min(other.lower);
         self.upper = self.upper.max(other.upper);
-        self
     }
 
-    pub fn clamp(&mut self, min: i64, max: i64) -> &mut Self {
+    /// Moves both bounds into `min..=max`.
+    pub fn clamp(&mut self, min: i64, max: i64) {
         self.lower = self.lower.clamp(min, max);
         self.upper = self.upper.clamp(min, max);
-        self
     }
 
-    pub fn validate(&self) -> Result<&Self> {
+    /// Fails if the interval is empty (lower bound above upper bound).
+    pub fn validate(&self) -> Result<()> {
         if self.lower > self.upper {
             bail!("empty interval {self} Da: lower bound above upper bound");
         }
-        Ok(self)
+        Ok(())
     }
 }
 
@@ -73,33 +74,15 @@ pub fn split_intervals(intervals: &[Interval], n: usize) -> Vec<Vec<Interval>> {
     groups
 }
 
-pub trait IntervalVecExt {
-    fn merge_and_sort(self) -> Result<Box<[Interval]>>;
-}
-
-impl IntervalVecExt for Vec<Interval> {
-    /// Sorts intervals and merges all overlapping intervals.
-    fn merge_and_sort(mut self) -> Result<Box<[Interval]>> {
-        if self.is_empty() {
-            return Ok(Box::new([]));
+/// Sorts `intervals` and merges overlapping ones: the result is sorted and disjoint.
+pub fn merge_intervals(mut intervals: Vec<Interval>) -> Box<[Interval]> {
+    intervals.sort_by_key(|iv| iv.lower);
+    let mut merged: Vec<Interval> = Vec::with_capacity(intervals.len());
+    for iv in intervals {
+        match merged.last_mut() {
+            Some(last) if last.overlaps(&iv) => last.merge_with(&iv),
+            _ => merged.push(iv),
         }
-
-        self.sort_by_key(|i| i.lower);
-
-        let mut result = Vec::new();
-        let mut current = self[0];
-
-        for interval in self.into_iter().skip(1) {
-            if current.overlaps(&interval) {
-                current.merge_with(&interval);
-            } else {
-                result.push(current);
-                current = interval;
-            }
-        }
-
-        result.push(current);
-
-        Ok(result.into_boxed_slice())
     }
+    merged.into_boxed_slice()
 }
