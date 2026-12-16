@@ -7,7 +7,7 @@ read-ahead 4 MiB), both under samply with `--log_level debug`:
 | Phase | 14:12, plain output | 15:47, `--zip` | Limited by (15:47) |
 |---|---|---|---|
 | Startup + table init | 7 s | 2.8 s init | – |
-| Reading + traversal | 86 s | 160.7 s | reading, see 2 (cold page cache?) |
+| Reading + traversal | 86 s | 160.7 s | reading, see 1 (cold page cache?) |
 | Drain to the output | 76 s | 28.5 s | compressing in the senders: writers drained in 17.8–27.6 s, of that ≤ 3.1 s waiting for the output |
 | Freeing the tables | 7 s | 7.2 s | still paid then: the run spills (3.2M of 912M entries evicted); now skipped when the spill fits next to the tables (Done) |
 | Shard dedup | 16 s | 5.9 s | – |
@@ -21,15 +21,7 @@ which also overwrote `profile_release.json.gz` (the 14:12 profile is lost).
 The disk of this VM (`dd`, direct I/O: reads 61 MB/s, writes 441 MB/s) bounds reading; with
 `--zip` the drain no longer waits for it.
 
-## 1. End of the run
-
-- [ ] **Profile the drain with `--zip`** (needs measurement) (`profile_release_zip.json.gz`): how much of the
-  28.5 s is deflate in `OutputSender::format` vs formatting; whether the 64 writers or the
-  queue to the output (≤ 3.1 s waiting) are the limit. A faster deflate backend
-  (`flate2` with `zlib-rs`) or level 1 would be the next levers.
-- Without `--zip` nothing is left on this VM: 42 GB at the disk's write speed.
-
-## 2. Reading the input
+## 1. Reading the input
 
 **Fewer pdbs (protgraph `-elbpcsr_pdb`) is the biggest lever: no code change.** Every node
 stores exactly `n_pdbs` slots of 16 B (unused ones as sentinels), so at 30 pdbs they are ~92% of
@@ -67,19 +59,10 @@ pdbs, reading ~86–160 s → ~10–23 s (estimate). Pipeline: `protgraph_elbpcs
   edges to the end), where remaining-weight intervals are less continuous.
 - [ ] Then set `protgraph_elbpcsr_pdb` in the pipeline (expected 2–5; other repo).
 
-- [ ] (needs measurement) Split the 154 s → 86 s gain between the kernel read-ahead (`blockdev --setra 8192`, most
-  of it per observation) and the `ReadAhead` thread: run commit `63f25bb` (no thread) with the
-  kernel setting. The kernel setting does not survive a reboot (udev rule).
-- [ ] (needs measurement) **Reading took 160.7 s at 15:47 vs 86 s at 14:12**, same read-ahead (4 MiB, checked).
-  Unconfirmed guess: at 14:12 part of the 16.3 GB input was still in the page cache from the
-  12:58 run; at 15:47 runs in between had allocated 80–88 GB and evicted it (~100 MB/s cold
-  vs ~190 MB/s). Measure both explicitly: cold (`echo 3 > /proc/sys/vm/drop_caches` as root)
-  and warm (`cat database.bpcsr > /dev/null` first). Until then compare only phases that
-  don't read.
 - If the disk stays the limit, the input must get smaller: fewer pdbs, or gzip it (read
   directly since 11 Dec).
 
-## 3. Variant counts depend on the variant order in the input (correctness)
+## 2. Variant counts depend on the variant order in the input (correctness)
 
 `VC` (what `--max_vars` limits) counts the VARIANT entries in an edge's `QU`. A deletion is an
 edge that skips residues (no node of its own). A variant that starts directly after it gets
@@ -98,7 +81,7 @@ combined edge differ. Deletion chains behave the same way.
   by a variant, all in order, 0 reversed. Not affected now, but 12,501 of 137,478 VARIANT lines
   are out of position order elsewhere (7,030 proteins). So a sample deletion added in the wrong
   place would be undercounted silently.
-- [ ] **`sp_embl_builder` (other repo): write the VARIANT entries of each protein sorted by start position.**
+- [x] **`sp_embl_builder` (other repo): write the VARIANT entries of each protein sorted by start position.** (16 Dec)
   Fixes VC and the annotation.
 - [ ] (other repo) Check in the pipeline (or at reader start): warn if a protein's VARIANT entries are not
   sorted, since the reader can't detect it (the missing qualifier is absent from `QU` too).
@@ -110,7 +93,7 @@ combined edge differ. Deletion chains behave the same way.
   is the reader's cap (8-bit field) and always pruned (`max_vars` ≤ 254). VAR_SEQ is not counted in VC (only `-pcsr_ftc` features, default VARIANT; the
   `QU` string omits VAR_SEQ).
 
-## 4. Variable modifications (most important feature)
+## 3. Variable modifications (most important feature)
 
 protgraph builds the mods into the graph (`annotate_ptms.py`, protgraph 0.3.12):
 `-vm 'M:15.994915'` clones every M node with its edges; the clone's `MW` includes the delta
@@ -167,37 +150,6 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   - Fix upstream: clone in-edge qualifiers = in-edge qualifiers + VARMOD (same as the
     out-edges, which do copy theirs). Not repairable in the reader: the original edge can't be
     matched reliably (variant nodes have no position).
-## Low: simplifications, little effect on run time
-
-- [ ] Revisit 2T writers: writers use ~8 CPU-s each (formatting included), ~5% busy over a
-  160 s pass, so 2T adds no insert throughput; fewer writers mainly shrink the batch pool
-  (2T² + 2T buffers) and the 2T partial batches each worker keeps. Floor: ≥ T writers, since
-  the end-of-pass drain (format + deflate, 28.5 s with `--zip`) runs one thread per writer.
-  Needs measurement: warm on the 20k build, where the traversal is the limit and
-  3T + 5 threads (T workers, 2T writers, …) share T cores.
-- [ ] Optional (needs measurement): fold the 2 output file threads into the output thread. Little gain either
-  way: without them the output thread copies 42 GB into the page cache (~10–20 s of one core),
-  less than the disk time; they only keep one file's writeback stall off the other.
-
-## Unimportant (parked)
-
-- [ ] **Binned pdbs (u16 / u32).** Speeds up traversal, which is not the limit (workers ~38%
-  busy). Revisit only if reading gets fast. Design:
-  - bin width `2^k` units (1e-9 Da), `k` derived from user max and bin type → quantize by shift.
-  - node intervals rounded outwards (lo floor, hi ceil), shifted query bounds rounded outwards
-    per step → binned check is a superset of the exact one.
-  - drop intervals with `lo > max` when reading, clamp `hi` (also removes the
-    `i64::MAX` sentinel).
-  - **exact final check** at the terminal node: accumulated exact weight vs query interval.
-  - generic `B: Bin` so u16/u32 are monomorphized.
-  - Fewer bytes to read only if protgraph exports binned pdbs (the pdbs are ~90% of the
-    `.bpcsr`; u16 pairs would cut the file to about a third), but the bin width then depends
-    on the run's upper bound. A protgraph topic.
-  - Mostly superseded by fewer pdbs (see 2): 1–2 pdbs already cut the file ~7–9×.
-- [ ] Parallel `.bpcsr` parsing: the parser is not CPU-bound (reader ~30% busy).
-- [ ] Oversized tables on small runs: test6 takes 2.4 s with 1 GB of tables vs ~3.9 s with
-  40 GB (freeing at exit). Only test-size runs pay this.
-
 ## Done
 
 - [x] **Code layout refactor** (11 Dec, see `refactor_plan.md` and the README's "Code
