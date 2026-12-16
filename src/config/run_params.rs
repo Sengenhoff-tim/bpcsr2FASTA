@@ -123,5 +123,8 @@ pub struct RunReport {
     pub passes: usize,
     /// whether entries were spilled to disk and deduplicated from there
     pub spilled: bool,
+    /// peptides written to the output straight from the dedup tables; the others
+    /// (`output.peptides - direct`) came from the merge of the spill files
+    pub direct: u64,
     pub output: OutputStats,
 }

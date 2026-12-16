@@ -34,7 +34,7 @@ pub fn run(
     let mut traversal = Traversal::new(&params.traversal, graphs.clone(), &tmp, sink.sender())?;
 
     let groups = split_intervals(intervals, params.passes);
-    let spilled = run_passes(&mut traversal, &groups, &graphs)?;
+    let Passes { spilled, direct } = run_passes(&mut traversal, &groups, &graphs)?;
     let merge_budget = end_traversal(params, traversal, &spilled)?;
     write_run_files(params, intervals, &graphs)?;
 
@@ -57,29 +57,38 @@ pub fn run(
         intervals: intervals.len(),
         passes: groups.len(),
         spilled: !spilled.is_empty(),
+        direct,
         output,
     })
 }
 
-/// Runs one pass per interval group and returns the spill directories of the passes that
-/// spilled.
+/// What the passes left for the end of the run.
+struct Passes {
+    /// spill directories of the passes that spilled
+    spilled: Vec<PathBuf>,
+    /// peptides written to the output directly
+    direct: u64,
+}
+
+/// Runs one pass per interval group.
 fn run_passes(
     traversal: &mut Traversal,
     groups: &[Vec<Interval>],
     graphs: &BpcsrFile,
-) -> Result<Vec<PathBuf>> {
-    let mut spilled = Vec::new();
+) -> Result<Passes> {
+    let (mut spilled, mut direct) = (Vec::new(), 0);
     for (idx, group) in groups.iter().enumerate() {
         let report = traversal.run_pass(group)?;
         if idx == 0 && report.graphs == 0 {
             warn!("the input {} holds no graphs", graphs.path().display());
         }
         log_pass(idx, groups.len(), group, &report);
+        direct += report.direct;
         if report.spilled {
             spilled.push(traversal.pass_dir(idx));
         }
     }
-    Ok(spilled)
+    Ok(Passes { spilled, direct })
 }
 
 /// Ends the traversal: frees the dedup tables if the merge of the `spilled` passes needs

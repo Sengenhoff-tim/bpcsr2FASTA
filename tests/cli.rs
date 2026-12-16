@@ -11,7 +11,9 @@ use tempfile::{TempDir, tempdir};
 
 mod common;
 
+use bpcsr_to_fasta::model::{Interval, WEIGHT_FACTOR};
 use bpcsr_to_fasta::{output::PEPTIDES_FILE, support::LOG_FILE};
+use common::fixture::chain_graph;
 use common::run::{
     Case, expected, multi_pass_case, random_case, read_output, write_input, write_queries,
 };
@@ -195,5 +197,34 @@ fn bad_command_lines_exit_with_2() {
         "--memory",
     ] {
         assert!(help.contains(flag), "{flag} missing from --help");
+    }
+}
+
+/// The global bounds (`--lower_bound`, `--upper_bound`, whole Da) cut the queries
+/// inclusively: a peptide of exactly 5 Da is found with either bound at 5, not beyond.
+#[test]
+fn global_bounds_are_inclusive() {
+    let case = Case {
+        graphs: vec![chain_graph(
+            "P1",
+            &[("PEP", 2 * WEIGHT_FACTOR), ("TIDE", 3 * WEIGHT_FACTOR)],
+            &[],
+        )],
+        intervals: vec![Interval {
+            lower: 0,
+            upper: 10 * WEIGHT_FACTOR,
+        }],
+    };
+    let dir = setup(&case);
+    for (bound, value, found) in [
+        ("--upper_bound", "5", true),
+        ("--upper_bound", "4", false),
+        ("--lower_bound", "5", true),
+        ("--lower_bound", "6", false),
+    ] {
+        let out = bpcsr_to_fasta(dir.path(), &run_args(&[bound, value]));
+        assert!(out.status.success(), "{bound} {value}: {}", stderr(&out));
+        let got = read_output(&dir.path().join("out"), false);
+        assert_eq!(!got.is_empty(), found, "{bound} {value}: {got:?}");
     }
 }

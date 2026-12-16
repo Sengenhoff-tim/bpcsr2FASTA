@@ -20,7 +20,9 @@ use bpcsr_to_fasta::{
     traversal::TraversalParams,
 };
 
-use super::fixture::{TestGraph, make_consistent, random_graph, reference_peptides, write_bpcsr};
+use super::fixture::{
+    TestGraph, make_consistent, peptides_by_mass, random_graph, reference_peptides, write_bpcsr,
+};
 
 /// Limits of all runs: variants at the CLI default, modifications below it (so that they
 /// prune the fixture's qualifiers).
@@ -135,15 +137,46 @@ pub fn header_ids(outdir: &Path, zip: bool) -> Vec<u64> {
 /// Reference: per interval, every matching path maps its sequence to its graph's
 /// accession; sequences are unique within an interval, mappings are unique.
 pub fn expected(graphs: &[TestGraph], intervals: &[Interval]) -> Peptides {
-    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
-    for g in graphs {
-        for seq in reference_peptides(
+    expected_with(graphs, intervals, LIMITS)
+}
+
+/// [`expected`] with other limits.
+pub fn expected_with(graphs: &[TestGraph], intervals: &[Interval], limits: PathLimits) -> Peptides {
+    group(graphs, |g| {
+        reference_peptides(
             g,
             intervals,
-            LIMITS.variants,
-            LIMITS.ptms,
-            LIMITS.missed_cleavages,
-        ) {
+            limits.variants,
+            limits.ptms,
+            limits.missed_cleavages,
+        )
+    })
+}
+
+/// Like [`expected`] from the oracle that ignores the pdbs ([`peptides_by_mass`]): exact
+/// for graphs whose pdbs cover their remaining weights.
+pub fn expected_by_mass(
+    graphs: &[TestGraph],
+    intervals: &[Interval],
+    limits: PathLimits,
+) -> Peptides {
+    group(graphs, |g| {
+        peptides_by_mass(
+            g,
+            intervals,
+            limits.variants,
+            limits.ptms,
+            limits.missed_cleavages,
+        )
+    })
+}
+
+/// Maps each sequence that `peptides` finds in a graph to the graph's accessions, sorted
+/// and unique.
+fn group(graphs: &[TestGraph], peptides: impl Fn(&TestGraph) -> Vec<String>) -> Peptides {
+    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+    for g in graphs {
+        for seq in peptides(g) {
             groups.entry(seq).or_default().push(g.accessions[0].clone());
         }
     }

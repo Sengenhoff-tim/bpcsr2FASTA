@@ -1,4 +1,5 @@
-//! Arena traversal compared against the naive reference traversal from `fixture`.
+//! Arena traversal compared against the naive reference traversal and the pdb-free
+//! oracle from `fixture`.
 
 use std::{io::Cursor, path::PathBuf};
 
@@ -12,7 +13,8 @@ use crate::{
     input::{AccessionTable, read_single_graph},
     model::{Interval, QueryIndex, WEIGHT_FACTOR, merge_intervals, pack_codes_into, unpack_into},
     test_common::fixture::{
-        PDB_SENTINEL, TestGraph, parse_bpcsr, random_graph, reference_peptides, write_bpcsr,
+        PDB_SENTINEL, TestGraph, make_consistent, parse_bpcsr, peptides_by_mass, random_graph,
+        reference_peptides, with_loose_pdbs, write_bpcsr,
     },
     traversal::TraversalJob,
 };
@@ -176,6 +178,71 @@ fn traversal_matches_reference_on_random_graphs() {
 
     // make sure the random setup actually produces matches, not only pruned graphs
     assert!(total > 200, "only {total} peptides over all rounds");
+}
+
+/// The core claim, checked against an oracle that knows nothing of pdbs: on graphs whose
+/// pdbs cover their remaining weights (as protgraph writes them), a path is found exactly
+/// when it is within the limits and its total weight lies in a query. Loosening the pdbs
+/// of the inner nodes must not change that: they only prune.
+#[test]
+fn traversal_finds_exactly_the_paths_whose_mass_is_in_a_query() {
+    let mut rng = StdRng::seed_from_u64(7);
+    let (mut total, mut on_bound) = (0, 0);
+
+    for round in 0..200 {
+        let (n_nodes, n_pdbs) = (rng.random_range(2..30), rng.random_range(1..5));
+        let tg = make_consistent(random_graph(&mut rng, n_nodes, n_pdbs));
+        let (n_queries, max_width) = if round % 2 == 0 {
+            (rng.random_range(20..200), 3)
+        } else {
+            (rng.random_range(1..4), 80)
+        };
+        let queries: Vec<Interval> = (0..n_queries)
+            .map(|_| {
+                let lower = rng.random_range(0..300);
+                Interval {
+                    lower,
+                    upper: lower + rng.random_range(0..max_width),
+                }
+            })
+            .collect();
+        let limits = (
+            rng.random_range(0..4),
+            rng.random_range(0..3),
+            rng.random_range(0..4),
+        );
+        let ctx = ctx_ptms(queries, limits.0, limits.1, limits.2);
+        let queries = ctx.queries.intervals();
+
+        let oracle = peptides_by_mass(&tg, queries, limits.0, limits.1, limits.2);
+        assert_eq!(
+            arena_peptides(&to_graph(&tg), &ctx),
+            oracle,
+            "round {round}, exact pdbs"
+        );
+        assert_eq!(
+            arena_peptides(&to_graph(&with_loose_pdbs(tg.clone())), &ctx),
+            oracle,
+            "round {round}, loose pdbs"
+        );
+        total += oracle.len();
+        // paths whose weight is a query bound: guards the inclusive bounds
+        on_bound += peptides_by_mass(
+            &tg,
+            &queries
+                .iter()
+                .flat_map(|q| [q.lower, q.upper])
+                .map(|w| Interval { lower: w, upper: w })
+                .collect::<Vec<_>>(),
+            limits.0,
+            limits.1,
+            limits.2,
+        )
+        .len();
+    }
+    assert!(total > 150, "only {total} peptides over all rounds");
+    println!("{total} peptides, {on_bound} on a bound");
+    assert!(on_bound > 20, "only {on_bound} peptides on a query bound");
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Test fixtures independent of the production code: a plain in-memory model of a
-//! .bpcsr graph, a writer and parser for the file format, a random graph generator and
-//! a naive reference traversal.
+//! .bpcsr graph, a writer and parser for the file format, a random graph generator, a
+//! naive reference traversal and an oracle independent of the pdbs.
 //!
 //! Shared by the unit tests (included via `#[path]` from `src/test_common.rs`) and the
 //! integration tests; the including module provides `Interval`.
@@ -326,7 +326,6 @@ pub fn reference_peptides(
 /// covering intervals, so a superset as protgraph may store). Then a path is emitted iff
 /// its total weight lies in a query interval, however the intervals are grouped.
 pub fn make_consistent(mut g: TestGraph) -> TestGraph {
-    const SLOTS: usize = 4;
     let n = g.n_nodes();
     g.weights = (0..n)
         .map(|i| match i {
@@ -335,7 +334,14 @@ pub fn make_consistent(mut g: TestGraph) -> TestGraph {
             _ => g.seqs[i].bytes().map(|c| (c % 7) as i64 + 1).sum(),
         })
         .collect();
+    with_exact_pdbs(g)
+}
 
+/// Sets the pdbs of every node to cover the weights of all paths from it to the end, as
+/// [`make_consistent`] describes, keeping the weights.
+pub fn with_exact_pdbs(mut g: TestGraph) -> TestGraph {
+    const SLOTS: usize = 4;
+    let n = g.n_nodes();
     // remaining weight after each node, over all paths to the end
     let mut rest: Vec<std::collections::BTreeSet<i64>> = vec![Default::default(); n];
     rest[n - 1].insert(0);
@@ -361,4 +367,104 @@ pub fn make_consistent(mut g: TestGraph) -> TestGraph {
         })
         .collect();
     g
+}
+
+/// The pdbs of every node but the end made as loose as possible (`0..`, any remaining
+/// weight), the end's kept. The pdbs only prune: a run must find the same peptides.
+pub fn with_loose_pdbs(mut g: TestGraph) -> TestGraph {
+    let end = g.n_nodes() - 1;
+    for (i, slots) in g.pdbs.iter_mut().enumerate() {
+        if i != end {
+            slots.fill(PDB_SENTINEL);
+            slots[0] = (0, i64::MAX);
+        }
+    }
+    g
+}
+
+/// A graph whose nodes are `start`, the `(residues, weight)` nodes in a chain, `end`, with
+/// unqualified, uncleaved edges and exact pdbs. `extra_edges` adds `(from, to)` edges
+/// (node indices, `0` = start), also unqualified.
+pub fn chain_graph(
+    accession: &str,
+    nodes: &[(&str, i64)],
+    extra_edges: &[(u32, u32)],
+) -> TestGraph {
+    let n = nodes.len() + 2;
+    let mut g = TestGraph {
+        accessions: vec![accession.into()],
+        n_pdbs: 4,
+        ..Default::default()
+    };
+    g.seqs.push("__start__".into());
+    g.weights.push(0);
+    for (seq, weight) in nodes {
+        g.seqs.push(seq.to_string());
+        g.weights.push(*weight);
+    }
+    g.seqs.push("__end__".into());
+    g.weights.push(0);
+    for i in 0..n as u32 - 1 {
+        let mut targets = vec![i + 1];
+        targets.extend(extra_edges.iter().filter(|e| e.0 == i).map(|e| e.1));
+        for t in targets {
+            assert!(t > i && (t as usize) < n, "edge {i} -> {t}");
+            g.targets.push(t);
+            g.cleaved.push(0);
+            g.vc.push(0);
+            g.qualifiers.push(String::new());
+        }
+        g.edge_ends.push(g.targets.len() as u32);
+    }
+    g.edge_ends.push(g.targets.len() as u32);
+    g.pdbs = vec![vec![PDB_SENTINEL; 4]; n];
+    with_exact_pdbs(g)
+}
+
+/// Oracle independent of the pdbs and of the run's pruning rule: every root→end path
+/// within the limits whose total weight lies in a query (bounds inclusive). Returns the
+/// sequences (without start/end node), sorted. Weights must not be negative (paths are
+/// cut once their weight exceeds every query).
+pub fn peptides_by_mass(
+    g: &TestGraph,
+    queries: &[Interval],
+    max_variants: u16,
+    max_ptms: u16,
+    max_missed_cleavages: u16,
+) -> Vec<String> {
+    assert!(g.weights.iter().all(|&w| w >= 0), "negative weight");
+    let max_upper = queries.iter().map(|q| q.upper).max().unwrap_or(i64::MIN);
+    let end = g.n_nodes() - 1;
+    let mut out = Vec::new();
+    // (node, variants, ptms, missed cleavages, weight, path)
+    let mut stack = vec![(0usize, 0u16, 0u16, 0u16, 0i64, vec![0usize])];
+    while let Some((node, v, p, c, w, path)) = stack.pop() {
+        if node == end {
+            if queries.iter().any(|q| q.lower <= w && w <= q.upper) {
+                out.push(
+                    path[1..path.len() - 1]
+                        .iter()
+                        .map(|&n| g.seqs[n].as_str())
+                        .collect(),
+                );
+            }
+            continue;
+        }
+        for e in g.edges_of(node) {
+            let t = g.targets[e] as usize;
+            let (v, p, c) = (
+                v + g.vc[e] as u16,
+                p + ptm_count(&g.qualifiers[e]),
+                c + g.cleaved[e] as u16,
+            );
+            let w = w + g.weights[t];
+            if v <= max_variants && p <= max_ptms && c <= max_missed_cleavages && w <= max_upper {
+                let mut path = path.clone();
+                path.push(t);
+                stack.push((t, v, p, c, w, path));
+            }
+        }
+    }
+    out.sort();
+    out
 }
