@@ -7,6 +7,8 @@
 //! - `accessions.csv`: `id,accession`
 //! - `graphs.idx`: byte offset of every graph in the input `.bpcsr` (see
 //!   `input/format/graph_index.rs`), never compressed
+//! - `run_params.txt`: the run's limits and merged queries for `recover_metadata` (see
+//!   `run_record.rs`), never compressed
 //!
 //! With `zip`, every file is gzip compressed (`.gz` appended). `peptides.fasta.gz` and
 //! `metadata.bin.gz` consist of one gzip member per output batch (see [`encode`]);

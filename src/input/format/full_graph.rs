@@ -6,7 +6,10 @@ use std::{io::BufRead, ops::Range};
 use anyhow::{Context, Result, ensure};
 use byteorder::{BigEndian, ReadBytesExt};
 
-use super::binary_read::{read_bytes, read_cstring_into, read_i64_vec, read_u32_vec, skip_bytes};
+use super::{
+    binary_read::{read_bytes, read_cstring_into, read_i64_vec, skip_bytes},
+    sections::{Counts, read_accessions, read_counts, read_edge_ends, read_targets},
+};
 
 /// Unset position (protgraph exports -1 as the largest u16).
 pub const NO_POSITION: u16 = u16::MAX;
@@ -71,18 +74,14 @@ pub fn read_full_graph<R: BufRead>(reader: &mut R) -> Result<FullGraph> {
     let num_acc = reader
         .read_u32::<BigEndian>()
         .context("reading accession count")?;
-    let n_nodes = reader
-        .read_u32::<BigEndian>()
-        .context("reading node count")? as usize;
-    let n_edges = reader
-        .read_u32::<BigEndian>()
-        .context("reading edge count")? as usize;
-    let n_pdbs = reader
-        .read_u32::<BigEndian>()
-        .context("reading pdb count")? as usize;
-    ensure!(n_nodes > 0, "graph has no nodes");
+    let Counts {
+        n_nodes,
+        n_edges,
+        n_pdbs,
+    } = read_counts(reader)?;
 
     let mut scratch = Vec::new();
+    let accessions = read_accessions(reader, num_acc, &mut scratch)?;
     let mut cstrings = |reader: &mut R, n: usize, what: &str| -> Result<Vec<Vec<u8>>> {
         (0..n)
             .map(|_| {
@@ -94,21 +93,12 @@ pub fn read_full_graph<R: BufRead>(reader: &mut R) -> Result<FullGraph> {
     };
     let utf8 = |bytes: Vec<u8>| String::from_utf8(bytes).context("not utf-8");
 
-    let accessions = cstrings(reader, num_acc as usize, "accessions")?
-        .into_iter()
-        .map(utf8)
-        .collect::<Result<_>>()?;
-    let edge_ends = read_u32_vec(reader, n_nodes).context("reading nodes")?;
+    let edge_ends = read_edge_ends(reader, n_nodes, n_edges)?;
     ensure!(
-        edge_ends.windows(2).all(|w| w[0] <= w[1])
-            && edge_ends.last().is_some_and(|&e| e as usize == n_edges),
-        "invalid edge offsets"
+        edge_ends.last().is_some_and(|&e| e as usize == n_edges),
+        "invalid edge offsets: the last node does not end at {n_edges} edges"
     );
-    let targets = read_u32_vec(reader, n_edges).context("reading edges")?;
-    ensure!(
-        targets.iter().all(|&t| (t as usize) < n_nodes),
-        "edge target out of range"
-    );
+    let targets = read_targets(reader, n_edges, n_nodes)?;
     let seqs = cstrings(reader, n_nodes, "sequences")?;
     let mut position = vec![0u16; n_nodes];
     reader

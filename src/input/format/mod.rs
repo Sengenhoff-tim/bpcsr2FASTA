@@ -10,6 +10,7 @@ mod indexed_reader;
 mod qualifiers;
 mod sections;
 
+pub use binary_read::skip_bytes;
 pub use bpcsr_reader::BpcsrGraphs;
 #[cfg(test)]
 pub use bpcsr_reader::read_single_graph;

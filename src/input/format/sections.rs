@@ -8,6 +8,45 @@ use byteorder::{BigEndian, ReadBytesExt};
 use super::binary_read::{read_cstring_into, read_u32_vec};
 use crate::model::{Interval, encode_residue};
 
+/// The counts after a graph's accession count.
+pub struct Counts {
+    pub n_nodes: usize,
+    pub n_edges: usize,
+    /// pdb slots per node
+    pub n_pdbs: usize,
+}
+
+/// Reads the node, edge and pdb counts of a graph.
+pub fn read_counts<R: BufRead>(reader: &mut R) -> Result<Counts> {
+    let mut count = |what: &str| -> Result<usize> {
+        Ok(reader
+            .read_u32::<BigEndian>()
+            .with_context(|| format!("reading {what} count"))? as usize)
+    };
+    let counts = Counts {
+        n_nodes: count("node")?,
+        n_edges: count("edge")?,
+        n_pdbs: count("pdb")?,
+    };
+    ensure!(counts.n_nodes > 0, "graph has no nodes");
+    Ok(counts)
+}
+
+/// Accessions (AC): `num_acc` NUL-terminated strings, the canonical accession first.
+/// Decoded lossily, so the traversal and the recovery see the same names.
+pub fn read_accessions<R: BufRead>(
+    reader: &mut R,
+    num_acc: u32,
+    scratch: &mut Vec<u8>,
+) -> Result<Vec<String>> {
+    (0..num_acc)
+        .map(|_| {
+            read_cstring_into(reader, scratch).context("reading accession")?;
+            Ok(String::from_utf8_lossy(scratch).into_owned())
+        })
+        .collect()
+}
+
 /// Nodes (NO): cumulative end offsets into the edge list, one per node.
 pub fn read_edge_ends<R: BufRead>(
     reader: &mut R,

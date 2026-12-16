@@ -1,4 +1,4 @@
-//! The output files `peptides.fasta` and `metadata.bin` (see `output_files`).
+//! The output files `peptides.fasta` and `metadata.bin` (see `format/files.rs`).
 //!
 //! The senders (writers, shard dedup workers) format their batches into the final file
 //! bytes themselves, so that work runs in parallel. Each batch first reserves its range

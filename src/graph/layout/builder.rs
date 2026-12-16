@@ -14,7 +14,7 @@ pub struct RawNode<'a> {
     pub mono_weight: i64,
     pub pdbs: &'a [Interval],
     pub edges: &'a [RawEdge],
-    /// residue codes, see `aa_pack::encode_residue`
+    /// residue codes, see [`encode_residue`](crate::model::encode_residue)
     pub seq: &'a [u8],
 }
 

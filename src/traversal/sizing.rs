@@ -20,9 +20,12 @@ pub struct TraversalParams {
     pub bucket_size: usize,
     /// memory for all dedup tables together
     pub table_budget: usize,
-    /// upper bound for the worker → writer batch pool (buffers are at most 256 KiB each)
+    /// upper bound for the worker → writer batch pool (buffers are at most
+    /// [`MAX_BATCH_BYTES`] each)
     pub batch_budget: usize,
-    /// open spill files over all writers; defaults to 80% of the process limit
+    /// open spill files over all writers; defaults to
+    /// [`FILE_HANDLE_PERCENT`](crate::config::defaults::FILE_HANDLE_PERCENT) of the
+    /// process limit
     pub max_handles: Option<u32>,
 }
 
@@ -37,7 +40,7 @@ pub(crate) struct Sizing {
     pub pool_size: usize,
     pub batch_bytes: usize,
     pub table: TableConfig,
-    /// spill files per writer and interval
+    /// spill files per writer and pass
     pub n_shards: usize,
 }
 
@@ -76,7 +79,7 @@ impl Sizing {
     }
 }
 
-/// [`FILE_HANDLE_PERCENT`] of the process' file handle limit.
+/// [`FILE_HANDLE_PERCENT`](crate::config::defaults::FILE_HANDLE_PERCENT) of the process' file handle limit.
 #[cfg(unix)]
 fn sys_open_files() -> u32 {
     use nix::sys::resource::{Resource, getrlimit};

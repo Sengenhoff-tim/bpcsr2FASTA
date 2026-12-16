@@ -113,12 +113,4 @@ impl GraphIndex {
             graphs,
         })
     }
-
-    /// Offsets of the graphs whose first accession has `acc_id`.
-    pub fn offsets_of(&self, acc_id: u32) -> impl Iterator<Item = u64> + '_ {
-        self.graphs
-            .iter()
-            .filter(move |g| g.acc_id == acc_id)
-            .map(|g| g.offset)
-    }
 }

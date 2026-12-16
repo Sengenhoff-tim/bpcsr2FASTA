@@ -1,4 +1,4 @@
-//! Deduplicating one shard file. Every copy of a sequence of an interval is in the same
+//! Deduplicating one shard file. Every copy of a sequence within a pass is in the same
 //! shard, so merging the accession lists per sequence (without repeats) gives the final
 //! result.
 

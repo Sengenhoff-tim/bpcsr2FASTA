@@ -11,8 +11,7 @@ use crate::{
 };
 
 /// Reads all graphs of `source` from the start, splits each into jobs (root edges, and
-/// for big graphs their out-edges) and
-/// sends them to the workers. Returns the number of graphs read.
+/// for big graphs their out-edges) and sends them to the workers. Returns the number of graphs read.
 pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<usize> {
     let mut graphs = source.graphs()?;
     let mut n = 0usize;
@@ -33,7 +32,6 @@ pub fn read_graphs(source: &BpcsrFile, tx_jobs: Sender<TraversalJob>) -> Result<
         previous = Some(id);
         if Instant::now() >= next_progress {
             next_progress += PROGRESS_INTERVAL;
-            // ids count up in file order
             info!(
                 "PROGRESS: {n} graphs read, now at {}",
                 source.accessions().display(id)

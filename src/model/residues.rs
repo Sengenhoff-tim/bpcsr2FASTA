@@ -1,4 +1,4 @@
-/// Code 0 is the filler. Residues use codes 1..=20.
+/// Code 0 is the filler. Residues use codes 1..=26 (see [`AA_ALPHABET`]).
 const FILLER: u8 = 0;
 /// Code of bytes that are no residue; outside the 5-bit codes.
 const INVALID: u8 = u8::MAX;

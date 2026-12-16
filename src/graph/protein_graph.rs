@@ -1,5 +1,5 @@
 //! Protein graph stored as a single arena of `u64` words, one block per node
-//! (see [`node`](super::node) for the block layout).
+//! (see `layout/node.rs` for the block layout).
 //!
 //! Nodes are addressed by the word offset of their block. The root is always at
 //! offset 0.

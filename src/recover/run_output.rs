@@ -5,7 +5,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use flate2::read::MultiGzDecoder;
 
 use crate::{
+    input::skip_bytes,
     model::{ACC_BYTES, decode_accs},
     output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, output_path},
 };
@@ -132,7 +133,8 @@ impl RunOutput {
             check_width(&mut r)?;
             let mut pos = 0u64;
             for (&id, &(n, _)) in found {
-                skip(&mut r, (id - pos) * ACC_BYTES as u64)?;
+                skip_bytes(&mut r, (id - pos) as usize * ACC_BYTES)
+                    .with_context(|| format!("{METADATA_FILE} ends early"))?;
                 read_ids(&mut r, n, &mut buf)?;
                 out.push(decode_accs(&buf).collect());
                 pos = id + n;
@@ -167,10 +169,4 @@ fn read_ids(r: &mut impl Read, n: u64, buf: &mut Vec<u8>) -> Result<()> {
     buf.resize(n as usize * ACC_BYTES, 0);
     r.read_exact(buf)
         .with_context(|| format!("{METADATA_FILE} ends before the peptide's ids"))
-}
-
-fn skip(r: &mut impl Read, n: u64) -> Result<()> {
-    let skipped = io::copy(&mut r.take(n), &mut io::sink())?;
-    ensure!(skipped == n, "{METADATA_FILE} ends early");
-    Ok(())
 }

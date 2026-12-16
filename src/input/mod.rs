@@ -9,7 +9,7 @@ mod source;
 pub use accessions::AccessionNames;
 pub(crate) use accessions::AccessionTable;
 pub(crate) use format::{
-    BpcsrGraphs, FullGraph, GraphReader, NO_POSITION, count_varmods, first_location,
+    BpcsrGraphs, FullGraph, GraphReader, NO_POSITION, count_varmods, first_location, skip_bytes,
 };
 pub use format::{GRAPH_INDEX_FILE, GraphIndex, GraphLocation};
 #[cfg(test)]

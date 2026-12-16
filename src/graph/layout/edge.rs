@@ -53,7 +53,7 @@ impl Edge {
     }
 }
 
-/// Edge as handed to [`ProteinGraph::build`](super::ProteinGraph::build). The target is a node index.
+/// Edge as handed to [`ProteinGraph::build`](crate::graph::ProteinGraph::build). The target is a node index.
 #[derive(Clone, Copy, Debug)]
 pub struct RawEdge {
     pub target: u32,

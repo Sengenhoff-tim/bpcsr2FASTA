@@ -2,13 +2,16 @@
 
 use std::io::{BufRead, ErrorKind};
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow};
 use byteorder::{BigEndian, ReadBytesExt};
 
 use super::{
     CountingReader,
     binary_read::{read_bytes, read_cstring_into, read_i64_vec, skip_bytes},
-    sections::{read_edge_ends, read_pdbs, read_sequences, read_targets},
+    sections::{
+        Counts, read_accessions, read_counts, read_edge_ends, read_pdbs, read_sequences,
+        read_targets,
+    },
 };
 use super::{GraphLocation, binary_read::note_truncation, count_varmods};
 use crate::{
@@ -73,40 +76,6 @@ fn read_accession_count<R: BufRead>(reader: &mut R) -> Result<Option<u32>> {
     }
 }
 
-/// Counts and first accession of a graph.
-struct Header {
-    n_nodes: usize,
-    n_edges: usize,
-    n_pdbs: usize,
-    accession: String,
-}
-
-/// Reads the counts and the accessions (AC) of one graph: `num_acc` NUL-terminated
-/// strings, only the first is kept.
-fn read_header<R: BufRead>(num_acc: u32, reader: &mut R, scratch: &mut Vec<u8>) -> Result<Header> {
-    let n_nodes = reader
-        .read_u32::<BigEndian>()
-        .context("reading node count")? as usize;
-    let n_edges = reader
-        .read_u32::<BigEndian>()
-        .context("reading edge count")? as usize;
-    let n_pdbs = reader
-        .read_u32::<BigEndian>()
-        .context("reading pdb count")? as usize;
-
-    let mut accession = None;
-    for _ in 0..num_acc {
-        read_cstring_into(reader, scratch).context("reading accession")?;
-        accession.get_or_insert_with(|| scratch.iter().map(|&b| b as char).collect::<String>());
-    }
-    Ok(Header {
-        n_nodes,
-        n_edges,
-        n_pdbs,
-        accession: accession.unwrap_or_else(|| "(none)".to_string()),
-    })
-}
-
 /// Reads one graph of a .bpcsr file produced by protgraph and lays it out as arena.
 /// Only the first accession is kept (interned into `accessions`); positions and iso
 /// data are skipped, of the qualifiers only the `VARMOD` count is kept.
@@ -116,30 +85,28 @@ pub fn read_single_graph<R: BufRead>(
     accessions: &mut AccessionTable,
 ) -> Result<ProteinGraph> {
     let mut scratch = Vec::new();
-    let header = read_header(num_acc, reader, &mut scratch)?;
-    let acc_id = accessions.intern(header.accession.clone())?;
-    read_graph_body(
-        reader,
-        header.n_nodes,
-        header.n_edges,
-        header.n_pdbs,
-        acc_id,
-        &mut scratch,
-    )
-    .with_context(|| format!("accession {}", header.accession))
+    let counts = read_counts(reader)?;
+    let accession = read_accessions(reader, num_acc, &mut scratch)?
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "(none)".to_string());
+    let acc_id = accessions.intern(accession.clone())?;
+    read_graph_body(reader, &counts, acc_id, &mut scratch)
+        .with_context(|| format!("accession {accession}"))
 }
 
 /// The sections after the accessions, in file order.
 fn read_graph_body<R: BufRead>(
     reader: &mut R,
-    n_nodes: usize,
-    n_edges: usize,
-    n_pdbs: usize,
+    counts: &Counts,
     acc_id: u32,
     scratch: &mut Vec<u8>,
 ) -> Result<ProteinGraph> {
-    ensure!(n_nodes > 0, "graph has no nodes");
-
+    let &Counts {
+        n_nodes,
+        n_edges,
+        n_pdbs,
+    } = counts;
     let edge_ends = read_edge_ends(reader, n_nodes, n_edges)?;
     let targets = read_targets(reader, n_edges, n_nodes)?;
     let (seq_codes, seq_ends) = read_sequences(reader, n_nodes, scratch)?;

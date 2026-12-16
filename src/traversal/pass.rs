@@ -32,8 +32,8 @@ pub struct Traversal {
 }
 
 impl Traversal {
-    /// Allocates the dedup tables. [`Self::finish`] (or dropping the pipeline) releases
-    /// its output sender.
+    /// Allocates the dedup tables. [`Self::finish`] (or dropping the traversal)
+    /// releases its output sender.
     pub fn new(
         params: &TraversalParams,
         source: Arc<BpcsrFile>,
@@ -107,9 +107,9 @@ impl Traversal {
     /// every writer. Passes are numbered 0, 1, … in call order (see [`Self::pass_dir`]),
     /// and a sequence must not match intervals of two different passes.
     ///
-    /// The coordinator reads the graphs itself. Closing the graph channel lets every
-    /// stage run dry in order: workers (sending their partial batches),
-    /// then writers (draining their tables).
+    /// The calling thread reads the graphs itself. Closing the job channel lets every
+    /// stage run dry in order: workers (sending their partial batches), then writers
+    /// (draining their tables).
     pub fn run_pass(&mut self, intervals: &[Interval]) -> Result<PassReport> {
         let ctx = TraversalContext {
             max_variants: self.max_vars,
