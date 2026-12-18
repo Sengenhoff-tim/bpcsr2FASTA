@@ -113,7 +113,7 @@ fn keep_graphs_within_budget(
     }
     traversal.table_budget -= reserve;
     traversal.keep_graphs_up_to = Some(reserve);
-    warn!(
+    info!(
         "KEEP: ~{} MiB ({percent:.0}% of --memory) reserved to keep the graphs for passes 2 \
          to {n_passes}, taken from the dedup tables (now {} MiB); --no_keep_graphs leaves it \
          to the tables and reads the input in every pass",

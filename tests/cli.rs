@@ -259,8 +259,8 @@ fn query_ranges_outside_the_global_bounds_are_left_out() {
     assert!(read_output(&dir.path().join("out"), false).is_empty());
 }
 
-/// With several passes the graphs are kept after the first one, and a warning on stderr
-/// says how much of --memory that reserves; one pass and `--no_keep_graphs` keep nothing.
+/// With several passes the graphs are kept after the first one, and the log says how much
+/// of --memory that reserves; one pass and `--no_keep_graphs` keep nothing.
 /// The peptides are the same.
 #[test]
 fn several_passes_keep_the_graphs_unless_told_not_to() {
@@ -281,12 +281,13 @@ fn several_passes_keep_the_graphs_unless_told_not_to() {
             want,
             "{extra:?}"
         );
-        assert_eq!(
-            err.contains("% of --memory) reserved"),
-            kept,
-            "{extra:?}: {err}"
-        );
+        assert!(!err.contains("KEEP:"), "{extra:?}: {err}");
         let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+        assert_eq!(
+            log.contains("% of --memory) reserved"),
+            kept,
+            "{extra:?}:\n{log}"
+        );
         assert_eq!(log.contains("kept in memory"), kept, "{extra:?}:\n{log}");
     }
 }
