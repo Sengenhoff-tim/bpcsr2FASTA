@@ -170,9 +170,9 @@ fn zip_output_is_the_plain_output_in_one_gzip_member_per_batch() {
 
     assert_eq!(gunzip_all(&fasta_gz), fasta);
     assert_eq!(gunzip_all(&meta_gz), meta);
-    // compressed by the senders, one member each; metadata has the width byte in front
+    // compressed by the senders, one member each
     assert_eq!(gzip_members(&fasta_gz), 5);
-    assert_eq!(gzip_members(&meta_gz), 6);
+    assert_eq!(gzip_members(&meta_gz), 5);
     assert!(fasta_gz.len() < fasta.len() / 2);
 }
 
@@ -181,7 +181,8 @@ fn empty_zip_output_is_valid_gzip() {
     let (fasta_gz, meta_gz) = write_out_of_order_to(Vec::new(), &[], true);
     assert!(!fasta_gz.is_empty());
     assert!(gunzip_all(&fasta_gz).is_empty());
-    assert_eq!(gunzip_all(&meta_gz), [ACC_BYTES as u8]);
+    assert!(!meta_gz.is_empty());
+    assert!(gunzip_all(&meta_gz).is_empty());
     // the system tool agrees, if there is one
     let dir = tempdir().unwrap();
     let file = dir.path().join("peptides.fasta.gz");
@@ -213,9 +214,8 @@ fn formatted_batches_keep_headers_and_metadata_in_step() {
     let (fasta, meta) = write_out_of_order(vec![first, second, third], &[2, 0, 1]);
 
     // metadata in id order whatever the arrival order
-    assert_eq!(meta[0] as usize, ACC_BYTES);
     assert_eq!(
-        decode_accs(&meta[1..]).collect::<Vec<_>>(),
+        decode_accs(&meta).collect::<Vec<_>>(),
         [10, 11, 12, 13, 14, 15, 16]
     );
     // fasta records in id order as well, each header pointing at its own ids
@@ -317,7 +317,7 @@ fn the_sink_counts_peptides_and_accession_ids() {
     // 5 batches of 50 peptides with 2 accession ids each
     assert_eq!((stats.peptides, stats.accessions), (250, 500));
     let meta = fs::read(output_path(dir.path(), METADATA_FILE, false)).unwrap();
-    assert_eq!(meta.len(), 1 + 500 * ACC_BYTES);
+    assert_eq!(meta.len(), 500 * ACC_BYTES);
 }
 
 #[test]

@@ -148,10 +148,6 @@ fn sink_loop(
     metadata: FileStream,
     zip: Option<u32>,
 ) -> Result<OutputStats> {
-    let encode = |bytes: Vec<u8>| encode(bytes, zip);
-    // bytes per id, kept for readers of the variable-width format
-    metadata.write(encode(vec![ACC_BYTES as u8])?)?;
-
     let mut peptide_count = 0u64;
     // batches that arrived before one with lower ids (a sender between reserving and
     // sending). The queue keeps being drained meanwhile, so the late batch can always
@@ -174,7 +170,8 @@ fn sink_loop(
 
     if peptide_count == 0 {
         // an empty file is no valid gzip file, an empty member is
-        peptides.write(encode(Vec::new())?)?;
+        peptides.write(encode(Vec::new(), zip)?)?;
+        metadata.write(encode(Vec::new(), zip)?)?;
     }
     peptides.finish()?;
     metadata.finish()?;

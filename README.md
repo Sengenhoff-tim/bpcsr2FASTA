@@ -48,7 +48,7 @@ Overlapping ranges are merged.
 | File | Content |
 |------|---------|
 | `peptides.fasta` | `>pg|{start}:{count - 1}` and the sequence, 60 residues per line |
-| `metadata.bin` | first byte: id width, always 4; then the accession ids of all peptides in fasta order, u32 little endian each. Peptide ids `start .. start + count` belong to the header |
+| `metadata.bin` | the accession ids of all peptides in fasta order, u32 little endian each. Peptide ids `start .. start + count` belong to the header |
 | `accessions.csv` | `id,accession` |
 | `graphs.idx` | byte offset of every graph in the input `.bpcsr` (plus its path and size), for `recover_metadata`; never compressed. With gzipped input the offsets count decompressed bytes, and recovery decompresses the file up to the last graph it needs |
 | `run_params.txt` | the run's `max_variants`, `max_ptms`, `max_missed_cleavages` and merged query intervals (1e-9 Da), so `recover_metadata` can tell which paths the run emitted; never compressed |

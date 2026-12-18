@@ -93,9 +93,8 @@ pub fn read_output(outdir: &Path, zip: bool) -> Peptides {
             })
             .collect();
 
-    assert_eq!(meta[0] as usize, ACC_BYTES, "id width byte");
-    let ids: Vec<u32> = decode_accs(&meta[1..]).collect();
-    assert_eq!((meta.len() - 1) % ACC_BYTES, 0);
+    assert_eq!(meta.len() % ACC_BYTES, 0);
+    let ids: Vec<u32> = decode_accs(&meta).collect();
 
     let mut next_start = 0usize;
     let mut out = Vec::new();

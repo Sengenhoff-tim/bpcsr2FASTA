@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 pub(crate) use crate::model::Interval;
 use crate::{
-    model::{ACC_BYTES, decode_accs, encode_residue, pack_codes_into},
+    model::{decode_accs, encode_residue, pack_codes_into},
     output::{METADATA_FILE, PEPTIDES_FILE},
 };
 
@@ -31,8 +31,7 @@ pub(crate) fn packed(letters: &str) -> Vec<u8> {
 pub(crate) fn read_plain_output(outdir: &Path) -> BTreeMap<String, Vec<u32>> {
     let fasta = fs::read_to_string(outdir.join(PEPTIDES_FILE)).unwrap();
     let metadata = fs::read(outdir.join(METADATA_FILE)).unwrap();
-    assert_eq!(metadata[0] as usize, ACC_BYTES, "id width byte");
-    let ids: Vec<u32> = decode_accs(&metadata[1..]).collect();
+    let ids: Vec<u32> = decode_accs(&metadata).collect();
 
     let mut out = BTreeMap::new();
     let mut records = fasta.split('>').filter(|r| !r.is_empty());

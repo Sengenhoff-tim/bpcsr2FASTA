@@ -1,8 +1,8 @@
 //! Output files:
 //!
 //! - `peptides.fasta`: `>pg|{start}:{count - 1}` + sequence (60 residues per line)
-//! - `metadata.bin`: one byte with the accession id width (always 4), then the accession
-//!   ids of all peptides in fasta order, u32 little endian each. Peptide `k` owns the ids
+//! - `metadata.bin`: the accession ids of all peptides in fasta order, u32 little endian
+//!   each. Peptide `k` owns the ids
 //!   `start..start + count` of its header.
 //! - `accessions.csv`: `id,accession`
 //! - `graphs.idx`: byte offset of every graph in the input `.bpcsr` (see

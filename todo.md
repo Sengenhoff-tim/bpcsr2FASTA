@@ -304,7 +304,7 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
 - [x] Accession ids are fixed u32 (4 bytes) everywhere; a single-pass `.bpcsr` run no longer
   scans the file for its accessions first (5:16 of the 11:24 production run on 7 Dec). Names
   are learned while reading (`AccessionNames`), `accessions.csv` is written after the
-  traversal. `metadata.bin` keeps its width byte (now always 4); with gzip -3 it grows ~25%
+  traversal. `metadata.bin` is plain u32 ids (no width byte); with gzip -3 it grows ~25%
   vs 2-byte ids (test6: 3.82 → 4.79 MB).
 - [x] `--log_level info|debug`: info logs what the run did (input, passes, a progress line per
   minute, output); debug adds sizing, per-writer stats, pass timing and one line per graph.

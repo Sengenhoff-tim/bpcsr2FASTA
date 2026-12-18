@@ -111,7 +111,7 @@ pub const FILE_QUEUE_DEPTH: usize = 8;
 
 // ---- batches ----
 
-/// Largest worker batch buffer: larger batches no longer reduce channel traffic noticeably.
+/// Largest worker batch buffer: larger batches do not reduce channel traffic noticeably.
 pub const MAX_BATCH_BYTES: usize = 256 * 1024;
 /// Smallest worker batch buffer, the floor for many threads under a small memory cap.
 pub const MIN_BATCH_BYTES: usize = 16 * 1024;

@@ -146,7 +146,6 @@ impl RunOutput {
         if self.zip {
             // one gzip member per output batch: not seekable, so skip forward in one pass
             let mut r = self.open_file(METADATA_FILE)?;
-            check_width(&mut r)?;
             let mut pos = 0u64;
             for (&id, &FastaRecord { n_accs: n, .. }) in found {
                 skip_bytes(&mut r, (id - pos) as usize * ACC_BYTES)
@@ -158,27 +157,14 @@ impl RunOutput {
         } else {
             let mut file =
                 File::open(&path).with_context(|| format!("opening {}", path.display()))?;
-            check_width(&mut file)?;
             for (&id, &FastaRecord { n_accs: n, .. }) in found {
-                file.seek(SeekFrom::Start(1 + id * ACC_BYTES as u64))?;
+                file.seek(SeekFrom::Start(id * ACC_BYTES as u64))?;
                 read_ids(&mut file, n, &mut buf)?;
                 out.push(decode_accs(&buf).collect());
             }
         }
         Ok(out)
     }
-}
-
-fn check_width(r: &mut impl Read) -> Result<()> {
-    let mut width = [0u8];
-    r.read_exact(&mut width)
-        .with_context(|| format!("reading the id width of {METADATA_FILE}"))?;
-    ensure!(
-        width[0] as usize == ACC_BYTES,
-        "{METADATA_FILE}: ids of {} bytes, expected {ACC_BYTES}",
-        width[0]
-    );
-    Ok(())
 }
 
 fn read_ids(r: &mut impl Read, n: u64, buf: &mut Vec<u8>) -> Result<()> {
