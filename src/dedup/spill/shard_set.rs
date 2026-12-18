@@ -6,29 +6,25 @@
 //! only ~4% worse here, since the records (packed sequences, accession ids) hold few long
 //! repeats.
 //!
-//! When a file is closed, its record count and decompressed size are appended as a zstd
-//! skippable frame (which decoders pass over), so the merge knows the memory a file needs
-//! without guessing from its compressed size ([`ShardFile::read`]).
+//! Every frame carries zstd's content checksum, which the decoder checks. The counts of a
+//! file (records, compressed and decompressed bytes) stay in memory: [`ShardSet::finish`]
+//! returns them, and the merge checks the decoded files against them.
 
 use std::{
-    fs::{self, File, OpenOptions, create_dir_all},
-    io::{Read, Seek, SeekFrom, Write},
-    path::{Path, PathBuf},
+    fs::{File, OpenOptions, create_dir_all},
+    io::Write,
+    path::PathBuf,
 };
 
-use anyhow::{Context, Result, ensure};
-use zstd::{bulk::Compressor, zstd_safe::compress_bound};
+use anyhow::{Context, Result};
+use zstd::{
+    bulk::Compressor,
+    zstd_safe::{CParameter, compress_bound},
+};
 
 use crate::config::defaults::{SPILL_BUFFER_BYTES, SPILL_ZSTD_LEVEL};
 
 use super::{record_len, write_record};
-
-/// First magic number of the zstd skippable frames (`0x184D2A5?`).
-const SKIPPABLE_MAGIC: u32 = 0x184D_2A50;
-/// Payload of the trailing frame: decompressed bytes and records, u64 LE each.
-const COUNTS_LEN: usize = 16;
-/// The trailing frame: magic, payload length (u32 LE each) and payload.
-const TRAILER_LEN: usize = 8 + COUNTS_LEN;
 
 /// A closed shard file and what it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,33 +37,6 @@ pub struct ShardFile {
     pub records: u64,
 }
 
-impl ShardFile {
-    /// Reads the counts a [`ShardSet`] appended to the file at `path`.
-    pub fn read(path: &Path) -> Result<Self> {
-        let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let compressed = file.metadata()?.len();
-        let mut trailer = [0u8; TRAILER_LEN];
-        let complete = compressed >= TRAILER_LEN as u64
-            && file
-                .seek(SeekFrom::End(-(TRAILER_LEN as i64)))
-                .and_then(|_| file.read_exact(&mut trailer))
-                .is_ok();
-        let word = |at: usize| u32::from_le_bytes(trailer[at..at + 4].try_into().unwrap());
-        let long = |at: usize| u64::from_le_bytes(trailer[at..at + 8].try_into().unwrap());
-        ensure!(
-            complete && word(0) == SKIPPABLE_MAGIC && word(4) as usize == COUNTS_LEN,
-            "{} has no record counts at its end: not a finished spill file",
-            path.display()
-        );
-        Ok(Self {
-            path: path.to_path_buf(),
-            compressed,
-            raw: long(8),
-            records: long(16),
-        })
-    }
-}
-
 /// A shard: its file (opened on its first frame; with `keep_open` off only while a frame
 /// is written), the records not yet written, and the counts so far.
 #[derive(Default)]
@@ -76,6 +45,7 @@ struct Shard {
     /// whether the file exists
     created: bool,
     buffer: Vec<u8>,
+    compressed: u64,
     raw: u64,
     records: u64,
 }
@@ -100,7 +70,7 @@ impl ShardSet {
             stem,
             keep_open,
             shards: (0..n_shards.max(1)).map(|_| Shard::default()).collect(),
-            compressor: Compressor::new(SPILL_ZSTD_LEVEL).expect("zstd level in range"),
+            compressor: spill_compressor(),
             frame: Vec::new(),
         }
     }
@@ -166,14 +136,15 @@ impl ShardSet {
         let file = shard.file.as_mut().expect("just opened");
         file.write_all(bytes)
             .with_context(|| format!("writing {}", path.display()))?;
+        shard.compressed += bytes.len() as u64;
         if !self.keep_open {
             shard.file = None;
         }
         Ok(())
     }
 
-    /// Writes the remaining records and the counts, and closes the files. Returns the
-    /// files written, in shard order.
+    /// Writes the remaining records and closes the files. Returns the files written, with
+    /// their counts, in shard order.
     pub fn finish(mut self) -> Result<Vec<ShardFile>> {
         let mut files = Vec::new();
         for s in 0..self.shards.len() {
@@ -183,24 +154,26 @@ impl ShardSet {
             if !self.shards[s].created {
                 continue;
             }
-            let (raw, records) = (self.shards[s].raw, self.shards[s].records);
-            let mut trailer = Vec::with_capacity(TRAILER_LEN);
-            trailer.extend_from_slice(&SKIPPABLE_MAGIC.to_le_bytes());
-            trailer.extend_from_slice(&(COUNTS_LEN as u32).to_le_bytes());
-            trailer.extend_from_slice(&raw.to_le_bytes());
-            trailer.extend_from_slice(&records.to_le_bytes());
-            self.append(s, &trailer)?;
-            // closes the file
-            self.shards[s].file = None;
             let path = self.path(s);
-            let compressed = fs::metadata(&path)?.len();
+            let shard = &mut self.shards[s];
+            // closes the file
+            shard.file = None;
             files.push(ShardFile {
                 path,
-                compressed,
-                raw,
-                records,
+                compressed: shard.compressed,
+                raw: shard.raw,
+                records: shard.records,
             });
         }
         Ok(files)
     }
+}
+
+/// The spill compressor: [`SPILL_ZSTD_LEVEL`], with a content checksum in every frame.
+fn spill_compressor() -> Compressor<'static> {
+    let mut compressor = Compressor::new(SPILL_ZSTD_LEVEL).expect("zstd level in range");
+    compressor
+        .set_parameter(CParameter::ChecksumFlag(true))
+        .expect("zstd checksum flag");
+    compressor
 }

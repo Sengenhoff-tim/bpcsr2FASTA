@@ -1,7 +1,4 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
 use anyhow::{Context, Result};
 use tracing::{debug, info, warn};
@@ -9,6 +6,7 @@ use tracing::{debug, info, warn};
 use crate::{
     config::defaults::{GZIP_RATIO_ESTIMATE, KEPT_GRAPHS_PERCENT},
     config::{RunParams, RunReport},
+    dedup::ShardFile,
     input::{BpcsrFile, GRAPH_INDEX_FILE, is_gzip},
     merge::{dedup_spilled, spill_need},
     model::Interval,
@@ -34,17 +32,22 @@ pub fn run(
     let traversal_params = keep_graphs_within_budget(params, passes.len(), &graphs)?;
     let mut traversal = Traversal::new(&traversal_params, graphs.clone(), &tmp, sink.sender())?;
 
-    let Passes { spilled, direct } = run_passes(&mut traversal, intervals, &passes, &graphs)?;
+    let Passes {
+        spilled,
+        spilled_passes,
+        direct,
+    } = run_passes(&mut traversal, intervals, &passes, &graphs)?;
     let merge_budget = end_traversal(params, traversal, &spilled)?;
     write_run_files(params, intervals, &graphs)?;
 
-    if !spilled.is_empty() {
+    let any_spilled = !spilled.is_empty();
+    if any_spilled {
         info!(
             "MERGE: deduplicating the spill files of {}",
-            count(spilled.len(), "pass")
+            count(spilled_passes, "pass")
         );
         dedup_spilled(
-            &spilled,
+            spilled,
             params.traversal.threads,
             merge_budget,
             sink.sender(),
@@ -56,7 +59,7 @@ pub fn run(
     Ok(RunReport {
         intervals: intervals.len(),
         passes: passes.len(),
-        spilled: !spilled.is_empty(),
+        spilled: any_spilled,
         direct,
         output,
     })
@@ -125,8 +128,10 @@ fn keep_graphs_within_budget(
 
 /// What the passes left for the end of the run.
 struct Passes {
-    /// spill directories of the passes that spilled
-    spilled: Vec<PathBuf>,
+    /// spill files of all passes
+    spilled: Vec<ShardFile>,
+    /// passes that spilled
+    spilled_passes: usize,
     /// peptides written to the output directly
     direct: u64,
 }
@@ -138,7 +143,7 @@ fn run_passes(
     passes: &[Option<PassFilter>],
     graphs: &BpcsrFile,
 ) -> Result<Passes> {
-    let (mut spilled, mut direct) = (Vec::new(), 0);
+    let (mut spilled, mut spilled_passes, mut direct) = (Vec::new(), 0, 0);
     for (idx, &filter) in passes.iter().enumerate() {
         let report = traversal.run_pass(intervals, filter)?;
         if idx == 0 && report.graphs == 0 {
@@ -146,19 +151,22 @@ fn run_passes(
         }
         log_pass(idx, passes.len(), intervals, filter, &report);
         direct += report.direct;
-        if report.spilled {
-            spilled.push(traversal.pass_dir(idx));
+        if !report.spilled.is_empty() {
+            spilled_passes += 1;
+            spilled.extend(report.spilled);
         }
     }
-    Ok(Passes { spilled, direct })
+    Ok(Passes {
+        spilled,
+        spilled_passes,
+        direct,
+    })
 }
 
 /// Ends the traversal: frees the dedup tables if the merge of the `spilled` passes needs
 /// their memory, else leaves them to the process exit. Returns the merge's memory budget.
-fn end_traversal(params: &RunParams, traversal: Traversal, spilled: &[PathBuf]) -> Result<u64> {
-    let need = (!spilled.is_empty())
-        .then(|| spill_need(spilled, params.traversal.threads))
-        .transpose()?;
+fn end_traversal(params: &RunParams, traversal: Traversal, spilled: &[ShardFile]) -> Result<u64> {
+    let need = (!spilled.is_empty()).then(|| spill_need(spilled, params.traversal.threads));
     let end = params.end_of_traversal(need);
     match need {
         None => debug!("END: nothing spilled, dedup tables left to the process exit"),
@@ -224,7 +232,7 @@ fn log_pass(
         count(intervals.len(), "interval"),
         count(report.graphs, "graph"),
         count(report.stats.inserted + report.stats.hits, "peptide"),
-        if report.spilled {
+        if !report.spilled.is_empty() {
             " (dedup tables full, part spilled to disk)"
         } else {
             ""

@@ -7,7 +7,7 @@ use anyhow::Result;
 
 use crate::dedup::Entry;
 
-use super::ShardSet;
+use super::{ShardFile, ShardSet};
 
 /// Spill files of one writer for the current pass, created on first use.
 pub struct Spiller {
@@ -47,12 +47,12 @@ impl Spiller {
     }
 
     /// Writes the remaining records and closes the shard files of the current pass.
-    /// Returns whether any were written.
-    pub fn finish_pass(&mut self) -> Result<bool> {
+    /// Returns the files written, with their counts (none if nothing was spilled).
+    pub fn finish_pass(&mut self) -> Result<Vec<ShardFile>> {
         self.pass += 1;
         match self.shards.take() {
-            Some(shards) => Ok(!shards.finish()?.is_empty()),
-            None => Ok(false),
+            Some(shards) => shards.finish(),
+            None => Ok(Vec::new()),
         }
     }
 }

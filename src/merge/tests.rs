@@ -32,14 +32,15 @@ fn entry(letters: &str, accs: &[u32]) -> Entry {
 }
 
 /// Writes `entries` (bucket, entry) as spill files of writer `writer` in pass 0 under
-/// `tmp`, with `n_shards` shards; returns the pass directory.
-fn spill(tmp: &Path, writer: usize, n_shards: usize, entries: &[(usize, Entry)]) -> PathBuf {
+/// `tmp`, with `n_shards` shards; returns the files written.
+fn spill(tmp: &Path, writer: usize, n_shards: usize, entries: &[(usize, Entry)]) -> Vec<ShardFile> {
     let mut spiller = Spiller::new(tmp, writer, n_shards);
     for (bucket, e) in entries {
         spiller.write(*bucket, e).unwrap();
     }
-    assert!(spiller.finish_pass().unwrap());
-    Spiller::pass_dir(tmp, 0)
+    let files = spiller.finish_pass().unwrap();
+    assert!(!files.is_empty());
+    files
 }
 
 fn shard_paths(dir: &Path) -> Vec<PathBuf> {
@@ -54,17 +55,13 @@ fn shard_paths(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Every peptide `group_shard` emits for `path`: letters → accession ids, plus the batches.
-fn group(path: &Path) -> (BTreeMap<String, Vec<u32>>, Vec<OutputBatch>) {
+/// Every peptide `group_shard` emits for `file`: letters → accession ids, plus the batches.
+fn group(file: &ShardFile) -> (BTreeMap<String, Vec<u32>>, Vec<OutputBatch>) {
     let mut batches = Vec::new();
-    group_shard(
-        &ShardFile::read(path).unwrap(),
-        &mut GroupBuffers::default(),
-        |b| {
-            batches.push(b);
-            Ok(())
-        },
-    )
+    group_shard(file, &mut GroupBuffers::default(), |b| {
+        batches.push(b);
+        Ok(())
+    })
     .unwrap();
     let mut peptides = BTreeMap::new();
     let mut letters = Vec::new();
@@ -82,7 +79,7 @@ fn group(path: &Path) -> (BTreeMap<String, Vec<u32>>, Vec<OutputBatch>) {
 fn copies_of_a_sequence_merge_into_one_entry() {
     let tmp = tempdir().unwrap();
     // one shard: an evicted copy and a later copy share accession 2
-    let dir = spill(
+    let files = spill(
         tmp.path(),
         0,
         1,
@@ -92,7 +89,7 @@ fn copies_of_a_sequence_merge_into_one_entry() {
             (0, entry("PEPTIDE", &[2, 5])),
         ],
     );
-    let (peptides, _) = group(&shard_paths(&dir)[0]);
+    let (peptides, _) = group(&files[0]);
     assert_eq!(
         peptides,
         BTreeMap::from([
@@ -117,8 +114,8 @@ fn group_shard_emits_bounded_batches() {
             (0, entry(&letters, &[i]))
         })
         .collect();
-    let dir = spill(tmp.path(), 0, 1, &entries);
-    let (peptides, batches) = group(&shard_paths(&dir)[0]);
+    let files = spill(tmp.path(), 0, 1, &entries);
+    let (peptides, batches) = group(&files[0]);
     assert_eq!(peptides.len(), entries.len());
     assert!(batches.len() >= 2, "{} batches", batches.len());
     // a batch is sent once it reaches the limit, so it exceeds it by one peptide at most
@@ -154,9 +151,22 @@ fn a_truncated_shard_names_its_file() {
 }
 
 #[test]
+fn a_shard_shorter_than_its_counts_is_refused() {
+    let tmp = tempdir().unwrap();
+    let mut file = spill(tmp.path(), 0, 1, &[(0, entry("ACDK", &[1]))]).remove(0);
+    // as if a whole frame were missing
+    file.raw += 15;
+    let err = format!(
+        "{:#}",
+        group_shard(&file, &mut GroupBuffers::default(), |_| Ok(())).unwrap_err()
+    );
+    assert!(err.contains("its counts say"), "{err}");
+}
+
+#[test]
 fn spill_need_counts_the_largest_files_per_thread() {
     let tmp = tempdir().unwrap();
-    let dir = spill(
+    let files = spill(
         tmp.path(),
         0,
         4,
@@ -169,18 +179,15 @@ fn spill_need_counts_the_largest_files_per_thread() {
     );
     // a record: 8 B header, 3 B packed sequence, 4 B id; plus its index entry
     let one = 15 + MERGE_INDEX_BYTES as u64;
-    // neither a stray file in a writer directory nor a .zst beside them counts
-    fs::write(dir.join("w0").join("notes.txt"), [0u8; 4096]).unwrap();
-    fs::write(dir.join("stray.zst"), [0u8; 4096]).unwrap();
-    assert_eq!(spill_need(std::slice::from_ref(&dir), 1).unwrap(), 2 * one);
-    assert_eq!(spill_need(std::slice::from_ref(&dir), 2).unwrap(), 3 * one);
-    assert_eq!(spill_need(&[dir], 8).unwrap(), 4 * one);
+    assert_eq!(spill_need(&files, 1), 2 * one);
+    assert_eq!(spill_need(&files, 2), 3 * one);
+    assert_eq!(spill_need(&files, 8), 4 * one);
 }
 
 #[test]
 fn dedup_spilled_merges_every_pass_and_removes_the_shards() {
     let tmp = tempdir().unwrap();
-    let pass0 = spill(
+    let mut files = spill(
         &tmp.path().join("a"),
         0,
         2,
@@ -191,13 +198,25 @@ fn dedup_spilled_merges_every_pass_and_removes_the_shards() {
         ],
     );
     // a second writer of the same pass
-    spill(&tmp.path().join("a"), 1, 2, &[(1, entry("KLMN", &[3]))]);
-    let pass1 = spill(&tmp.path().join("b"), 0, 2, &[(0, entry("PQRS", &[5, 1]))]);
+    files.extend(spill(
+        &tmp.path().join("a"),
+        1,
+        2,
+        &[(1, entry("KLMN", &[3]))],
+    ));
+    files.extend(spill(
+        &tmp.path().join("b"),
+        0,
+        2,
+        &[(0, entry("PQRS", &[5, 1]))],
+    ));
+    let pass0 = Spiller::pass_dir(&tmp.path().join("a"), 0);
+    let pass1 = Spiller::pass_dir(&tmp.path().join("b"), 0);
 
     let outdir = tmp.path().join("out");
     let sink = OutputSink::spawn(&outdir, None).unwrap();
     // 0 threads still runs one worker
-    dedup_spilled(&[pass0.clone(), pass1.clone()], 0, 1 << 30, sink.sender()).unwrap();
+    dedup_spilled(files, 0, 1 << 30, sink.sender()).unwrap();
     let stats = sink.finish().unwrap();
 
     let peptides = read_plain_output(&outdir);
@@ -217,9 +236,10 @@ fn dedup_spilled_merges_every_pass_and_removes_the_shards() {
 #[test]
 fn dedup_spilled_refuses_a_shard_larger_than_the_budget() {
     let tmp = tempdir().unwrap();
-    let dir = spill(tmp.path(), 0, 1, &[(0, entry("ACDEFGHIK", &[1]))]);
+    let files = spill(tmp.path(), 0, 1, &[(0, entry("ACDEFGHIK", &[1]))]);
+    let dir = Spiller::pass_dir(tmp.path(), 0);
     let sink = OutputSink::spawn(&tmp.path().join("out"), None).unwrap();
-    let err = dedup_spilled(std::slice::from_ref(&dir), 4, 1, sink.sender())
+    let err = dedup_spilled(files, 4, 1, sink.sender())
         .unwrap_err()
         .to_string();
     assert!(err.contains("raise --memory"), "{err}");
@@ -230,11 +250,9 @@ fn dedup_spilled_refuses_a_shard_larger_than_the_budget() {
 #[test]
 fn dedup_spilled_without_shard_files_emits_nothing() {
     let tmp = tempdir().unwrap();
-    let empty = tmp.path().join("p0");
-    fs::create_dir(&empty).unwrap();
     let outdir = tmp.path().join("out");
     let sink = OutputSink::spawn(&outdir, None).unwrap();
-    dedup_spilled(&[empty], 4, 1 << 20, sink.sender()).unwrap();
+    dedup_spilled(Vec::new(), 4, 1 << 20, sink.sender()).unwrap();
     assert_eq!(sink.finish().unwrap().peptides, 0);
     assert!(read_plain_output(&outdir).is_empty());
 }
@@ -258,10 +276,9 @@ fn a_shard_of_many_frames_reads_back_whole() {
     let big: Vec<u32> = (0..SPILL_BUFFER_BYTES as u32).collect();
     entries.insert(5000, (0, entry("MMMM", &big)));
     entries.push((0, entry(&format!("PEPTW{}", name(0)), &[7])));
-    let dir = spill(tmp.path(), 0, 8, &entries);
-
-    let shards = shard_paths(&dir);
+    let shards = spill(tmp.path(), 0, 8, &entries);
     assert_eq!(shards.len(), 1, "no files for shards without records");
+    assert_eq!(shard_paths(&Spiller::pass_dir(tmp.path(), 0)).len(), 1);
     // record header, packed sequence, accession ids
     let raw: usize = entries
         .iter()
@@ -276,12 +293,12 @@ fn a_shard_of_many_frames_reads_back_whole() {
     assert_eq!(peptides[&format!("PEPTW{}", name(11_999))], [11_999]);
 }
 
-/// Every peptide of all shard files under `dir`, merged as `dedup_spilled` would.
-fn merge_all(dir: &Path, threads: usize, budget: u64) -> Peptides {
+/// Every peptide of the spill `files` in `dir`, merged by `dedup_spilled`.
+fn merge_all(dir: &Path, files: Vec<ShardFile>, threads: usize, budget: u64) -> Peptides {
     let tmp = tempdir().unwrap();
     let outdir = tmp.path().join("out");
     let sink = OutputSink::spawn(&outdir, None).unwrap();
-    dedup_spilled(&[dir.to_path_buf()], threads, budget, sink.sender()).unwrap();
+    dedup_spilled(files, threads, budget, sink.sender()).unwrap();
     sink.finish().unwrap();
     assert!(shard_paths(dir).is_empty(), "merged files are removed");
     read_plain_output(&outdir)
@@ -309,11 +326,8 @@ fn copies() -> (Vec<(usize, Entry)>, Peptides) {
 fn files_larger_than_a_threads_share_are_split_until_they_fit() {
     let tmp = tempdir().unwrap();
     let (entries, expected) = copies();
-    let dir = spill(tmp.path(), 0, 4, &entries);
-    let files: Vec<_> = shard_paths(&dir)
-        .iter()
-        .map(|p| ShardFile::read(p).unwrap())
-        .collect();
+    let files = spill(tmp.path(), 0, 4, &entries);
+    let dir = Spiller::pass_dir(tmp.path(), 0);
     let need: u64 = files.iter().map(merge_need).sum();
 
     // a share of a 50th of the spill: several rounds of 2 parts (the buffers of more
@@ -332,8 +346,9 @@ fn files_larger_than_a_threads_share_are_split_until_they_fit() {
     // the merge splits by itself, on any thread count
     for threads in [1, 4] {
         let tmp = tempdir().unwrap();
-        let dir = spill(tmp.path(), 0, 4, &entries);
-        assert_eq!(merge_all(&dir, threads, need / 20), expected);
+        let files = spill(tmp.path(), 0, 4, &entries);
+        let dir = Spiller::pass_dir(tmp.path(), 0);
+        assert_eq!(merge_all(&dir, files, threads, need / 20), expected);
     }
 }
 
@@ -341,8 +356,7 @@ fn files_larger_than_a_threads_share_are_split_until_they_fit() {
 fn a_file_of_copies_of_one_sequence_is_merged_whole_or_refused() {
     let tmp = tempdir().unwrap();
     let entries: Vec<_> = (0..2000u32).map(|i| (0, entry("PEPTIDE", &[i]))).collect();
-    let dir = spill(tmp.path(), 0, 1, &entries);
-    let file = ShardFile::read(&shard_paths(&dir)[0]).unwrap();
+    let file = spill(tmp.path(), 0, 1, &entries).remove(0);
     let need = merge_need(&file);
 
     // no split divides it: tried once, then left whole
@@ -351,12 +365,12 @@ fn a_file_of_copies_of_one_sequence_is_merged_whole_or_refused() {
     assert_eq!(split[0].records, 2000);
 
     // fits the whole budget: merged on one thread
-    let peptides = merge_all(&dir, 4, need);
+    let peptides = merge_all(&Spiller::pass_dir(tmp.path(), 0), split, 4, need);
     assert_eq!(peptides["PEPTIDE"], (0..2000).collect::<Vec<_>>());
 
-    let dir = spill(&tmp.path().join("b"), 0, 1, &entries);
+    let files = spill(&tmp.path().join("b"), 0, 1, &entries);
     let sink = OutputSink::spawn(&tmp.path().join("out"), None).unwrap();
-    let err = dedup_spilled(&[dir], 4, need / 2, sink.sender())
+    let err = dedup_spilled(files, 4, need / 2, sink.sender())
         .unwrap_err()
         .to_string();
     assert!(

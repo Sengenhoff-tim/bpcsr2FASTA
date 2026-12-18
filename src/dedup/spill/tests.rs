@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use super::{ShardBuffer, ShardFile, ShardRecord, ShardSet, read_record, write_record};
+use super::{ShardBuffer, ShardRecord, ShardSet, read_record, write_record};
 
 #[test]
 fn disk_buffer_roundtrip() {
@@ -46,16 +46,26 @@ fn shard_files_carry_their_counts() {
     assert_eq!((files[0].raw, files[0].records), (14 + 13, 2));
     assert_eq!((files[1].raw, files[1].records), (11, 1));
     for file in &files {
-        assert_eq!(&ShardFile::read(&file.path).unwrap(), file);
-        // the counts frame is skipped when decoding
+        assert_eq!(fs::metadata(&file.path).unwrap().len(), file.compressed);
         let bytes = zstd::decode_all(fs::File::open(&file.path).unwrap()).unwrap();
         assert_eq!(bytes.len() as u64, file.raw);
     }
+}
 
-    let bare = tmp.path().join("bare.zst");
-    fs::write(&bare, zstd::encode_all(&[0u8; 8][..], 1).unwrap()).unwrap();
-    let err = ShardFile::read(&bare).unwrap_err().to_string();
-    assert!(err.contains("no record counts"), "{err}");
+#[test]
+fn a_damaged_frame_fails_its_checksum() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut set = ShardSet::new(tmp.path().to_path_buf(), "shard_".into(), 1, false);
+    for i in 0..1000u32 {
+        set.write(0, &i.to_le_bytes(), &[0, 0, 0, 7]).unwrap();
+    }
+    let path = set.finish().unwrap().remove(0).path;
+    let mut bytes = fs::read(&path).unwrap();
+    assert!(zstd::decode_all(&bytes[..]).is_ok());
+    // the frame's last 4 bytes are its checksum
+    *bytes.last_mut().unwrap() ^= 1;
+    let err = zstd::decode_all(&bytes[..]).unwrap_err().to_string();
+    assert!(err.contains("checksum"), "{err}");
 }
 
 #[test]

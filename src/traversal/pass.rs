@@ -3,12 +3,7 @@
 //! (`stages.rs`), reads the graphs on the calling thread (`reader.rs`), joins the workers
 //! and then the writers, and sums their reports ([`PassReport`]).
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    thread,
-    time::Instant,
-};
+use std::{path::Path, sync::Arc, thread, time::Instant};
 
 use anyhow::{Result, anyhow, ensure};
 use tracing::{debug, info, warn};
@@ -20,7 +15,7 @@ use super::{
     stages,
 };
 use crate::{
-    dedup::{Partition, PartitionReport, Spiller, TableStats},
+    dedup::{Partition, PartitionReport, ShardFile, TableStats},
     graph::{MAX_PTMS, MAX_VARIANTS, PathLimits, ProteinGraph, TraversalContext},
     input::BpcsrFile,
     model::{Interval, QueryIndex},
@@ -32,7 +27,6 @@ use crate::{
 /// dedup tables and spill files persist between passes, and with `keep_graphs_up_to` so
 /// do the graphs the first pass read (if they fit).
 pub struct Traversal {
-    tmp_dir: PathBuf,
     limits: PathLimits,
     sizing: Sizing,
     source: Arc<BpcsrFile>,
@@ -90,7 +84,6 @@ impl Traversal {
             start.elapsed().as_secs_f64()
         );
         Ok(Self {
-            tmp_dir: tmp_dir.to_path_buf(),
             limits,
             sizing,
             source,
@@ -115,15 +108,10 @@ impl Traversal {
         }
     }
 
-    /// Directory of the shard files of pass `idx` (exists only if the report says spilled).
-    pub fn pass_dir(&self, idx: usize) -> PathBuf {
-        Spiller::pass_dir(&self.tmp_dir, idx)
-    }
-
     /// Traverses all graphs against `intervals` (sorted and merged), keeping only the
     /// peptides `filter` keeps if given, and finishes the pass in every writer. Passes are
-    /// numbered 0, 1, … in call order (see [`Self::pass_dir`]). Each pass deduplicates on
-    /// its own, so the passes' filters must not keep a sequence twice.
+    /// numbered 0, 1, … in call order (their spill files are under `tmp/p{pass}`). Each
+    /// pass deduplicates on its own, so the passes' filters must not keep a sequence twice.
     ///
     /// The calling thread reads the graphs itself. Closing the job channel lets every
     /// stage run dry in order: workers (sending their partial batches), then writers
@@ -208,12 +196,12 @@ impl Traversal {
 }
 
 /// Outcome of one pass, summed over all writers.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub struct PassReport {
     /// graphs read
     pub graphs: usize,
-    /// whether shard files were written for this pass
-    pub spilled: bool,
+    /// shard files written in this pass, by all writers
+    pub spilled: Vec<ShardFile>,
     /// peptides written directly to the output
     pub direct: u64,
     pub stats: TableStats,
@@ -221,7 +209,7 @@ pub struct PassReport {
 
 impl PassReport {
     pub(crate) fn add(&mut self, writer: PartitionReport) {
-        self.spilled |= writer.spilled;
+        self.spilled.extend(writer.spilled);
         self.direct += writer.direct;
         self.stats.add(writer.stats);
     }

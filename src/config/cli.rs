@@ -35,8 +35,13 @@ impl LogLevel {
     }
 }
 
-/// Help texts are doc comments; `help = format!(…)` only where they show a constant.
+// Help texts are doc comments; `help = format!(…)` only where they show a constant.
+// clap takes the struct's own doc comment as the about text, so it is set explicitly.
 #[derive(Parser, Debug)]
+#[command(
+    about = "Finds the peptides of ProtGraph protein graphs (.bpcsr) in given mass ranges, \
+             deduplicates them and writes them as FASTA"
+)]
 pub struct Cli {
     // ---- input and output ----
     /// Path to protein graph file (.bpcsr from ProtGraph), plain or gzipped

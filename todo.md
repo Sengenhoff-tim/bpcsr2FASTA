@@ -235,6 +235,13 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   per record (`EXPANSION_ESTIMATE` is gone). Files larger than a merge thread's share are
   split by a salted sequence hash until they fit, so a spill never fails for lack of merge
   memory; only copies of one sequence larger than all merge memory are refused.
+- [x] **Spill counts in memory, zstd checksums** (18 Dec): the counts of each spill file come
+  from `ShardSet::finish` through the pass reports instead of a trailing skippable frame read
+  back before the merge (no trailer, no directory walk; `tmp/` never outlives the run). Every
+  frame carries zstd's content checksum; with the merge's checks against the counts, damaged
+  frames, cut files and missing frames are all errors. dense_pdb5 (`--memory 16`, 11 GB
+  spilled), 3 alternating runs each: wall 93.2 → 92.3 s, writers 14.8 → 15.0 s, merge
+  78.1 → 77.2 s, all within run-to-run noise (±5 s); output identical.
 - [x] **High-level tests** (16 Dec): `tests/invariants.rs` (oracle, partly spilled runs,
   heavy duplication, bounds, long peptides, passes, kept graphs, forced splits),
   `tests/cli.rs`, `tests/recover_metadata.rs`; mutation checks for the pdb bound, evicted

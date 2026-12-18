@@ -13,7 +13,7 @@ use crate::{
         JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES,
         WRITERS_PER_THREAD,
     },
-    dedup::{PartitionReport, TableConfig, TableStats},
+    dedup::{PartitionReport, ShardFile, TableConfig, TableStats},
     graph::{PathLimits, ProteinGraph, RawEdge, RawNode},
 };
 
@@ -220,6 +220,12 @@ fn batch_buffers_and_shards_stay_within_their_bounds() {
 
 #[test]
 fn pass_reports_sum_their_writers() {
+    let file = |name: &str, records| ShardFile {
+        path: name.into(),
+        compressed: 1,
+        raw: 2,
+        records,
+    };
     let writer = |spilled, direct, inserted| PartitionReport {
         spilled,
         direct,
@@ -232,21 +238,26 @@ fn pass_reports_sum_their_writers() {
     };
     let mut report = PassReport::default();
     for w in [
-        writer(false, 5, 10),
-        writer(true, 3, 4),
-        writer(false, 0, 0),
+        writer(Vec::new(), 5, 10),
+        writer(vec![file("a", 3), file("b", 1)], 3, 4),
+        writer(Vec::new(), 0, 0),
+        writer(vec![file("c", 2)], 0, 0),
     ] {
         report.add(w);
     }
-    assert!(report.spilled, "one spilling writer is enough");
+    assert_eq!(
+        report.spilled,
+        [file("a", 3), file("b", 1), file("c", 2)],
+        "every writer's files"
+    );
     assert_eq!(report.direct, 8);
     assert_eq!(
         report.stats,
         TableStats {
             inserted: 14,
-            hits: 3,
+            hits: 4,
             evicted: 7,
-            evicted_heap: 3
+            evicted_heap: 4
         }
     );
 }

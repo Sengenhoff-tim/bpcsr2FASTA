@@ -10,13 +10,13 @@ use std::{mem, path::Path};
 
 use anyhow::Result;
 
-use super::{DedupTable, Spiller, TableConfig, TableStats};
+use super::{DedupTable, ShardFile, Spiller, TableConfig, TableStats};
 use crate::{config::defaults::OUTPUT_BATCH_BYTES, output::OutputBatch};
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub struct PartitionReport {
-    /// whether anything of this pass was written to shard files
-    pub spilled: bool,
+    /// shard files written in this pass
+    pub spilled: Vec<ShardFile>,
     /// peptides emitted to the output
     pub direct: u64,
     pub stats: TableStats,

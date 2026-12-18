@@ -71,7 +71,7 @@ fn without_pressure_everything_goes_to_the_output() {
     };
     let mut p = Partition::new(0, table, tmp.path(), 4);
     let (report, emitted) = pass(&mut p, 0..100);
-    assert!(!report.spilled);
+    assert!(report.spilled.is_empty());
     assert_eq!(report.direct, 100);
     assert_eq!((report.stats.inserted, report.stats.hits), (100, 50));
     assert_eq!(report.stats.evicted, 0);
@@ -94,7 +94,8 @@ fn evicting_buckets_go_to_the_spill_files_of_the_pass() {
     };
     let mut p = Partition::new(3, table, tmp.path(), 2);
     let (report, emitted) = pass(&mut p, 0..10);
-    assert!(report.spilled);
+    assert_eq!(report.spilled.len(), 1, "one bucket, so one shard");
+    assert_eq!(report.spilled.iter().map(|f| f.records).sum::<u64>(), 10);
     assert_eq!(
         report.direct, 0,
         "the only bucket evicted, so nothing is complete"
@@ -120,7 +121,10 @@ fn evicting_buckets_go_to_the_spill_files_of_the_pass() {
 fn a_spiller_without_writes_creates_nothing() {
     let tmp = tempdir().unwrap();
     let mut spiller = Spiller::new(tmp.path(), 0, 8);
-    assert!(!spiller.finish_pass().unwrap());
-    assert!(!spiller.finish_pass().unwrap(), "nor in the next pass");
+    assert!(spiller.finish_pass().unwrap().is_empty());
+    assert!(
+        spiller.finish_pass().unwrap().is_empty(),
+        "nor in the next pass"
+    );
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 }

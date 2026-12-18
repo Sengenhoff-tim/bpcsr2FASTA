@@ -1,16 +1,11 @@
 //! Final dedup of the shard files of all passes that spilled.
 //!
 //! Each file's merge needs its decompressed size plus a sort index ([`merge_need`]), both
-//! known from the counts written with it. Files that need more than a thread's share of
+//! known from the counts its writer returned. Files that need more than a thread's share of
 //! the memory are split first (`split.rs`); then the merge threads take the files, largest
 //! first.
 
-use std::{
-    cmp::Reverse,
-    fs::{self, read_dir},
-    path::PathBuf,
-    thread,
-};
+use std::{cmp::Reverse, fs, thread};
 
 use anyhow::{Context, Result, anyhow, bail};
 use crossbeam_channel::{Receiver, bounded, unbounded};
@@ -30,44 +25,22 @@ use super::{
     split::split_file,
 };
 
-/// Shard files (`*.zst`) of the given pass directories (`dir/w*/shard_*.zst`), with their
-/// counts.
-fn spill_files(dirs: &[PathBuf]) -> Result<Vec<ShardFile>> {
-    let mut files = Vec::new();
-    for dir in dirs {
-        for writer_dir in read_dir(dir)? {
-            let writer_dir = writer_dir?.path();
-            if !writer_dir.is_dir() {
-                continue;
-            }
-            for shard in read_dir(&writer_dir)? {
-                let path = shard?.path();
-                if path.is_file() && path.extension().is_some_and(|e| e == "zst") {
-                    files.push(ShardFile::read(&path)?);
-                }
-            }
-        }
-    }
-    Ok(files)
-}
-
-/// Memory the merge of the spill files under `dirs` needs to run on `threads` threads
-/// without splitting: its `threads` largest files at once.
-pub fn spill_need(dirs: &[PathBuf], threads: usize) -> Result<u64> {
-    let mut needs: Vec<u64> = spill_files(dirs)?.iter().map(merge_need).collect();
+/// Memory the merge of the spill `files` needs to run on `threads` threads without
+/// splitting: its `threads` largest files at once.
+pub fn spill_need(files: &[ShardFile], threads: usize) -> u64 {
+    let mut needs: Vec<u64> = files.iter().map(merge_need).collect();
     needs.sort_unstable_by_key(|&n| Reverse(n));
-    Ok(needs.iter().take(threads.max(1)).sum())
+    needs.iter().take(threads.max(1)).sum()
 }
 
-/// Deduplicates every shard file under `dirs` within `memory_budget` and sends the results
-/// to the output.
+/// Deduplicates the spill `files` within `memory_budget` and sends the results to the
+/// output.
 pub fn dedup_spilled(
-    dirs: &[PathBuf],
+    files: Vec<ShardFile>,
     threads: usize,
     memory_budget: u64,
     tx_out: OutputSender,
 ) -> Result<()> {
-    let files = spill_files(dirs)?;
     if files.is_empty() {
         return Ok(());
     }
