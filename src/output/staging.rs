@@ -9,6 +9,13 @@
 //!
 //! Invariant: `run_params.txt` present ⇒ every output file beside it belongs to that run.
 //! The commit removes the old `run_params.txt` first and renames the new one last.
+//!
+//! The files are not synced to disk (fsync): that would make the run wait for the kernel
+//! to write the output that is still in memory, ~8 s on 2.9 GB and an estimated 20-60 s on
+//! the full production output. Errors, kills and process crashes lose nothing written, so
+//! the invariant holds for them; only a power loss or kernel crash shortly after a run
+//! (before the kernel wrote the data, ~30 s) can leave final names with short or empty
+//! files. Nextflow reruns a task after such a crash in any case.
 
 use std::{
     fs::{self, File, TryLockError},
@@ -101,10 +108,10 @@ impl OutputDir {
         &self.staging
     }
 
-    /// Moves the staged files to their final names: syncs them to disk, removes the old
-    /// `run_params.txt`, then the old outputs this run did not write, renames the data
-    /// files and `run_params.txt` last, and removes the staging directory. Call once the
-    /// run's files are complete and closed.
+    /// Moves the staged files to their final names: removes the old `run_params.txt`,
+    /// then the old outputs this run did not write, renames the data files and
+    /// `run_params.txt` last, and removes the staging directory. Call once the run's files
+    /// are complete and closed. Renames only: no copy, no sync to disk (see the module).
     pub fn commit(mut self) -> Result<()> {
         let data = data_files();
         // run_params.txt last
@@ -114,10 +121,6 @@ impl OutputDir {
             .chain([RUN_RECORD_FILE])
             .collect();
         let staged = |name: &str| self.staging.join(name);
-        // without it, a power loss or kernel crash could leave renamed files short
-        for name in &all {
-            sync_if_exists(&staged(name))?;
-        }
         remove_if_exists(&self.outdir.join(RUN_RECORD_FILE))?;
         for name in &data {
             if !staged(name).exists() {
@@ -132,8 +135,6 @@ impl OutputDir {
                     .with_context(|| format!("moving {} to {}", from.display(), to.display()))?;
             }
         }
-        // the renames themselves are directory entries
-        sync_dir(&self.outdir)?;
         fs::remove_dir_all(&self.staging)
             .with_context(|| format!("removing {}", self.staging.display()))?;
         self.done = true;
@@ -187,26 +188,6 @@ fn dir_size(dir: &Path) -> u64 {
             Err(_) => 0,
         })
         .sum()
-}
-
-fn sync_if_exists(path: &Path) -> Result<()> {
-    match File::open(path) {
-        Ok(file) => file
-            .sync_all()
-            .with_context(|| format!("syncing {}", path.display())),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).with_context(|| format!("opening {}", path.display())),
-    }
-}
-
-fn sync_dir(dir: &Path) -> Result<()> {
-    // directories cannot be opened as files on Windows; NTFS renames are journaled
-    if cfg!(unix) {
-        File::open(dir)
-            .and_then(|d| d.sync_all())
-            .with_context(|| format!("syncing {}", dir.display()))?;
-    }
-    Ok(())
 }
 
 fn remove_if_exists(path: &Path) -> Result<()> {

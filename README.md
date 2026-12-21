@@ -66,8 +66,8 @@ Each sequence appears once; each accession is listed at most once per peptide. A
 `exceptions.log`, is written to the working directory (see [Log and errors](#log-and-errors)).
 
 The files appear only when the run has completed: a run writes into
-`<outdir>/.incomplete/` and at the end syncs the files to disk and renames them to their
-final names, `run_params.txt` last. So a present `run_params.txt` means every output file
+`<outdir>/.incomplete/` and at the end renames them to their final names (no copy),
+`run_params.txt` last. So a present `run_params.txt` means every output file
 beside it is complete and from that run. A run that fails or is killed leaves the previous
 run's files as they were. A failing run removes `.incomplete/` (logging its size), except
 when a spill file turned out corrupt (zstd checksum mismatch, a cut record, fewer records
@@ -76,6 +76,14 @@ The next run into the same directory removes it. Old outputs the new run did not
 write (e.g. plain files after a gzipped run, or `graphs.idx`) are removed when it
 completes. While a run holds `<outdir>/.lock`, a second run into the same directory fails
 at once (exit code 1); the lock ends with the process, so a killed run leaves none.
+
+The files are not synced to disk at the end (no fsync): the run ends while the kernel may
+still be writing the last of the output, as with any program that writes files. That is
+safe against errors, kills and crashes of the process. A **power loss or kernel crash**
+within about 30 s of a run finishing, before the kernel wrote the data, can leave the
+final names with short or empty files beside a `run_params.txt`; after such a crash, run
+again or run `sync` after the run when the output must be on disk at once. Syncing in the
+run would make it wait for the disk: an estimated 20–60 s on the full production output.
 
 ## Choosing the peptides
 
