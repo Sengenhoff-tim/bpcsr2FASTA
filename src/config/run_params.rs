@@ -43,7 +43,7 @@ impl RunParams {
         let share = |percent: u64| memory / 100 * percent;
         Self {
             outdir: cli.outdir.clone(),
-            zip: cli.zip.then_some(cli.zip_level),
+            zip: (!cli.no_zip).then_some(cli.zip_level),
             passes: cli.passes as usize,
             keep_graphs: !cli.no_keep_graphs,
             traversal: TraversalParams {

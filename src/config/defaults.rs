@@ -18,8 +18,8 @@ use std::time::Duration;
 /// Default of `--max_variants`, `--max_ptms` and `--max_missed_cleavages`, also used by
 /// `recover_metadata` for runs without a run record.
 pub const DEFAULT_LIMIT: u16 = 3;
-/// gzip level with `--zip`: shrinks the output 3–4×; higher levels gain little and take
-/// longer at the end of each pass.
+/// gzip level of the output files: shrinks the output 3–4×; higher levels gain little and
+/// take longer at the end of each pass.
 pub const DEFAULT_ZIP_LEVEL: u32 = 3;
 /// Peptide weight bounds in Da, also the bounds `recover_metadata` reads a `--queries` CSV
 /// with.
@@ -105,7 +105,7 @@ pub const DEEP_SPLIT_MIN_ROOT_EDGES: usize = 4096;
 pub const SHARD_PATHS_PER_WORKER: usize = 2;
 /// Formatted batches queued for the output thread, which only reorders them by id. Chosen,
 /// not measured: deep enough that senders rarely wait (≤ 3.1 s of 28.5 s drain on
-/// production with `--zip`).
+/// production with gzipped output).
 pub const OUTPUT_QUEUE_DEPTH: usize = 64;
 /// Buffers queued for each output file thread. Chosen, not measured: keeps one file's
 /// writeback stall off the other.

@@ -302,7 +302,7 @@ fn cli_defaults_come_from_config_defaults() {
     assert_eq!(cli.bucket_size, DEFAULT_BUCKET_SIZE);
     assert_eq!(cli.passes, DEFAULT_PASSES);
     assert_eq!(cli.log_level, LogLevel::Info);
-    assert!(!cli.zip);
+    assert!(!cli.no_zip, "the output is gzipped by default");
     assert!(!cli.no_keep_graphs, "graphs are kept by default");
     assert_eq!((cli.threads, cli.max_file_handles), (None, None));
     assert_eq!(cli.graphs, PathBuf::from("in.bpcsr"));
@@ -311,7 +311,7 @@ fn cli_defaults_come_from_config_defaults() {
 #[test]
 fn cli_names_every_flag() {
     let cli = parse(&[
-        "-z",
+        "--no_zip",
         "--zip_level",
         "9",
         "-v",
@@ -337,7 +337,7 @@ fn cli_names_every_flag() {
         "--no_keep_graphs",
     ])
     .unwrap();
-    assert!(cli.zip);
+    assert!(cli.no_zip);
     assert_eq!(cli.zip_level, 9);
     assert_eq!(
         (cli.max_variants, cli.max_ptms, cli.max_missed_cleavages),
@@ -388,6 +388,11 @@ fn cli_refuses_missing_out_of_range_and_old_arguments() {
         let err = parse(&[old, "3"]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::UnknownArgument, "{old}");
     }
+    // gzip is the default; the flag that asked for it is gone
+    for old in ["--zip", "-z"] {
+        let err = parse(&[old, "3"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnknownArgument, "{old}");
+    }
 }
 
 #[test]
@@ -415,7 +420,7 @@ fn run_params_follow_the_command_line() {
         }
     );
     assert_eq!((p.traversal.threads, p.passes), (3, 2));
-    assert_eq!(p.zip, None, "the level counts only with -z");
+    assert_eq!(p.zip, Some(DEFAULT_ZIP_LEVEL), "gzipped by default");
     assert!(p.exit_after_run);
     assert_eq!(p.outdir, PathBuf::from("out"));
 
@@ -427,8 +432,9 @@ fn run_params_follow_the_command_line() {
     assert_eq!(p.traversal.spill_budget as u64, share(SPILL_BUFFER_PERCENT));
     assert_eq!(p.dedup_budget, share(SHARD_DEDUP_MEMORY_PERCENT));
 
-    let zipped = RunParams::from_cli(&parse(&["-z", "--zip_level", "6"]).unwrap());
-    assert_eq!(zipped.zip, Some(6));
+    let zip = |args: &[&str]| RunParams::from_cli(&parse(args).unwrap()).zip;
+    assert_eq!(zip(&["--zip_level", "6"]), Some(6));
+    assert_eq!(zip(&["--no_zip", "--zip_level", "6"]), None);
 }
 
 #[test]

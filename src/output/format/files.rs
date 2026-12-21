@@ -25,7 +25,7 @@ use std::{
 use anyhow::{Context, Result};
 use flate2::{Compression, write::GzEncoder};
 
-/// Output file names in the output directory; `.gz` is appended with `--zip`.
+/// Output file names in the output directory; `.gz` is appended unless `--no_zip`.
 pub const PEPTIDES_FILE: &str = "peptides.fasta";
 /// Accession ids per peptide, in `peptides.fasta` order.
 pub const METADATA_FILE: &str = "metadata.bin";

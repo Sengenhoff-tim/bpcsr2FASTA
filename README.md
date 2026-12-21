@@ -103,10 +103,10 @@ it is written as an empty peptide. This is expected; the default `-l 100` keeps 
 
 | Argument | Short | Long | Default | Description |
 |----------|-------|------|---------|-------------|
-| Zip output | `-z` | `--zip` | false | Gzip the output files (concatenated gzip members) |
-| Zip level | | `--zip_level` | 3 | gzip level (0–9) with `--zip`; 3 shrinks the output 3–4× |
+| Plain output | | `--no_zip` | false | Write the output files plain instead of gzipped (concatenated gzip members): 3–4× larger, and on a slow disk the writers wait for it |
+| Zip level | | `--zip_level` | 3 | gzip level (0–9) of the output files; 3 shrinks the output 3–4× |
 
-With `-z`, `peptides.fasta`, `metadata.bin` and `accessions.csv` are gzip compressed.
+Unless `--no_zip` is given, `peptides.fasta`, `metadata.bin` and `accessions.csv` are gzip compressed.
 `peptides.fasta.gz` and `metadata.bin.gz` are compressed in parallel as one gzip member per
 output batch; `gunzip`, `zcat` and multi-member decoders (Python's `gzip`, Rust's
 `MultiGzDecoder`) read them whole.

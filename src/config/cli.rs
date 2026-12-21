@@ -58,12 +58,14 @@ pub struct Cli {
     #[arg(short = 'o', long = "outdir", value_name = "PATH")]
     pub outdir: PathBuf,
 
-    /// Gzip the output files (as concatenated gzip members, readable by any gzip tool)
-    #[arg(short = 'z', long = "zip")]
-    pub zip: bool,
+    /// Write the output files plain instead of gzipped (concatenated gzip members, readable
+    /// by any gzip tool): 3-4x larger, and on a slow disk the writers wait for it at the end
+    /// of each pass (gzip was 75 s faster on 42 GB of output).
+    #[arg(long = "no_zip")]
+    pub no_zip: bool,
 
-    /// gzip level with --zip. The default shrinks the output 3-4x; higher levels compress
-    /// more but take longer at the end of each pass.
+    /// gzip level of the output files (without --no_zip). The default shrinks the output
+    /// 3-4x; higher levels compress more but take longer at the end of each pass.
     #[arg(
         long = "zip_level",
         value_name = "0-9",

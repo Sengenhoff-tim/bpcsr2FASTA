@@ -82,7 +82,7 @@ fn a_run_writes_the_expected_peptides_and_its_log() {
     let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
     assert!(out.status.success(), "stderr: {}", stderr(&out));
 
-    let got = read_output(&dir.path().join("out"), false);
+    let got = read_output(&dir.path().join("out"), true);
     assert!(!got.is_empty(), "the case should find peptides");
     assert_eq!(got, expected(&case.graphs, &case.intervals));
 
@@ -93,9 +93,9 @@ fn a_run_writes_the_expected_peptides_and_its_log() {
     assert!(!log.contains("ERROR"), "{log}");
 }
 
-/// `-z` output decompresses to the same peptides; other thread counts, bucket sizes and
-/// several passes give them too. (Spilling needs more data than `--memory 1` holds; the
-/// library tests in `pipeline.rs` cover it.)
+/// The default gzipped output decompresses to the same peptides; plain output, other thread
+/// counts, bucket sizes and several passes give them too. (Spilling needs more data than
+/// `--memory 1` holds; the library tests in `pipeline.rs` cover it.)
 #[test]
 fn zipped_and_multi_pass_runs_give_the_same_peptides() {
     // random graphs: one sequence can have masses in several passes' intervals
@@ -105,10 +105,10 @@ fn zipped_and_multi_pass_runs_give_the_same_peptides() {
     assert!(!want.is_empty(), "the case should find peptides");
 
     let runs: [(&[&str], bool); 4] = [
-        (&["-z", "--zip_level", "1"], true),
-        (&["--threads", "1", "--bucket_size", "1"], false),
-        (&["--passes", "3", "-z"], true),
-        (&["--passes", "2"], false),
+        (&["--zip_level", "1"], true),
+        (&["--no_zip", "--threads", "1", "--bucket_size", "1"], false),
+        (&["--passes", "3"], true),
+        (&["--no_zip", "--passes", "2"], false),
     ];
     for (extra, zip) in runs {
         let out = bpcsr_to_fasta(dir.path(), &run_args(extra));
@@ -295,7 +295,7 @@ fn global_bounds_are_inclusive() {
     ] {
         let out = bpcsr_to_fasta(dir.path(), &run_args(&[bound, value]));
         assert!(out.status.success(), "{bound} {value}: {}", stderr(&out));
-        let got = read_output(&dir.path().join("out"), false);
+        let got = read_output(&dir.path().join("out"), true);
         assert_eq!(!got.is_empty(), found, "{bound} {value}: {got:?}");
     }
 }
@@ -331,7 +331,7 @@ fn query_ranges_outside_the_global_bounds_are_left_out() {
         err.contains("1 range wholly outside the global bounds 5..10 Da, left out"),
         "{err}"
     );
-    assert!(read_output(&dir.path().join("out"), false).is_empty());
+    assert!(read_output(&dir.path().join("out"), true).is_empty());
 }
 
 /// A run whose ranges match no peptide succeeds with an empty output and a warning.
@@ -352,7 +352,7 @@ fn a_run_without_matches_warns() {
     let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
     let err = stderr(&out);
     assert!(out.status.success(), "{err}");
-    assert!(read_output(&dir.path().join("out"), false).is_empty());
+    assert!(read_output(&dir.path().join("out"), true).is_empty());
     let warning = "no peptide of the input falls into the query ranges";
     assert!(err.contains(warning), "{err}");
     let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
@@ -377,7 +377,7 @@ fn several_passes_keep_the_graphs_unless_told_not_to() {
         let err = stderr(&out);
         assert!(out.status.success(), "{extra:?}: {err}");
         assert_eq!(
-            read_output(&dir.path().join("out"), false),
+            read_output(&dir.path().join("out"), true),
             want,
             "{extra:?}"
         );

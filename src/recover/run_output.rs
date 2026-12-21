@@ -1,6 +1,7 @@
 //! Reads selected peptides back from a run's output: the sequence from `peptides.fasta`,
 //! the accession ids from `metadata.bin` (peptide `pg|s:c` owns the `c + 1` ids at byte
-//! `1 + 4·s`), the names from `accessions.csv`. Plain and `--zip` output both work.
+//! `1 + 4·s`), the names from `accessions.csv`. Plain (`--no_zip`) and gzipped output both
+//! work.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
