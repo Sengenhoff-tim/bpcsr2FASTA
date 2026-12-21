@@ -5,7 +5,6 @@
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
-    path::Path,
 };
 
 use tempfile::tempdir;
@@ -17,7 +16,10 @@ use bpcsr_to_fasta::{
     graph::{MAX_PTMS, MAX_VARIANTS},
     input::{GRAPH_INDEX_FILE, open_graphs},
     model::Interval,
-    output::{ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RunRecord, output_path},
+    output::{
+        ACCESSIONS_FILE, METADATA_FILE, PEPTIDES_FILE, RUN_RECORD_FILE, RunRecord, STAGING_DIR,
+        output_path,
+    },
     recover::{EmitRules, recover},
     run,
     traversal::TraversalParams,
@@ -58,7 +60,10 @@ fn run_case_passes(
     let graphs = open_graphs(&input).unwrap();
 
     let report = run(&p, &case.intervals, graphs).unwrap();
-    assert!(!outdir.join("tmp").exists(), "tmp dir left behind");
+    assert!(
+        !outdir.join(STAGING_DIR).exists(),
+        "staging dir left behind"
+    );
     assert_eq!(report.passes, passes);
     (read_output(&outdir, zip), report)
 }
@@ -166,77 +171,88 @@ fn limits_above_the_edge_format_are_rejected() {
         let mut p = params(&outdir, false, 1, 1 << 20, 4);
         set(&mut p.traversal);
         let graphs = open_graphs(&input).unwrap();
-        let err = run(&p, &case.intervals, graphs).unwrap_err().to_string();
+        let err = format!("{:#}", run(&p, &case.intervals, graphs).unwrap_err());
         assert!(err.contains(name), "{err}");
     }
 }
 
-/// Set in the child process of `writer_failure_exits_with_the_reason`.
-const CHILD_DIR: &str = "PIPELINE_TEST_CHILD_DIR";
-const CHILD_SEED: &str = "PIPELINE_TEST_CHILD_SEED";
-
-/// A writer that can't spill (no write permission for `tmp`) must end the process with
-/// its reason on stderr instead of hanging the pass. The failure exits the process, so the
-/// run happens in a child: this test binary, started again for this test only.
-#[cfg(unix)]
+/// A run writes into `out/.incomplete/` and moves its files to their final names only at
+/// the end. A failing rerun keeps the previous complete output and leaves no staging
+/// behind; a leftover staging directory (a killed run) is removed; a plain run after a
+/// zipped one leaves no `.gz` file behind, and vice versa.
 #[test]
-fn writer_failure_exits_with_the_reason() {
-    use std::{os::unix::fs::PermissionsExt, process::Command};
+fn output_files_appear_only_when_the_run_completes() {
+    let case = random_case(4);
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("database.bpcsr");
+    fs::write(&input, write_bpcsr(&case.graphs)).unwrap();
+    let outdir = dir.path().join("out");
+    let staging = outdir.join(STAGING_DIR);
+    let run_with = |zip: bool| {
+        let p = params(&outdir, zip, 2, 1 << 20, 4);
+        run(&p, &case.intervals, open_graphs(&input).unwrap())
+    };
+    let files = |zip: bool| {
+        [PEPTIDES_FILE, METADATA_FILE, ACCESSIONS_FILE]
+            .map(|name| output_path(&outdir, name, zip))
+            .into_iter()
+            .chain([outdir.join(GRAPH_INDEX_FILE), outdir.join(RUN_RECORD_FILE)])
+            .collect::<Vec<_>>()
+    };
+    let contents = |zip: bool| {
+        files(zip)
+            .iter()
+            .map(|f| fs::read(f).unwrap())
+            .collect::<Vec<_>>()
+    };
 
-    let params_for = |outdir: &Path| params(outdir, false, 1, 0, 1);
+    run_with(true).unwrap();
+    let want = read_output(&outdir, true);
+    assert!(!want.is_empty(), "the case should find peptides");
+    let zipped = contents(true);
+    assert!(!staging.exists());
 
-    if let Ok(dir) = std::env::var(CHILD_DIR) {
-        let seed: u64 = std::env::var(CHILD_SEED).unwrap().parse().unwrap();
-        let dir = Path::new(&dir);
-        let case = random_case(seed);
-        let graphs = open_graphs(&dir.join("database.bpcsr")).unwrap();
-        let result = run(&params_for(&dir.join("out")), &case.intervals, graphs);
-        panic!(
-            "run returned instead of exiting: {:?}",
-            result.map(|r| r.output)
+    // fails after the staging exists: limits above the edge format
+    let mut failing = params(&outdir, false, 2, 1 << 20, 4);
+    failing.traversal.limits.variants = MAX_VARIANTS + 1;
+    assert!(run(&failing, &case.intervals, open_graphs(&input).unwrap()).is_err());
+    assert_eq!(
+        contents(true),
+        zipped,
+        "a failed rerun keeps the previous output"
+    );
+    // the data files in the failed run's format (the last two are shared)
+    assert!(files(false).iter().take(3).all(|f| !f.exists()));
+    assert!(!staging.exists(), "an error removes the staging directory");
+
+    // as a killed run leaves it
+    fs::create_dir_all(staging.join("tmp")).unwrap();
+    fs::write(staging.join(PEPTIDES_FILE), b">pg|0:0\nTRUNCATED").unwrap();
+    run_with(false).unwrap();
+    assert_eq!(read_output(&outdir, false), want);
+    assert!(
+        !staging.exists(),
+        "the leftover staging directory is removed"
+    );
+    for (plain, gz) in files(false).iter().zip(files(true)).take(3) {
+        assert!(
+            plain.exists() && !gz.exists(),
+            "{} left beside {}",
+            gz.display(),
+            plain.display()
         );
     }
 
-    // a case that spills with the tiny tables of the child
-    let seed = (100..115)
-        .find(|&seed| run_case(&random_case(seed), false, 1, 0, 1).1.spilled)
-        .expect("no case spills");
-    let case = random_case(seed);
-
-    let dir = tempdir().unwrap();
-    fs::write(dir.path().join("database.bpcsr"), write_bpcsr(&case.graphs)).unwrap();
-    // output files exist and stay writable, but `out/tmp` can't be created
-    let outdir = dir.path().join("out");
-    fs::create_dir(&outdir).unwrap();
-    for name in [PEPTIDES_FILE, METADATA_FILE, ACCESSIONS_FILE] {
-        fs::write(output_path(&outdir, name, false), b"").unwrap();
+    run_with(true).unwrap();
+    assert_eq!(read_output(&outdir, true), want);
+    for (plain, gz) in files(false).iter().zip(files(true)).take(3) {
+        assert!(
+            gz.exists() && !plain.exists(),
+            "{} left beside {}",
+            plain.display(),
+            gz.display()
+        );
     }
-    let set_mode = |mode| fs::set_permissions(&outdir, fs::Permissions::from_mode(mode)).unwrap();
-    set_mode(0o555);
-    if fs::create_dir(outdir.join("probe")).is_ok() {
-        set_mode(0o755);
-        eprintln!("skipped: permissions are not enforced (running as root?)");
-        return;
-    }
-
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "writer_failure_exits_with_the_reason",
-            "--exact",
-            "--nocapture",
-        ])
-        .env(CHILD_DIR, dir.path())
-        .env(CHILD_SEED, seed.to_string())
-        .output()
-        .unwrap();
-    set_mode(0o755);
-
-    let stderr = String::from_utf8_lossy(&child.stderr);
-    assert_eq!(child.status.code(), Some(1), "stderr: {stderr}");
-    assert!(
-        stderr.contains("error: writer") && stderr.contains("Permission denied"),
-        "stderr: {stderr}"
-    );
 }
 
 /// Every output peptide is recovered from `graphs.idx` and the input: the paths the run

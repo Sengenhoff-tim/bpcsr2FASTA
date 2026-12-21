@@ -12,6 +12,7 @@ use tempfile::{TempDir, tempdir};
 mod common;
 
 use bpcsr_to_fasta::model::{Interval, WEIGHT_FACTOR};
+use bpcsr_to_fasta::output::{LOCK_FILE, STAGING_DIR};
 use bpcsr_to_fasta::support::LOG_FILE;
 use common::fixture::chain_graph;
 use common::run::{Case, expected, random_case, read_output, write_input, write_queries};
@@ -114,13 +115,48 @@ fn zipped_and_multi_pass_runs_give_the_same_peptides() {
         assert!(out.status.success(), "{extra:?}: {}", stderr(&out));
         assert_eq!(read_output(&dir.path().join("out"), zip), want, "{extra:?}");
         assert!(
-            !dir.path().join("out/tmp").exists(),
-            "{extra:?}: tmp dir left behind"
+            !dir.path().join("out").join(STAGING_DIR).exists(),
+            "{extra:?}: staging dir left behind"
         );
     }
     let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
     // the log is the last run's
     assert!(log.contains("PASS 2/") && log.contains("DONE:"), "{log}");
+}
+
+/// A second run into an output directory in use fails at once and touches nothing there.
+#[test]
+fn a_run_into_a_locked_output_directory_exits_with_1() {
+    let dir = setup(&random_case(8));
+    let outdir = dir.path().join("out");
+    // the running run's lock and staging
+    fs::create_dir(&outdir).unwrap();
+    let lock = fs::File::create(outdir.join(LOCK_FILE)).unwrap();
+    lock.lock().unwrap();
+    fs::create_dir(outdir.join(STAGING_DIR)).unwrap();
+    fs::write(outdir.join(STAGING_DIR).join("spill"), b"in use").unwrap();
+
+    let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("another run is using the output directory"),
+        "{}",
+        stderr(&out)
+    );
+    let mut left: Vec<_> = fs::read_dir(&outdir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, [STAGING_DIR, LOCK_FILE]);
+    assert_eq!(
+        fs::read(outdir.join(STAGING_DIR).join("spill")).unwrap(),
+        b"in use"
+    );
+
+    drop(lock);
+    let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
+    assert!(out.status.success(), "{}", stderr(&out));
 }
 
 /// Errors of the run exit with 1 and `error: <what>` on stderr.

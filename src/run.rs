@@ -8,9 +8,9 @@ use crate::{
     config::{RunParams, RunReport},
     dedup::ShardFile,
     input::{BpcsrFile, GRAPH_INDEX_FILE, is_gzip},
-    merge::{dedup_spilled, spill_need},
+    merge::{dedup_spilled, is_corrupt_spill, spill_need},
     model::Interval,
-    output::{ACCESSIONS_FILE, OutputSink, RunRecord, write_accessions},
+    output::{ACCESSIONS_FILE, OutputDir, OutputSink, RunRecord, write_accessions},
     support::count,
     traversal::{PassFilter, PassReport, Traversal, TraversalParams},
 };
@@ -18,17 +18,41 @@ use crate::{
 /// Traverses `graphs` against all `intervals` (sorted and merged) and writes the
 /// deduplicated output, in `params.passes` passes over all graphs. Each pass keeps the
 /// sequences of its share of the sequence hashes, so a sequence belongs to one pass only
-/// and per-pass dedup is global dedup.
+/// and per-pass dedup is global dedup. The files are written into the staging directory of
+/// the locked output directory and get their final names only once all are complete (see
+/// [`OutputDir`]).
 pub fn run(
     params: &RunParams,
     intervals: &[Interval],
     graphs: Arc<BpcsrFile>,
 ) -> Result<RunReport> {
-    let tmp = params.outdir.join("tmp");
-    remove_dir_if_exists(&tmp)?;
+    let outdir = OutputDir::open(&params.outdir)?;
+    match run_staged(params, intervals, graphs, outdir.staging()) {
+        Ok(report) => {
+            outdir.commit()?;
+            Ok(report)
+        }
+        Err(e) => {
+            // the corrupt file and its neighbours are the evidence; else free the space
+            if is_corrupt_spill(&e) {
+                outdir.keep();
+            }
+            Err(e)
+        }
+    }
+}
+
+/// The run itself, with every file written into `staging`.
+fn run_staged(
+    params: &RunParams,
+    intervals: &[Interval],
+    graphs: Arc<BpcsrFile>,
+    staging: &Path,
+) -> Result<RunReport> {
+    let tmp = staging.join("tmp");
 
     let passes = PassPlan::new(params.passes, intervals);
-    let sink = OutputSink::spawn(&params.outdir, params.zip)?;
+    let sink = OutputSink::spawn(staging, params.zip)?;
     let traversal_params = keep_graphs_within_budget(params, passes.len(), &graphs)?;
     let mut traversal = Traversal::new(&traversal_params, graphs.clone(), &tmp, sink.sender())?;
 
@@ -38,7 +62,7 @@ pub fn run(
         direct,
     } = run_passes(&mut traversal, intervals, passes, &graphs)?;
     let merge_budget = end_traversal(params, traversal, &spilled)?;
-    write_run_files(params, intervals, &graphs)?;
+    write_run_files(staging, params, intervals, &graphs)?;
 
     let any_spilled = !spilled.is_empty();
     if any_spilled {
@@ -51,7 +75,8 @@ pub fn run(
             params.traversal.threads,
             merge_budget,
             sink.sender(),
-        )?;
+        )
+        .context("merging the spill files")?;
     }
     let output = sink.finish()?;
     remove_dir_if_exists(&tmp)?;
@@ -205,24 +230,30 @@ fn end_traversal(params: &RunParams, traversal: Traversal, spilled: &[ShardFile]
     Ok(end.dedup_budget)
 }
 
-/// Writes `accessions.csv`, the run record and `graphs.idx`. Call after the traversal: a
-/// streamed `.bpcsr` learns its accession names and graph offsets while it is read.
-fn write_run_files(params: &RunParams, intervals: &[Interval], graphs: &BpcsrFile) -> Result<()> {
+/// Writes `accessions.csv`, the run record and `graphs.idx` into `dir`. Call after the
+/// traversal: a streamed `.bpcsr` learns its accession names and graph offsets while it is
+/// read.
+fn write_run_files(
+    dir: &Path,
+    params: &RunParams,
+    intervals: &[Interval],
+    graphs: &BpcsrFile,
+) -> Result<()> {
     let accessions = graphs.accessions().known();
     info!(
         "OUTPUT: {} to {ACCESSIONS_FILE}",
         count(accessions.len(), "accession")
     );
-    write_accessions(&params.outdir, &accessions, params.zip)?;
+    write_accessions(dir, &accessions, params.zip)?;
     // lets `recover_metadata` tell which paths this run emitted
     RunRecord {
         limits: params.traversal.limits,
         intervals: intervals.to_vec(),
     }
-    .write(&params.outdir)?;
+    .write(dir)?;
     // lets `recover_metadata` read single graphs again later
     match graphs.graph_index()? {
-        Some(index) => index.write(&params.outdir.join(GRAPH_INDEX_FILE))?,
+        Some(index) => index.write(&dir.join(GRAPH_INDEX_FILE))?,
         None => warn!(
             "no {GRAPH_INDEX_FILE} written: the input was not read to the end, so \
              recover_metadata can't be used on this output"

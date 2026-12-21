@@ -16,6 +16,7 @@ use bpcsr_to_fasta::{
     graph::{MAX_PTMS, MAX_VARIANTS, PathLimits},
     input::{GRAPH_INDEX_FILE, open_graphs},
     model::{Interval, merge_intervals},
+    output::STAGING_DIR,
     run,
 };
 use common::{
@@ -35,7 +36,10 @@ fn run_case(case: &Case, set: impl FnOnce(&mut RunParams)) -> (Peptides, RunRepo
     let mut p = params(&outdir, false, 2, 64 << 20, 8);
     set(&mut p);
     let report = run(&p, &case.intervals, open_graphs(&input).unwrap()).unwrap();
-    assert!(!outdir.join("tmp").exists(), "tmp dir left behind");
+    assert!(
+        !outdir.join(STAGING_DIR).exists(),
+        "staging dir left behind"
+    );
     (read_output(&outdir, p.zip.is_some()), report)
 }
 

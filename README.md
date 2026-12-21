@@ -65,6 +65,18 @@ A file without ranges, or with none within the global bounds, is an error as wel
 Each sequence appears once; each accession is listed at most once per peptide. A log,
 `exceptions.log`, is written to the working directory (see [Log and errors](#log-and-errors)).
 
+The files appear only when the run has completed: a run writes into
+`<outdir>/.incomplete/` and at the end syncs the files to disk and renames them to their
+final names, `run_params.txt` last. So a present `run_params.txt` means every output file
+beside it is complete and from that run. A run that fails or is killed leaves the previous
+run's files as they were. A failing run removes `.incomplete/` (logging its size), except
+when a spill file turned out corrupt (zstd checksum mismatch, a cut record, fewer records
+than written): then it is kept for inspection, with a warning. A killed run leaves it too.
+The next run into the same directory removes it. Old outputs the new run did not
+write (e.g. plain files after a gzipped run, or `graphs.idx`) are removed when it
+completes. While a run holds `<outdir>/.lock`, a second run into the same directory fails
+at once (exit code 1); the lock ends with the process, so a killed run leaves none.
+
 ## Choosing the peptides
 
 | Argument | Short | Long | Default | Description |
@@ -153,7 +165,7 @@ reference and a variant); each is one row.
 ## Large runs: memory and performance
 
 The defaults suit most runs; only `--memory` must be given. 80% of it holds the in-memory
-dedup tables. When they are full, entries are spilled to `<outdir>/tmp` and deduplicated
+dedup tables. When they are full, entries are spilled to `<outdir>/.incomplete/tmp` and deduplicated
 from there at the end, so a run with too little memory still finishes, only slower.
 
 | Argument | Short | Default | Description |
@@ -184,12 +196,12 @@ fixed shares and sizes behind them, with the reason for each value, are in
    intervals dominate) and parsing is not the limit.
 3. **Traversal**: per pass, all graphs are traversed against the query intervals. Results
    are deduplicated in memory by sequence; when memory runs out, entries are spilled to
-   `<outdir>/tmp`. Complete results are written to the output right away.
+   `<outdir>/.incomplete/tmp`. Complete results are written to the output right away.
 4. **Spilled entries** of all passes are deduplicated from their files at the end and appended.
    Each file is read whole and grouped by sorting; a file too large for a merge thread's
    share of the memory is first split into smaller files by sequence hash.
 
-`<outdir>/tmp` is cleared at the start of a run and removed at the end.
+The spill is removed at the end of the run, or by the next run if the process was killed.
 
 ## Log and errors
 
@@ -228,7 +240,7 @@ end-to-end tests are in `tests/`.
 | `traversal/` | `pass.rs` | one pass: `sizing.rs`, `job.rs`, `batch.rs`; `reader.rs`, `worker.rs` (routing, pass split), `writer.rs` threads |
 | `dedup/` | `partition.rs` | one writer's partition: `table/` dedup table, `spill/` shard files |
 | `merge/` | `shards.rs` | dedup of the spilled shards at the end: shard worker threads, `group.rs` |
-| `output/` | `sink.rs` | output files: `format/` names, formats and gzip, batches, run record; `file_stream.rs` file writer threads |
+| `output/` | `sink.rs` | output files: `format/` names, formats and gzip, batches, run record; `file_stream.rs` file writer threads; `staging.rs` the locked output directory and the rename at the end |
 | `recover/` | `recovery.rs` | `recover_metadata`: paths that spell a peptide |
 
 ## License

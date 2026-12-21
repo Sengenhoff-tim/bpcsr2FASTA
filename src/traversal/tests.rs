@@ -370,3 +370,80 @@ fn kept_graphs_spare_later_passes_the_input() {
         sink.finish().unwrap();
     }
 }
+
+/// Set in the child process of `a_writer_that_cannot_spill_exits_with_the_reason`.
+const CHILD_DIR: &str = "TRAVERSAL_TEST_CHILD_DIR";
+
+/// A writer that can't spill (no write permission for the spill directory's parent) must
+/// end the process with its reason on stderr instead of hanging the pass. The failure exits
+/// the process, so the pass runs in a child: this test binary, started again for this test
+/// only. (Through `run()` the spill sits in the fresh staging directory, which a test can't
+/// make unwritable, hence the traversal directly.)
+#[cfg(unix)]
+#[test]
+fn a_writer_that_cannot_spill_exits_with_the_reason() {
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+
+    use crate::{
+        input::open_graphs,
+        model::Interval,
+        output::OutputSink,
+        test_common::fixture::{random_graph, write_bpcsr},
+        traversal::Traversal,
+    };
+    use rand::{SeedableRng, rngs::StdRng};
+
+    if let Ok(dir) = std::env::var(CHILD_DIR) {
+        let dir = Path::new(&dir);
+        let sink = OutputSink::spawn(&dir.join("out"), None).unwrap();
+        // tables too small for anything: every peptide is evicted to the spill
+        let params = TraversalParams {
+            table_budget: 0,
+            bucket_size: 1,
+            ..params(1, Some(8), 0)
+        };
+        let graphs = open_graphs(&dir.join("database.bpcsr")).unwrap();
+        let tmp = dir.join("locked/tmp");
+        let mut traversal = Traversal::new(&params, graphs, &tmp, sink.sender()).unwrap();
+        let intervals = [Interval {
+            lower: 0,
+            upper: 1000,
+        }];
+        let result = traversal
+            .run_pass(&intervals, None)
+            .map(|r| r.spilled.len());
+        panic!("the pass returned instead of exiting: {result:?}");
+    }
+
+    let mut rng = StdRng::seed_from_u64(5);
+    let graphs: Vec<_> = (0..6).map(|_| random_graph(&mut rng, 20, 3)).collect();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("database.bpcsr"), write_bpcsr(&graphs)).unwrap();
+    let locked = dir.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    let set_mode = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
+    set_mode(0o555);
+    if fs::create_dir(locked.join("probe")).is_ok() {
+        set_mode(0o755);
+        eprintln!("skipped: permissions are not enforced (running as root?)");
+        return;
+    }
+
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "traversal::tests::a_writer_that_cannot_spill_exits_with_the_reason",
+            "--exact",
+            "--nocapture",
+        ])
+        .env(CHILD_DIR, dir.path())
+        .output()
+        .unwrap();
+    set_mode(0o755);
+
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert_eq!(child.status.code(), Some(1), "stderr: {stderr}");
+    assert!(
+        stderr.contains("error: writer") && stderr.contains("Permission denied"),
+        "stderr: {stderr}"
+    );
+}

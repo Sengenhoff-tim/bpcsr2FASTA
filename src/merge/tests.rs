@@ -13,9 +13,10 @@ use xxhash_rust::xxh64::xxh64;
 use super::{
     dedup_spilled,
     group::{GroupBuffers, group_shard, group_shard_by, merge_need},
+    is_corrupt_spill,
     shards::split_oversized,
     spill_need,
-    split::part_of,
+    split::{part_of, split_file},
 };
 use crate::{
     config::defaults::{MERGE_INDEX_BYTES, OUTPUT_BATCH_BYTES, SEED, SPILL_BUFFER_BYTES},
@@ -177,43 +178,74 @@ fn group_shard_emits_bounded_batches() {
     }
 }
 
+/// Spill data that is not what its writer wrote is refused by both readers (grouping and
+/// splitting) with the file and the reason, and marked as corrupt, so the run keeps its
+/// staging directory: a flipped byte (zstd checksum), a cut record, missing data.
 #[test]
-fn a_truncated_shard_names_its_file() {
-    let tmp = tempdir().unwrap();
-    let path = tmp.path().join("shard_0.zst");
-    // a record header cut after 5 of its 8 bytes
-    fs::write(&path, zstd::encode_all(&[3u8, 0, 0, 0, 1][..], 1).unwrap()).unwrap();
-    let err = format!(
-        "{:#}",
-        group_shard(
-            &ShardFile {
-                path: path.clone(),
-                compressed: 0,
-                raw: 5,
-                records: 1,
+fn corrupt_spill_files_are_named_and_marked() {
+    type Spoil = fn(&mut Vec<u8>, &mut ShardFile);
+    let flip: Spoil = |bytes, _| {
+        let at = bytes.len() / 2;
+        bytes[at] ^= 0x40;
+    };
+    let cases: [(&str, Spoil, &str); 6] = [
+        ("flipped byte", flip, "checksum"),
+        // a valid frame whose record ends inside its header; the counts agree with it
+        (
+            "cut record",
+            |bytes, file| {
+                *bytes = zstd::encode_all(&[3u8, 0, 0, 0, 1][..], 1).unwrap();
+                (file.raw, file.records) = (5, 1);
             },
-            &mut GroupBuffers::default(),
-            |_| Ok(())
-        )
-        .unwrap_err()
-    );
-    assert!(
-        err.contains("shard_0.zst") && err.contains("truncated"),
-        "{err}"
-    );
-}
+            "(truncated)",
+        ),
+        (
+            "missing bytes",
+            |_, file| file.raw += 15,
+            "its writer wrote",
+        ),
+        (
+            "missing records",
+            |_, file| file.records += 1,
+            "its writer wrote",
+        ),
+        // the reader that splits a file record by record
+        ("flipped byte (split)", flip, "checksum"),
+        (
+            "missing records (split)",
+            |_, file| file.records += 1,
+            "its writer wrote",
+        ),
+    ];
+    for (name, spoil, reason) in cases {
+        let tmp = tempdir().unwrap();
+        let entries: Vec<_> = (0..2000).map(|i| (0, entry("PEPTIDEK", &[i]))).collect();
+        let mut file = spill(tmp.path(), 0, 1, &entries).remove(0);
+        let mut bytes = fs::read(&file.path).unwrap();
+        spoil(&mut bytes, &mut file);
+        fs::write(&file.path, &bytes).unwrap();
 
-#[test]
-fn a_shard_shorter_than_its_counts_is_refused() {
-    let tmp = tempdir().unwrap();
-    let mut file = spill(tmp.path(), 0, 1, &[(0, entry("ACDK", &[1]))]).remove(0);
-    // as if a whole frame were missing
-    file.raw += 15;
-    let err = format!(
-        "{:#}",
-        group_shard(&file, &mut GroupBuffers::default(), |_| Ok(())).unwrap_err()
-    );
-    assert!(err.contains("its counts say"), "{err}");
+        let err = if name.ends_with("(split)") {
+            split_file(&file, 2, 0).unwrap_err()
+        } else {
+            group_shard(&file, &mut GroupBuffers::default(), |_| Ok(())).unwrap_err()
+        }
+        .context("merging the spill files");
+        let msg = format!("{err:#}");
+        let head = format!("spill file {} is corrupt: ", file.path.display());
+        assert!(msg.contains(&head) && msg.contains(reason), "{name}: {msg}");
+        assert!(is_corrupt_spill(&err), "{name}: not marked: {msg}");
+    }
+
+    // an error that is not about the data is not marked
+    let missing = ShardFile {
+        path: PathBuf::from("/nonexistent/shard_0.zst"),
+        compressed: 0,
+        raw: 0,
+        records: 0,
+    };
+    let err = group_shard(&missing, &mut GroupBuffers::default(), |_| Ok(())).unwrap_err();
+    assert!(!is_corrupt_spill(&err), "{err:#}");
 }
 
 #[test]

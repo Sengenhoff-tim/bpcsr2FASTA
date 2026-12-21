@@ -4,9 +4,10 @@
 
 use std::{fs, io::BufReader, path::Path};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow};
 use xxhash_rust::xxh64::xxh64;
 
+use super::CorruptSpill;
 use crate::{
     config::defaults::SEED,
     dedup::{ShardFile, ShardSet, read_record},
@@ -38,19 +39,22 @@ pub fn split_file(file: &ShardFile, parts: usize, depth: u32) -> Result<Vec<Shar
     let mut decoder = zstd::stream::read::Decoder::with_buffer(BufReader::new(reader))?;
     let mut scratch = Vec::new();
     let mut records = 0u64;
-    while let Some(record) = read_record(&mut decoder, &mut scratch)
-        .with_context(|| format!("reading {}", path.display()))?
-    {
+    loop {
+        let corrupt = || CorruptSpill(path.clone());
+        let Some(record) = read_record(&mut decoder, &mut scratch).with_context(corrupt)? else {
+            break;
+        };
         let part = part_of(xxh64(record.seq, SEED), depth, parts);
         set.write(part, record.seq, record.accs)?;
         records += 1;
     }
-    ensure!(
-        records == file.records,
-        "{} holds {records} records, its counts say {}",
-        path.display(),
-        file.records
-    );
+    if records != file.records {
+        return Err(anyhow!(
+            "it holds {records} records, its writer wrote {}",
+            file.records
+        ))
+        .with_context(|| CorruptSpill(path.clone()));
+    }
     let written = set.finish()?;
     fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
     Ok(written)

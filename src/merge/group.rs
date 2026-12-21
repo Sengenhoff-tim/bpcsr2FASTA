@@ -12,6 +12,7 @@ use std::{fs, mem};
 use anyhow::{Context, Result, ensure};
 use xxhash_rust::xxh64::xxh64;
 
+use super::CorruptSpill;
 use crate::{
     config::defaults::{MERGE_INDEX_BYTES, OUTPUT_BATCH_BYTES, SEED},
     dedup::{ShardBuffer, ShardFile},
@@ -60,22 +61,28 @@ pub(super) fn group_shard_by(
     } = buffers;
     let reader = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut decoder = zstd::stream::read::Decoder::new(reader)?;
-    let read = data
-        .read_from(&mut decoder, file.raw as usize)
-        .with_context(|| format!("reading {}", path.display()))?;
-    ensure!(
-        read as u64 == file.raw,
-        "{} holds {read} bytes, its counts say {}",
-        path.display(),
-        file.raw
-    );
-
     index.clear();
     index.reserve_exact(file.records as usize);
-    for record in data.iter_offsets() {
-        let (offset, record) = record.with_context(|| format!("parsing {}", path.display()))?;
-        index.push((hash(record.seq), offset as u64));
-    }
+    let mut read_index = || -> Result<()> {
+        let read = data.read_from(&mut decoder, file.raw as usize)?;
+        ensure!(
+            read as u64 == file.raw,
+            "it holds {read} bytes, its writer wrote {}",
+            file.raw
+        );
+        for record in data.iter_offsets() {
+            let (offset, record) = record?;
+            index.push((hash(record.seq), offset as u64));
+        }
+        ensure!(
+            index.len() as u64 == file.records,
+            "it holds {} records, its writer wrote {}",
+            index.len(),
+            file.records
+        );
+        Ok(())
+    };
+    read_index().with_context(|| CorruptSpill(path.clone()))?;
     let seq = |offset: u64| data.record_at(offset as usize).seq;
     index.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| seq(a.1).cmp(seq(b.1))));
 

@@ -7,8 +7,8 @@ use flate2::{bufread::GzDecoder, read::MultiGzDecoder};
 use tempfile::tempdir;
 
 use super::{
-    ACCESSIONS_FILE, FileStream, FormattedBatch, METADATA_FILE, OutputBatch, OutputSink,
-    PEPTIDES_FILE, RunRecord, output_path, push_decimal, push_fasta, write_accessions,
+    ACCESSIONS_FILE, FileStream, FormattedBatch, METADATA_FILE, OutputBatch, OutputDir, OutputSink,
+    PEPTIDES_FILE, RunRecord, STAGING_DIR, output_path, push_decimal, push_fasta, write_accessions,
 };
 use crate::{
     graph::PathLimits,
@@ -364,4 +364,48 @@ fn file_stream_writes_in_queue_order() {
     }
     stream.finish().unwrap();
     assert_eq!(fs::read(&path).unwrap(), expected);
+}
+
+/// The lock holds while the first `OutputDir` lives: a second open fails without touching
+/// the first one's staging directory, and succeeds once the first is gone.
+#[test]
+fn an_open_output_directory_locks_out_a_second_run() {
+    let dir = tempdir().unwrap();
+    let outdir = dir.path().join("out");
+    let first = OutputDir::open(&outdir).unwrap();
+    let staged = first.staging().join("spill");
+    fs::write(&staged, b"in use").unwrap();
+
+    let err = OutputDir::open(&outdir).err().expect("the lock is held");
+    assert!(err.to_string().contains("another run is using"), "{err:#}");
+    assert_eq!(fs::read(&staged).unwrap(), b"in use");
+
+    drop(first);
+    assert!(
+        !outdir.join(STAGING_DIR).exists(),
+        "dropped without commit: removed"
+    );
+    let second = OutputDir::open(&outdir).unwrap();
+    second.commit().unwrap();
+    assert!(!outdir.join(STAGING_DIR).exists());
+}
+
+/// A kept staging directory stays (for inspection) until the next run into the directory.
+#[test]
+fn a_kept_staging_directory_stays_until_the_next_run() {
+    let dir = tempdir().unwrap();
+    let outdir = dir.path().join("out");
+    let failed = OutputDir::open(&outdir).unwrap();
+    fs::write(failed.staging().join("evidence"), b"corrupt").unwrap();
+    failed.keep();
+    assert_eq!(
+        fs::read(outdir.join(STAGING_DIR).join("evidence")).unwrap(),
+        b"corrupt"
+    );
+
+    let next = OutputDir::open(&outdir).unwrap();
+    assert!(
+        !next.staging().join("evidence").exists(),
+        "the next run starts afresh"
+    );
 }

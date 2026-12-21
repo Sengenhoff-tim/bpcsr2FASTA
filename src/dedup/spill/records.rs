@@ -45,7 +45,7 @@ pub fn read_record<'a, R: Read>(
     while filled < HEADER_LEN {
         match reader.read(&mut header[filled..]) {
             Ok(0) if filled == 0 => return Ok(None),
-            Ok(0) => anyhow::bail!("truncated shard record header"),
+            Ok(0) => anyhow::bail!("it ends inside a record header (truncated)"),
             Ok(n) => filled += n,
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e) => return Err(e.into()),
@@ -55,7 +55,7 @@ pub fn read_record<'a, R: Read>(
     let n_acc = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
     scratch.resize(seq_len + n_acc * ACC_BYTES, 0);
     reader.read_exact(scratch).map_err(|e| match e.kind() {
-        ErrorKind::UnexpectedEof => anyhow::anyhow!("truncated shard record"),
+        ErrorKind::UnexpectedEof => anyhow::anyhow!("it ends inside a record (truncated)"),
         _ => e.into(),
     })?;
     let (seq, accs) = scratch.split_at(seq_len);
@@ -130,14 +130,16 @@ impl ShardBuffer {
             let rest = &data[offset..];
             if rest.len() < HEADER_LEN {
                 offset = data.len();
-                return Some(Err(anyhow::anyhow!("truncated shard record header")));
+                return Some(Err(anyhow::anyhow!(
+                    "it ends inside a record header (truncated)"
+                )));
             }
             let seq_len = u32::from_le_bytes(rest[0..4].try_into().unwrap()) as usize;
             let n_acc = u32::from_le_bytes(rest[4..8].try_into().unwrap()) as usize;
             let total = HEADER_LEN + seq_len + n_acc * ACC_BYTES;
             if rest.len() < total {
                 offset = data.len();
-                return Some(Err(anyhow::anyhow!("truncated shard record")));
+                return Some(Err(anyhow::anyhow!("it ends inside a record (truncated)")));
             }
             let at = offset;
             offset += total;
