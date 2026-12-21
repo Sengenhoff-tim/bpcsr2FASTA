@@ -12,7 +12,7 @@ use tempfile::{TempDir, tempdir};
 mod common;
 
 use bpcsr_to_fasta::model::{Interval, WEIGHT_FACTOR};
-use bpcsr_to_fasta::{output::PEPTIDES_FILE, support::LOG_FILE};
+use bpcsr_to_fasta::support::LOG_FILE;
 use common::fixture::chain_graph;
 use common::run::{Case, expected, random_case, read_output, write_input, write_queries};
 
@@ -128,20 +128,52 @@ fn zipped_and_multi_pass_runs_give_the_same_peptides() {
 fn run_errors_exit_with_1_and_the_reason() {
     let case = random_case(7);
     let dir = setup(&case);
-    fs::write(dir.path().join("inverted.csv"), "lower,upper\n7,6\n").unwrap();
-    fs::write(dir.path().join("broken.csv"), "lower,upper\nsix,7\n").unwrap();
+    let files = [
+        ("inverted.csv", "lower,upper\n7,6\n"),
+        ("broken.csv", "lower,upper\nsix,7\n"),
+        ("empty.csv", ""),
+        ("header.csv", "lower,upper\n"),
+        ("wrong_header.csv", "from,to\n1,7\n"),
+        ("nan.csv", "lower,upper\n1,7\nNaN,7\n"),
+        ("negative.csv", "lower,upper\n-1,7\n"),
+        ("below.csv", "lower,upper\n1,2\n"),
+        ("empty.bpcsr", ""),
+    ];
+    for (name, content) in files {
+        fs::write(dir.path().join(name), content).unwrap();
+    }
+    // a gzip member around no bytes: empty once decompressed
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    fs::write(dir.path().join("empty.bpcsr.gz"), gz.finish().unwrap()).unwrap();
 
-    let cases: [(&[&str], &str); 5] = [
+    let cases: &[(&[&str], &str)] = &[
         (&["-q", "missing.csv"], "missing.csv"),
         (&["-q", "inverted.csv"], "lower bound above upper bound"),
-        (&["-q", "broken.csv"], "broken.csv"),
+        (&["-q", "broken.csv"], "line 2: \"six\" is not a mass in Da"),
+        (&["-q", "empty.csv"], "empty.csv: the file is empty"),
+        (&["-q", "header.csv"], "the file holds only its header"),
+        (&["-q", "wrong_header.csv"], "found `from,to`"),
+        (&["-q", "nan.csv"], "line 3: \"NaN\" is not a mass in Da"),
+        (&["-q", "negative.csv"], "line 2: -1 Da is negative"),
+        (
+            &["-q", "below.csv", "--lower_bound", "5"],
+            "no query range of below.csv is within the global bounds 5..10 Da",
+        ),
         (&["-g", "missing.bpcsr"], "missing.bpcsr"),
+        (
+            &["-g", "empty.bpcsr"],
+            "the input empty.bpcsr is empty: no graphs",
+        ),
+        (
+            &["-g", "empty.bpcsr.gz"],
+            "the input empty.bpcsr.gz is empty: no graphs",
+        ),
         (
             &["--lower_bound", "20"],
             "--lower_bound 20 is above --upper_bound 10",
         ),
     ];
-    for (extra, reason) in cases {
+    for &(extra, reason) in cases {
         let _ = fs::remove_file(dir.path().join(LOG_FILE));
         let out = bpcsr_to_fasta(dir.path(), &run_args(extra));
         let err = stderr(&out);
@@ -156,15 +188,16 @@ fn run_errors_exit_with_1_and_the_reason() {
             log.contains("ERROR") && log.contains(reason),
             "{extra:?}: {log}"
         );
+        // checked before the run starts: no output directory, no tables allocated
+        assert!(!dir.path().join("out").exists(), "{extra:?}");
     }
-    assert!(!dir.path().join("out").join(PEPTIDES_FILE).exists());
 }
 
 /// clap refuses bad command lines with 2 before anything runs (no log file).
 #[test]
 fn bad_command_lines_exit_with_2() {
     let dir = tempdir().unwrap();
-    let cases: [(&[&str], &str); 7] = [
+    let cases: [(&[&str], &str); 9] = [
         (&[], "--graphs"),
         (&["--max_vars", "3"], "--max_vars"),
         (&["--avail_memory", "1"], "--avail_memory"),
@@ -172,6 +205,8 @@ fn bad_command_lines_exit_with_2() {
         (&["--zip_level", "10"], "10"),
         (&["--passes", "0"], "0"),
         (&["--log_level", "trace"], "trace"),
+        (&["--memory", "0"], "--memory"),
+        (&["--upper_bound", "9223372037"], "--upper_bound"),
     ];
     for (extra, named) in cases {
         let args = if extra.is_empty() {
@@ -231,6 +266,8 @@ fn global_bounds_are_inclusive() {
 
 /// A query range wholly outside the global bounds is left out with a warning, not
 /// shrunk onto the bound: with `-l 5`, a range of 1..4 Da must not find the 5 Da peptide.
+/// A second range inside the bounds (matching nothing) keeps the run valid; with none
+/// left it fails (see `run_errors_exit_with_1_and_the_reason`).
 #[test]
 fn query_ranges_outside_the_global_bounds_are_left_out() {
     let case = Case {
@@ -239,10 +276,16 @@ fn query_ranges_outside_the_global_bounds_are_left_out() {
             &[("PEP", 2 * WEIGHT_FACTOR), ("TIDE", 3 * WEIGHT_FACTOR)],
             &[],
         )],
-        intervals: vec![Interval {
-            lower: WEIGHT_FACTOR,
-            upper: 4 * WEIGHT_FACTOR,
-        }],
+        intervals: vec![
+            Interval {
+                lower: WEIGHT_FACTOR,
+                upper: 4 * WEIGHT_FACTOR,
+            },
+            Interval {
+                lower: 6 * WEIGHT_FACTOR,
+                upper: 7 * WEIGHT_FACTOR,
+            },
+        ],
     };
     let dir = setup(&case);
     let out = bpcsr_to_fasta(dir.path(), &run_args(&["--lower_bound", "5"]));
@@ -252,11 +295,32 @@ fn query_ranges_outside_the_global_bounds_are_left_out() {
         err.contains("1 range wholly outside the global bounds 5..10 Da, left out"),
         "{err}"
     );
-    assert!(
-        err.contains("no query range within the global bounds"),
-        "{err}"
-    );
     assert!(read_output(&dir.path().join("out"), false).is_empty());
+}
+
+/// A run whose ranges match no peptide succeeds with an empty output and a warning.
+#[test]
+fn a_run_without_matches_warns() {
+    let case = Case {
+        graphs: vec![chain_graph(
+            "P1",
+            &[("PEP", 2 * WEIGHT_FACTOR), ("TIDE", 3 * WEIGHT_FACTOR)],
+            &[],
+        )],
+        intervals: vec![Interval {
+            lower: 8 * WEIGHT_FACTOR,
+            upper: 9 * WEIGHT_FACTOR,
+        }],
+    };
+    let dir = setup(&case);
+    let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
+    let err = stderr(&out);
+    assert!(out.status.success(), "{err}");
+    assert!(read_output(&dir.path().join("out"), false).is_empty());
+    let warning = "no peptide of the input falls into the query ranges";
+    assert!(err.contains(warning), "{err}");
+    let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+    assert!(log.contains(warning), "{log}");
 }
 
 /// With several passes the graphs are kept after the first one, and the log says how much

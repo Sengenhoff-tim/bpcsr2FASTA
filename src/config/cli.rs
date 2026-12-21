@@ -13,6 +13,7 @@ use crate::{
         SPILL_BUFFER_PERCENT, TABLE_MEMORY_PERCENT, WINDOWS_FILE_HANDLES, WRITERS_PER_THREAD,
     },
     graph::{MAX_PTMS, MAX_VARIANTS},
+    model::MAX_DA,
 };
 
 /// Detail of `exceptions.log`.
@@ -48,7 +49,8 @@ pub struct Cli {
     #[arg(short = 'g', long = "graphs", value_name = "PATH")]
     pub graphs: PathBuf,
 
-    /// Path to query CSV file. Format: 'lower,upper\n600,700\n...' (inclusive ranges in Da)
+    /// Path to query CSV file, strict: the header 'lower,upper', then one inclusive range in
+    /// Da per line ('600,700'), both masses finite and not negative
     #[arg(short = 'q', long = "queries", value_name = "PATH")]
     pub queries: PathBuf,
 
@@ -99,13 +101,15 @@ pub struct Cli {
     )]
     pub max_missed_cleavages: u16,
 
-    /// Global minimum peptide mass in Da (inclusive). Query ranges are cut to the global
-    /// bounds; ranges wholly outside them are left out with a warning.
+    /// Global minimum peptide mass in Da (inclusive), at least 0. Query ranges are cut to
+    /// the global bounds; ranges wholly outside them are left out with a warning, and a
+    /// run with none left fails.
     #[arg(
         short = 'l',
         long = "lower_bound",
         value_name = "DA",
-        default_value_t = DEFAULT_LOWER_BOUND
+        default_value_t = DEFAULT_LOWER_BOUND,
+        value_parser = clap::value_parser!(i64).range(0..=MAX_DA)
     )]
     pub lower_bound: i64,
 
@@ -114,7 +118,8 @@ pub struct Cli {
         short = 'u',
         long = "upper_bound",
         value_name = "DA",
-        default_value_t = DEFAULT_UPPER_BOUND
+        default_value_t = DEFAULT_UPPER_BOUND,
+        value_parser = clap::value_parser!(i64).range(0..=MAX_DA)
     )]
     pub upper_bound: i64,
 
@@ -168,6 +173,7 @@ pub struct Cli {
     #[arg(
         long = "memory",
         value_name = "GIB",
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..),
         help = format!("Memory the run may use, in GiB. During traversal {TABLE_MEMORY_PERCENT}% is used for the in-memory dedup tables (results that do not fit are spilled to disk), {SHARD_DEDUP_MEMORY_PERCENT}% for the final dedup of spilled files.")
     )]
     pub memory: usize,

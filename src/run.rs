@@ -27,7 +27,7 @@ pub fn run(
     let tmp = params.outdir.join("tmp");
     remove_dir_if_exists(&tmp)?;
 
-    let passes = plan_passes(params.passes, intervals);
+    let passes = PassPlan::new(params.passes, intervals);
     let sink = OutputSink::spawn(&params.outdir, params.zip)?;
     let traversal_params = keep_graphs_within_budget(params, passes.len(), &graphs)?;
     let mut traversal = Traversal::new(&traversal_params, graphs.clone(), &tmp, sink.sender())?;
@@ -36,7 +36,7 @@ pub fn run(
         spilled,
         spilled_passes,
         direct,
-    } = run_passes(&mut traversal, intervals, &passes, &graphs)?;
+    } = run_passes(&mut traversal, intervals, passes, &graphs)?;
     let merge_budget = end_traversal(params, traversal, &spilled)?;
     write_run_files(params, intervals, &graphs)?;
 
@@ -65,17 +65,36 @@ pub fn run(
     })
 }
 
-/// The passes of a run: one per filter. With several passes, pass `k` of `n` keeps the
-/// sequences whose hash falls into part `k`, so every sequence belongs to exactly one pass
-/// and per-pass dedup is global dedup. A single pass keeps everything (no filter); without
-/// intervals there is nothing to search and no pass.
-fn plan_passes(passes: usize, intervals: &[Interval]) -> Vec<Option<PassFilter>> {
-    match passes.max(1) {
-        _ if intervals.is_empty() => Vec::new(),
-        1 => vec![None],
-        count => (0..count)
-            .map(|index| Some(PassFilter { index, count }))
-            .collect(),
+/// The passes of a run. With several passes, pass `k` of `n` keeps the sequences whose
+/// hash falls into part `k`, so every sequence belongs to exactly one pass and per-pass
+/// dedup is global dedup. A single pass keeps everything (no filter); without intervals
+/// there is nothing to search and no pass. Each filter is made when its pass starts, so a
+/// large `--passes` costs nothing up front.
+#[derive(Debug, Clone, Copy)]
+struct PassPlan {
+    count: usize,
+}
+
+impl PassPlan {
+    fn new(passes: usize, intervals: &[Interval]) -> Self {
+        let count = if intervals.is_empty() {
+            0
+        } else {
+            passes.max(1)
+        };
+        Self { count }
+    }
+
+    fn len(self) -> usize {
+        self.count
+    }
+
+    /// The filter of pass `index`: none if there is only one pass.
+    fn filter(self, index: usize) -> Option<PassFilter> {
+        (self.count > 1).then_some(PassFilter {
+            index,
+            count: self.count,
+        })
     }
 }
 
@@ -140,11 +159,12 @@ struct Passes {
 fn run_passes(
     traversal: &mut Traversal,
     intervals: &[Interval],
-    passes: &[Option<PassFilter>],
+    passes: PassPlan,
     graphs: &BpcsrFile,
 ) -> Result<Passes> {
     let (mut spilled, mut spilled_passes, mut direct) = (Vec::new(), 0, 0);
-    for (idx, &filter) in passes.iter().enumerate() {
+    for idx in 0..passes.len() {
+        let filter = passes.filter(idx);
         let report = traversal.run_pass(intervals, filter)?;
         if idx == 0 && report.graphs == 0 {
             warn!("the input {} holds no graphs", graphs.path().display());

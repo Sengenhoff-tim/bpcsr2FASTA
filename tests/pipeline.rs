@@ -135,6 +135,9 @@ fn multi_pass_spilling_matches_reference() {
 #[test]
 fn intervals_without_matches_produce_empty_output() {
     let case = Case {
+        // below 0: the random graphs have pdb slots unbounded above, so only a range
+        // below every mass is sure to match nothing. The library takes any interval; the
+        // binaries refuse negative ranges when reading the query file.
         intervals: vec![Interval {
             lower: -100,
             upper: -50,

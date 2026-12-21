@@ -33,7 +33,7 @@ use bpcsr_to_fasta::{
         read_query_csv,
     },
     graph::PathLimits,
-    model::{Interval, merge_intervals},
+    model::{Interval, MAX_DA, merge_intervals},
     output::RunRecord,
     recover::{EmitRules, recover},
     support::count,
@@ -81,11 +81,21 @@ struct Args {
     max_missed_cleavages: Option<u16>,
 
     /// --lower_bound in Da for the --queries CSV
-    #[arg(short = 'l', long = "lower_bound", default_value_t = DEFAULT_LOWER_BOUND)]
+    #[arg(
+        short = 'l',
+        long = "lower_bound",
+        default_value_t = DEFAULT_LOWER_BOUND,
+        value_parser = clap::value_parser!(i64).range(0..=MAX_DA)
+    )]
     lower_bound: i64,
 
     /// --upper_bound in Da for the --queries CSV
-    #[arg(short = 'u', long = "upper_bound", default_value_t = DEFAULT_UPPER_BOUND)]
+    #[arg(
+        short = 'u',
+        long = "upper_bound",
+        default_value_t = DEFAULT_UPPER_BOUND,
+        value_parser = clap::value_parser!(i64).range(0..=MAX_DA)
+    )]
     upper_bound: i64,
 
     /// Write the CSV here instead of stdout

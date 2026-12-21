@@ -9,20 +9,32 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use flate2::read::MultiGzDecoder;
 use tracing::info;
 
 use super::{AccessionNames, BpcsrGraphs, GraphIndex, GraphLocation, ReadAhead};
 use crate::graph::ProteinGraph;
 
-/// Opens the graphs of the `.bpcsr` at `input` (plain or gzipped) for traversal.
+/// Opens the graphs of the `.bpcsr` at `input` (plain or gzipped) for traversal. An empty
+/// input (no bytes, or none after decompressing) is an error: the run stops before it
+/// creates its output or allocates its tables. Any other input holds a graph or fails to
+/// parse.
 pub fn open_graphs(input: &Path) -> Result<Arc<BpcsrFile>> {
     let gzip = is_gzip(input)?;
     info!(
         "INPUT: {}{}",
         input.display(),
         if gzip { " (gzip)" } else { "" }
+    );
+    let mut first = [0u8; 1];
+    let read = open_bpcsr(input)?
+        .read(&mut first)
+        .with_context(|| format!("reading {}", input.display()))?;
+    ensure!(
+        read > 0,
+        "the input {} is empty: no graphs",
+        input.display()
     );
     Ok(Arc::new(BpcsrFile::open(input)?))
 }

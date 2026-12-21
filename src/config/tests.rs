@@ -17,7 +17,7 @@ use crate::{
         read_query_csv,
     },
     graph::PathLimits,
-    model::WEIGHT_FACTOR,
+    model::{MAX_DA, WEIGHT_FACTOR},
     traversal::TraversalParams,
 };
 
@@ -191,6 +191,84 @@ fn test_read_query_csv_rejects_inverted_bounds() {
     assert!(err.contains("--lower_bound"), "{err}");
 }
 
+/// `content` as a query file, read with the bounds `lower..=upper` Da; the error with its
+/// context (file, line).
+fn read_queries(content: &str, lower: i64, upper: i64) -> Result<Vec<(i64, i64)>, String> {
+    let mut file = NamedTempFile::new().expect("failed to create temp file");
+    file.write_all(content.as_bytes()).unwrap();
+    file.flush().unwrap();
+    read_query_csv(file.path(), lower, upper)
+        .map(|q| q.intervals.iter().map(|i| (i.lower, i.upper)).collect())
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[test]
+fn query_files_are_strict_and_errors_name_the_line() {
+    let cases = [
+        ("", "the file is empty"),
+        ("lower,upper\n", "only its header"),
+        ("upper,lower\n600,700\n", "found `upper,lower`"),
+        ("lower,upper,x\n600,700,1\n", "found `lower,upper,x`"),
+        ("lower;upper\n600;700\n", "found `lower;upper`"),
+        ("lower,upper\n600,700,1\n", "3 fields"),
+        ("lower,upper\n600\n", "1 field"),
+        (
+            "lower,upper\n600,700\nNaN,700\n",
+            "line 3: \"NaN\" is not a mass in Da",
+        ),
+        (
+            "lower,upper\n600,inf\n",
+            "line 2: \"inf\" is not a mass in Da",
+        ),
+        (
+            "lower,upper\n-inf,700\n",
+            "line 2: \"-inf\" is not a mass in Da",
+        ),
+        (
+            "lower,upper\nsix,7\n",
+            "line 2: \"six\" is not a mass in Da",
+        ),
+        (
+            "lower,upper\n 600,700\n",
+            "line 2: \" 600\" is not a mass in Da",
+        ),
+        ("lower,upper\n-10,700\n", "line 2: -10 Da is negative"),
+        (
+            "lower,upper\n600,9223372037\n",
+            "line 2: 9223372037 Da is above",
+        ),
+        ("lower,upper\n700,600\n", "line 2: empty interval"),
+    ];
+    for (content, expected) in cases {
+        let err = read_queries(content, LOWER_BOUND, UPPER_BOUND).unwrap_err();
+        assert!(err.contains(expected), "{content:?}: {err}");
+        assert!(err.contains("reading queries from"), "{content:?}: {err}");
+    }
+}
+
+#[test]
+fn a_query_file_with_no_range_within_the_bounds_is_an_error() {
+    // bounds 10..=10000 Da: both ranges lie below
+    let err = read_queries("lower,upper\n1,5\n2,3\n", LOWER_BOUND, UPPER_BOUND).unwrap_err();
+    assert!(
+        err.contains("no query range of") && err.contains("all 2 are outside"),
+        "{err}"
+    );
+    // one inside is enough (the other is left out and counted, see above)
+    assert_eq!(
+        read_queries("lower,upper\n1,5\n20,30\n", LOWER_BOUND, UPPER_BOUND).unwrap(),
+        [(20 * WEIGHT_FACTOR, 30 * WEIGHT_FACTOR)]
+    );
+}
+
+#[test]
+fn masses_up_to_max_da_convert_without_overflow() {
+    let got = read_queries("lower,upper\n0,9223372036\n", 0, MAX_DA).unwrap();
+    assert_eq!(got, [(0, MAX_DA * WEIGHT_FACTOR)]);
+    assert!(MAX_DA.checked_mul(WEIGHT_FACTOR).is_some());
+    assert!((MAX_DA + 1).checked_mul(WEIGHT_FACTOR).is_none());
+}
+
 // ---- command line ----
 
 /// The required arguments plus `extra`.
@@ -288,6 +366,23 @@ fn cli_refuses_missing_out_of_range_and_old_arguments() {
     ] {
         assert!(parse(bad).is_err(), "{bad:?}");
     }
+    // global bounds within 0..=MAX_DA, --memory at least 1
+    for bad in [
+        &["--lower_bound=-1"][..],
+        &["--upper_bound=-1"],
+        &["--lower_bound", "9223372037"],
+        &["--upper_bound", "9223372037"],
+    ] {
+        let err = parse(bad).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ValueValidation, "{bad:?}: {err}");
+    }
+    assert_eq!(
+        parse(&["--upper_bound", "9223372036"]).unwrap().upper_bound,
+        MAX_DA
+    );
+    let no_memory = ["x", "-g", "a", "-q", "b", "-o", "c", "--memory", "0"];
+    let err = Cli::try_parse_from(no_memory).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::ValueValidation, "{err}");
     // the names before the rename are gone
     for old in ["--max_vars", "--avail_processors", "--avail_memory"] {
         let err = parse(&[old, "3"]).unwrap_err();

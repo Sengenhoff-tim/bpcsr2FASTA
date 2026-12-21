@@ -5,6 +5,9 @@ use serde::Deserialize;
 /// mass factor (`--mass_dict_factor 1000000000`). Integer masses give
 /// exact sums; query bounds in Da are exact up to 9 decimals.
 pub const WEIGHT_FACTOR: i64 = 1_000_000_000;
+/// The largest mass in Da that the units hold: 9,223,372,036 Da. Query ranges and the
+/// global bounds are refused above it, so converting them to units can't overflow.
+pub const MAX_DA: i64 = i64::MAX / WEIGHT_FACTOR;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub struct Interval {

@@ -64,9 +64,6 @@ fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
             config.cli.upper_bound
         );
     }
-    if config.intervals.is_empty() {
-        warn!("QUERIES: no query range within the global bounds; the output will be empty");
-    }
 
     let graphs = open_graphs(&config.cli.graphs)?;
 
@@ -88,6 +85,9 @@ fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
             "deduplicated in memory"
         },
     );
+    if report.output.peptides == 0 {
+        warn!("DONE: no peptide of the input falls into the query ranges; the output is empty");
+    }
 
     Ok(())
 }

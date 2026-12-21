@@ -28,11 +28,11 @@ The three required arguments plus `--memory` are all a run needs:
 | Graph file | `-g` | `--graphs` | ProtGraph `.bpcsr` protein graph file, plain or gzipped (detected by content, any name) |
 | Query file | `-q` | `--queries` | CSV file with mass ranges in Da (see below) |
 | Output directory | `-o` | `--outdir` | Directory for the results |
-| Memory | | `--memory` | Memory the run may use, in GiB (see [Large runs](#large-runs-memory-and-performance)) |
+| Memory | | `--memory` | Memory the run may use, in GiB, at least 1 (see [Large runs](#large-runs-memory-and-performance)) |
 
 ### Ranges file
 
-One mass range per line, `lower,upper` in Da, bounds inclusive, with a header line:
+The header line `lower,upper`, then one mass range per line in Da, bounds inclusive:
 
 ```
 lower,upper
@@ -41,7 +41,16 @@ lower,upper
 1000,1500
 ```
 
-Overlapping ranges are merged.
+Overlapping ranges are merged. Ranges are cut to the global bounds (`--lower_bound`,
+`--upper_bound`); a range wholly outside them is left out with a warning.
+
+The file is strict, and anything else ends the run with an error naming the line:
+- the header must be exactly `lower,upper`;
+- every line needs exactly two fields;
+- both masses must be finite numbers from 0 to 9,223,372,036 Da (the largest mass the
+  1e-9 Da units hold), the lower not above the upper.
+
+A file without ranges, or with none within the global bounds, is an error as well.
 
 ### Output
 
@@ -63,8 +72,8 @@ Each sequence appears once; each accession is listed at most once per peptide. A
 | Max variants | `-v` | `--max_variants` | 3 | Maximum sequence variants per peptide (protgraph `VC`), at most 254 |
 | Max variable modifications | | `--max_ptms` | 3 | Maximum variable modifications per peptide, at most 254: `VARMOD` qualifiers of graphs built with protgraph `-vm` (an `OR` counts its smallest alternative). Set it to the search engine's maximum. protgraph builds the modifications into the graph, so the reader adds none itself |
 | Max missed cleavages | `-c` | `--max_missed_cleavages` | 3 | Maximum cleavage misses. For full digestion, this describes maximum peptide length |
-| Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da, inclusive). Ranges are cut to the global bounds; a range wholly outside them is left out with a warning |
-| Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da, inclusive), see the lower bound |
+| Global lower bound | `-l` | `--lower_bound` | 100 | Minimum peptide mass (Da, inclusive, 0 to 9,223,372,036). Ranges are cut to the global bounds; a range wholly outside them is left out with a warning, and a run with none left fails |
+| Global upper bound | `-u` | `--upper_bound` | 10000 | Maximum peptide mass (Da, inclusive, 0 to 9,223,372,036), see the lower bound |
 
 A graph edge straight from a protein's start to its end (no residues in between) is a
 path too: its mass is that of the start and end nodes alone. If a range covers that mass,
@@ -194,6 +203,11 @@ what failed, from the outside in, e.g.
 `error: reading graph 1 of in.bpcsr: accession P29033: reading pdbs: unexpected end of file (truncated input?)`.
 A command line that can't be parsed (unknown flag, value out of range) ends with exit code 2
 before the log is created.
+
+The query file and the input are checked before the run creates its output directory
+or allocates memory: an invalid query file, no range within the global bounds, or an
+empty `.bpcsr` (no bytes, also once decompressed) end with exit code 1 and leave only the
+log. A run whose ranges match no peptide succeeds with an empty output and a warning.
 
 ## Code layout
 
