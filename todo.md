@@ -21,6 +21,41 @@ which also overwrote `profile_release.json.gz` (the 14:12 profile is lost).
 The disk of this VM (`dd`, direct I/O: reads 61 MB/s, writes 441 MB/s) bounds reading; with
 `--zip` the drain no longer waits for it.
 
+**The table above and the measurements in 1 are from the old input.** Since 18 Dec the
+production input builds isoforms and excludes 8 proteins (see 4, "Production input
+changed"); the traversal, not reading, now dominates a run.
+
+## 0. Production run on the new input (21 Dec)
+
+A on the new input (same 16 Dec reader binary as before, `--threads 16 --memory 32 -p 1
+-c 30`, 4 runs, from the sort/hash-map merge comparison):
+
+| | old input (16 Dec) | new input (21 Dec) |
+|---|---|---|
+| graphs read / traversal done | 33 s | 242 s |
+| peptide paths found | 1.16B | 6.67B (86% duplicates) |
+| distinct peptides | 911.8M | 922.0M |
+| evicted to disk | 0.48B | 3.99B |
+| spill (compressed / to merge) | 15 GB / 39 GB | 66 GB / 186 GB |
+| merge | 70–100 s | 75–92 s |
+| wall | 1:50–2:19 | 5:11–5:38 |
+
+The reader follows the workers ("graphs read" = "traversal done"): the traversal is the
+limit. Isoform paths mostly repeat canonical sequence, so most of the work finds peptides
+already found, and the tables overflow into a 4× larger spill.
+
+- [ ] **Timing table on the new input**: a production-style run (32 threads, production
+  `--memory`) under samply with `--log_level debug`, replacing the 7 Dec table above; once
+  with plain output and once with `--zip`, which gzips only the output files and costs CPU
+  in the writers' drain. Check the disk space the spill needs at that size: spill files are
+  always zstd-compressed (fixed `SPILL_ZSTD_LEVEL`), `--zip` does not shrink them.
+- [ ] **Profile the traversal** on that run: where the 242 s go (path enumeration, hashing,
+  writer inserts, channel waits) and how much of it produces duplicates.
+- [ ] Then decide: more passes (`-p 2–4` cut the spill and its disk space on the old input),
+  and/or changes to the traversal itself. Recheck the pdb count (see 1) while at it: with the
+  traversal as the limit, pruning quality may matter now. The duplicates come from protgraph
+  copying each isoform whole and re-applying every canonical variant on each copy.
+
 ## 1. Reading the input
 
 **Fewer pdbs (protgraph `-elbpcsr_pdb`) is the biggest lever: no code change.** Every node
@@ -56,60 +91,51 @@ pdbs, reading ~86–160 s → ~10–23 s (estimate). Pipeline: `protgraph_elbpcs
   now left out with a warning instead of shrunk onto 5000. The production pipeline output
   of 11 Dec (`thp1_test_run/out/protgraph/...`, 2.3 GB) was already built with
   `-elbpcsr_pdb 2`.
-- [ ] **Sparse queries** (queued: `sparse.txt`): 5k with 1/2/5/30 pdbs against all ranges,
-  every 100th (383), and those narrowed to ±0.002 Da, warm, 3 runs each. With wide gaps between queries, coarse pdbs prune less and the traversal
-  could enumerate nearly every path below the upper bound. Decides between 1 and 2–5.
-- [ ] **Cold reading on production size** (queued: `cold.txt`, build time in `builds.txt`):
-  production at 2 (existing), 5 (built by the queue) and 30 pdbs (existing, 16.3 GB), page
-  cache dropped before each run, 2 runs each; confirms the estimate above.
-- [ ] **Variant-rich / trypsin graphs** (queued: `dense.txt`): the 200 most variant-dense
-  production proteins (56–1368 variants each, P04637 the most; `in/dense200.txt`) at
-  1/2/5/30 pdbs, and a trypsin build of the 5k sample (2 missed cleavages) at 2/30 pdbs,
-  where remaining-weight intervals are less continuous; warm, 3 runs each.
-- [ ] Then set `protgraph_elbpcsr_pdb` in the pipeline (expected 2–5; other repo).
+The three measurements below finished on 16 Dec (queue done 16:06), all on the **old
+input** (no isoforms built). Peptide counts are identical for every pdb count in each set.
+
+- [x] **Sparse queries** (`sparse.txt`): 5k with 1/2/5/30 pdbs against all ranges,
+  every 100th (383), and those narrowed to ±0.002 Da, warm, 3 runs each. The worry was that
+  with wide gaps coarse pdbs prune too little; they don't: 1 pdb is fastest in every set.
+
+  | queries | peptides | 1 pdb | 2 pdbs | 5 pdbs | 30 pdbs |
+  |---|---|---|---|---|---|
+  | all ranges | 52.2M | 3.4–3.6 s | 3.6–4.0 s | 4.2–4.6 s | 6.7–7.1 s |
+  | every 100th | 1.12M | 2.6–2.8 s | 2.9–3.0 s | 3.1–3.4 s | 5.6–5.7 s |
+  | narrowed ±0.002 Da | 115k | 2.6–2.8 s | 2.9–3.0 s | 3.1–3.3 s | 5.3–5.8 s |
+- [x] **Cold reading on production size** (`cold.txt`): page cache dropped before each run,
+  2 runs each. Size is what counts cold:
+
+  | pdbs | `.bpcsr` | graphs read after | wall |
+  |---|---|---|---|
+  | 2 | ~2.3 GB | 29–32 s | 1:46–1:47 |
+  | 5 | 3.77 GB | 46–52 s | 2:01–2:08 |
+  | 30 | 16.3 GB | 179–228 s | 4:18–5:02 |
+- [x] **Variant-rich / trypsin graphs** (`dense.txt`): the 200 most variant-dense proteins at
+  1/2/5/30 pdbs all 64–75 s (757.7M peptides; traversal ~16–18 s, the rest is the spill
+  merge), trypsin 5k at 2/30 pdbs 0.6–2.8 s (568,856 peptides): the pdb count makes no
+  difference there.
+- [ ] Then set `protgraph_elbpcsr_pdb` in the pipeline (other repo). The data supports **2**,
+  which the production pipeline already uses (1 pdb is ~0.3 s faster warm and ~20% smaller,
+  but untested cold at production size). Recheck 2 vs 5 on the new input first (see 0):
+  the traversal now dominates, so pruning quality may matter.
 
 - If the disk stays the limit, the input must get smaller: fewer pdbs, or gzip it (read
   directly since 11 Dec).
 
 ## 2. Variant counts depend on the variant order in the input (correctness)
 
-`VC` (what `--max_vars` limits) counts the VARIANT entries in an edge's `QU`. A deletion is an
-edge that skips residues (no node of its own). A variant that starts directly after it gets
-in-edges copied from the skip edge, *including its qualifiers*: 141 → W carries
-`del142 & R→W 143`, VC = 2. This is correct: the path applies both. Each path counts the
-variants it applies (deletion only 1, substitution only 1, both 2).
-
-**But protgraph processes the variants in file order and does not sort them by position**
-(`_sort_entry_features` only groups by type). If the following variant comes first in the
-file, the deletion copies only its in-edge's qualifiers: 141 → W gets `del142` only, VC = 1.
-That path applies 2 variants but is counted as 1, and the annotation lacks the substitution.
-Reproduced with P29033 (Missing 142, R→W 143) in both orders: same edges, only VC/QU of the
-combined edge differ. Deletion chains behave the same way.
-
-- Production input (`DM_Bio1_EX01387_EBI_UniProt_merged.txt`): 225 deletions directly followed
-  by a variant, all in order, 0 reversed. Not affected now, but 12,501 of 137,478 VARIANT lines
-  are out of position order elsewhere (7,030 proteins). So a sample deletion added in the wrong
-  place would be undercounted silently.
-- [x] **`sp_embl_builder` (other repo): write the VARIANT entries of each protein sorted by start position.** (16 Dec)
-  Fixes VC and the annotation.
-- [ ] (other repo) Check in the pipeline (or at reader start): warn if a protein's VARIANT entries are not
-  sorted, since the reader can't detect it (the missing qualifier is absent from `QU` too).
-- Longest chain of adjacent variants in production: 3 (6 proteins). Full production
-  `.bpcsr` (93.5M edges): VC 0: 93,238,834; 1: 283,302; 2: 315; 3: 15; nothing higher.
-  Pathological in principle: k adjacent single deletions give O(k²) skip edges (VC up to k)
-  and 2^k paths through the region; `max_vars` bounds that only while VC is correct. With
-  reversed order the chain edges all show VC = 1, and the limit stops working there. VC 255
-  is the reader's cap (8-bit field) and always pruned (`max_vars` ≤ 254). VAR_SEQ is not counted in VC (only `-pcsr_ftc` features, default VARIANT; the
-  `QU` string omits VAR_SEQ).
+protgraph applies variants in file order, so out-of-order VARIANT entries undercount `VC`
+(what `--max_vars` limits) on edges after a deletion. Fixed in the builder (`a4f38c4`,
+VARIANTs sorted; 18 Dec input checked: 0 out of order). Reader side: VC 255 is the
+reader's cap (8-bit field) and always pruned (`max_vars` ≤ 254); the reader can't detect
+unsorted input (the missing qualifier is absent from `QU` too).
 
 ## 3. Variable modifications (most important feature)
 
-protgraph builds the mods into the graph (`annotate_ptms.py`, protgraph 0.3.12):
-`-vm 'M:15.994915'` clones every M node with its edges; the clone's `MW` includes the delta
-and its in-edge's `QU` gets `VARMOD[pos,M:15.994915]`. `-fm` adds the delta to `MW` without
-cloning. pdbs are computed over the whole graph (clones included, no limit on mods), so they
-stay a valid superset. The reader therefore must not add mods itself (they would count
-twice). The production `.bpcsr` was built without `-fm`/`-vm`.
+protgraph builds the mods into the graph (`-vm` clones every modified node, `-fm` adds the
+delta to `MW`; pdbs stay a valid superset), so the reader must not add mods itself (they would
+count twice). The production `.bpcsr` is built without `-fm`/`-vm`.
 
 - [x] **Verified** (10 Dec) on the first 1k / 5k entries of the production input
   (`DM_Bio1_EX01387_EBI_UniProt_merged.txt`), production protgraph flags and reader
@@ -138,27 +164,6 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   - Checked on the 1k `-vm` build (one wide 1–5000 Da query): `--max_ptms 0` = output of the
     build without `-vm`; 254 = previous binary; outputs at 0 ⊆ 1 ⊆ 2; the peptides dropped
     at 2 have 3 Ms.
-- [ ] **protgraph limitation (other repo): adjacent Ms are never oxidized together.** `_apply_varmod`
-  (`annotate_ptms.py`) clones all M nodes in one batch and links each clone only to the
-  *original* neighbours (in-edges from the original predecessor, out-edges to the original
-  successor), so there is no clone → clone edge. In MM only one M can be oxidized; DDMMMPIDLGEK
-  and FYNMMTKTQMFIR (3 M, two adjacent) are not found at k = 3, MDPMNIWDDIITNR (Ms apart) is
-  found at k = 2. Not fixable in the reader: the paths are missing from the graph.
-  - Fix upstream: after cloning, add an edge clone(a) → clone(b) for every original edge a → b
-    where both ends were cloned (same qualifier rules as the other cloned edges).
-  - Check with `recover_metadata` on a `-vm` run: a peptide with MM should list a path with
-    `PTMS = 2` covering both.
-  - Until then such peptides are missing at those masses whatever `--max_ptms` allows.
-- [ ] **protgraph bug (other repo): a clone's in-edges lose their qualifiers.** `_apply_varmod` gives each
-  clone in-edge `[VARMOD]` only instead of the in-edge's qualifiers plus VARMOD, and mods run
-  after variants and digestion (`graph_generator`: features → digest → `annotate_ptms`). So an
-  oxidized M reached over a variant edge (V → M, or a deletion skipping onto an M) has VC 0: it
-  escapes `--max_vars` and its annotation lacks the variant. 1k `-vm` build: 312 of 24,135
-  clone in-edges lost VC 1 → 0, in 106 of 1000 graphs (+69 lost other qualifiers);
-  e.g. A6NH00 `VARIANT[69:69,V -> M]` → clone edge `VARMOD[?:?,M:15.994915]`, VC 0.
-  - Fix upstream: clone in-edge qualifiers = in-edge qualifiers + VARMOD (same as the
-    out-edges, which do copy theirs). Not repairable in the reader: the original edge can't be
-    matched reliably (variant nodes have no position).
 ## 4. Smaller open items (16 Dec)
 
 - [x] **Dedup table share of `--memory`: kept at 80%** (16 Dec, `TABLE_MEMORY_PERCENT`).
@@ -210,17 +215,41 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
     their logs and timings stay: `timings.txt` (pass split), `frames.txt` (spill frames vs
     streaming encoders), `merge.txt` (sort vs hash-map merge), `files.txt` (512 vs 8192
     spill files), `memshare.txt` (table share).
-- [ ] **Merge: sort vs hash map, settle the wall time.** Only measurement so far: A, 2 runs
-  each (`/home/ubuntu/bench_pass_split/merge.txt`): merge phase hash map 70.5 / 99.0 s, sort
-  99.9 / 97.6 s; user CPU 852–860 vs 785–786 s (sort −8%); peak RSS equal. The CPU gain is
-  clear, the wall time is not: one hash-map run was 27 s faster than the rest. Run 3+
-  alternating runs of `b1a5ee3` (last hash-map merge) and HEAD on A and on dense_pdb5,
-  comparing the merge phase only (`MERGE: deduplicating` → `DONE:` in the log): `b1a5ee3`
-  also has the old spill format, so whole-run times mix two changes. The sort stays either
-  way (exact merge memory, splitting); a real hash-map lead would only be worth chasing in
-  the sort's grouping step. Note: wall times vary by ±10 s between identical runs on this
-  machine (18 Dec: the 16 Dec binary merged dense_pdb5 in 53.6 s on 16 Dec, 64.6–66.0 s on
-  18 Dec), so alternate and repeat.
+- [x] **Merge: sort vs hash map: keep the sort** (21 Dec). Same binary for both
+  (`bench_pass_split/bin/bpcsr_to_fasta.merge`, 16 Dec; `BPCSR_HASHMAP_GROUP` set = hash map),
+  so identical spill files, only the grouping differs; alternating, first method swapped each
+  round (`bench_pass_split/merge_21dec.txt`, script `merge_21dec.sh`; merge phase =
+  `MERGE: deduplicating` → `DONE:`). Output counts identical in every run.
+
+  | | dense_pdb5 (4 rounds) | A, new input (3 rounds) |
+  |---|---|---|
+  | merge, sort | 55.5 / 56.6 / 50.8 / 54.6 s (54.4) | 91.8 / 75.1 / 80.7 s (82.5) |
+  | merge, hash map | 54.2 / 54.1 / 49.6 / 50.0 s (52.0) | 74.6 / 78.3 / 87.8 s (80.2) |
+  | user CPU, whole run | sort 520–529 s, hash map 580–590 s | traversal dominates |
+  | system CPU, whole run | sort 72–74 s, hash map 116–120 s | sort 410–414, hash map 455–462 s |
+
+  The hash map merges 2.4 s (4%) faster on dense_pdb5 (every round), A is noise (−17 / +3 /
+  +7 s); it costs ~11% more user and ~60% more system CPU (an allocation per sequence). On
+  the new input the merge is 75–90 s of a 5+ min run, so a few seconds don't matter. What
+  decides is the sort's exact memory (file size + 16 B per record), which makes splitting and
+  the `--memory` budget reliable; the hash map's memory per file has no bound. That argument
+  is from the design: these runs don't exercise it (every spill file ≤ 31 MiB, far below a
+  merge thread's share, peak RSS equal). A hash table over the (hash, offset) records would
+  be as predictable and skip the O(n log n) sort, but could save 2–4 s at most: not worth
+  it. 16 Dec A runs for reference (old input): `bench_pass_split/merge.txt`.
+- [ ] **Production input changed on 18 Dec: isoforms now built, 8 proteins excluded.** All
+  A numbers above (911.8M peptides, fingerprint `927e579c…`, the timing table at the top)
+  are from the old input. Same 16 Dec reader binary, old → new input (21 Dec):
+  47,715 → 47,707 graphs, 1.16B → 6.67B peptide paths, 911.8M → 922.0M distinct peptides,
+  traversal 33 s → 4:05; `.bpcsr` at 2 pdbs ~2.3 → 3.19 GB (protgraph statistics: nodes
+  31.2M → 43.8M, edges 93.5M → 131.5M).
+  - Cause, intended: builder `54de2a3`/`78bf1e5` let protgraph build isoforms (and apply the
+    5,656 isoform-specific VARIANTs it skipped before).
+  - Excluded on purpose (`thp1_test_run/exclude_accessions.txt`): titin, MUC16 and six more
+    proteins, with six ENST entries; their peptides are missing from the output. Reason:
+    protgraph's `-elbpcsr` export is quadratic in the nodes.
+  - Todo here: the timing table and the traversal profile on the new input are in 0; a new
+    A fingerprint baseline is part of "Fingerprint the current spill + merge path" above.
 
 ## Done
 

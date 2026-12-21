@@ -134,7 +134,8 @@ fn sequences_with_colliding_hashes_are_grouped_apart() {
     }
     let file = spill(tmp.path(), 0, 1, &entries).remove(0);
 
-    let hashes: [(&str, fn(&[u8]) -> u64); 4] = [
+    type Hash = fn(&[u8]) -> u64;
+    let hashes: [(&str, Hash); 4] = [
         ("one value for all", |_| 7),
         ("two values", |seq| xxh64(seq, SEED) & 1),
         ("16 values", |seq| xxh64(seq, SEED) >> 60),
