@@ -187,19 +187,40 @@ twice). The production `.bpcsr` was built without `-fm`/`-vm`.
   it keep that point (the bounds are inclusive); inverted ranges are still an error. The
   run warns with the number left out, and once more if none is left; `recover_metadata -q`
   warns on stderr.
-- [ ] **Digest the kept benchmark outputs, then read the result** (not started yet: run
-  `cd /home/ubuntu/bench_pass_split && setsid nohup ./digest_all.sh >/dev/null 2>&1 &`; it
-  fingerprints every `*/out` into `digests.txt` and then deletes it, ~600 GB, hours).
-  `digests.txt`: one line per run (`peptides= ids= fingerprint= duplicate_sequences=`).
-  Every `A_*` run must match the A baseline (911,771,710 peptides, fingerprint
-  `927e579cb202b2059fd77acf4b6fc849`, 0 duplicates); `B_*` runs compare to
-  `B_p1_m100`/`B_p1`; `duplicate_sequences > 0` is expected only for `*_mass*` (the removed
-  mass split). Kept outputs: `A_p1_before`, `A_p1`, `A_mass2/4`, `A_hash2/4`, `A_hash4_keep`,
-  `A_p1_frames`, `A_p1_streams`, `A_merge_hashmap_1/2`, `A_merge_sort_1/2`, `B_*`.
-  Timings: `timings.txt` (pass split), `small.txt` (`--memory 1` matrix), `keep.txt` (kept
-  graphs), `frames.txt` (spill frames vs streaming encoders), `merge.txt` (sort vs hash-map
-  merge), `files.txt` (512 vs 8192 spill files), `passes.txt` (1/10/100 passes),
-  `memshare.txt` (table share).
+- [ ] **Fingerprint the current spill + merge path at full scale** (decided 21 Dec instead of
+  digesting all kept benchmark outputs). Fingerprints so far (`digest`: peptides, ids,
+  fingerprint, duplicate_sequences): `small.txt` (`--memory 1` matrix, 40 spilled runs),
+  `passes.txt`, `keep.txt` (`A_hash4_keep` = A baseline). They settle the pass split, but
+  the small matrix ran before the frame spill format and the sort merge existed; the only
+  fingerprinted run through today's spill/merge path is `P_vm_p1` (26 MiB spill in 8192 tiny
+  files: no splitting, small groups). At scale the current path has counts only, which catch
+  duplicates and wrongly merged sequences but not content errors (an id on the wrong
+  peptide, a record read from a wrong offset in the sort merge's index).
+  - Run HEAD once on A (as `merge.sh`: `--threads 16 --memory 32 -p 1 -c 30`) and digest it.
+  - `bench_pass_split/digest-src` asserts the `metadata.bin` width byte, which outputs since
+    18 Dec (`1ca9bbe`) no longer have: make it read plain u32 ids (or take a flag).
+  - The A input and its query file were rewritten on 18 Dec, so the baseline fingerprint
+    `927e579cb202b2059fd77acf4b6fc849` (911,771,710 peptides) is not a reference for a new
+    run. Make a reference from the same input with an independent path: e.g. the same HEAD
+    run without spilling (`--memory` large enough that nothing spills, if it fits), or a
+    pre-`dd3e155` binary if it still reads the current input (`68dc951` changed parsing).
+  - Kept for comparison with the old input: `bench_pass_split/A_merge_sort_1/out` (frames +
+    sort merge on the 16 Dec A, never digested; 40 GB); digesting it against `927e579c…`
+    is the cheap partial check. The other 17 kept outputs were deleted undigested (21 Dec);
+    their logs and timings stay: `timings.txt` (pass split), `frames.txt` (spill frames vs
+    streaming encoders), `merge.txt` (sort vs hash-map merge), `files.txt` (512 vs 8192
+    spill files), `memshare.txt` (table share).
+- [ ] **Merge: sort vs hash map, settle the wall time.** Only measurement so far: A, 2 runs
+  each (`/home/ubuntu/bench_pass_split/merge.txt`): merge phase hash map 70.5 / 99.0 s, sort
+  99.9 / 97.6 s; user CPU 852–860 vs 785–786 s (sort −8%); peak RSS equal. The CPU gain is
+  clear, the wall time is not: one hash-map run was 27 s faster than the rest. Run 3+
+  alternating runs of `b1a5ee3` (last hash-map merge) and HEAD on A and on dense_pdb5,
+  comparing the merge phase only (`MERGE: deduplicating` → `DONE:` in the log): `b1a5ee3`
+  also has the old spill format, so whole-run times mix two changes. The sort stays either
+  way (exact merge memory, splitting); a real hash-map lead would only be worth chasing in
+  the sort's grouping step. Note: wall times vary by ±10 s between identical runs on this
+  machine (18 Dec: the 16 Dec binary merged dense_pdb5 in 53.6 s on 16 Dec, 64.6–66.0 s on
+  18 Dec), so alternate and repeat.
 
 ## Done
 

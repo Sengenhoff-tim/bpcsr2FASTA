@@ -38,6 +38,17 @@ pub struct GroupBuffers {
 pub fn group_shard(
     file: &ShardFile,
     buffers: &mut GroupBuffers,
+    emit: impl FnMut(OutputBatch) -> Result<()>,
+) -> Result<()> {
+    group_shard_by(file, buffers, |seq| xxh64(seq, SEED), emit)
+}
+
+/// [`group_shard`] with the sequence hash of the sort index given: sequences with equal
+/// hashes are told apart by their bytes (tests pass hashes that collide on purpose).
+pub(super) fn group_shard_by(
+    file: &ShardFile,
+    buffers: &mut GroupBuffers,
+    hash: impl Fn(&[u8]) -> u64,
     mut emit: impl FnMut(OutputBatch) -> Result<()>,
 ) -> Result<()> {
     let path = &file.path;
@@ -63,7 +74,7 @@ pub fn group_shard(
     index.reserve_exact(file.records as usize);
     for record in data.iter_offsets() {
         let (offset, record) = record.with_context(|| format!("parsing {}", path.display()))?;
-        index.push((xxh64(record.seq, SEED), offset as u64));
+        index.push((hash(record.seq), offset as u64));
     }
     let seq = |offset: u64| data.record_at(offset as usize).seq;
     index.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| seq(a.1).cmp(seq(b.1))));

@@ -8,16 +8,17 @@ use std::{
 
 use smallvec::SmallVec;
 use tempfile::tempdir;
+use xxhash_rust::xxh64::xxh64;
 
 use super::{
     dedup_spilled,
-    group::{GroupBuffers, group_shard, merge_need},
+    group::{GroupBuffers, group_shard, group_shard_by, merge_need},
     shards::split_oversized,
     spill_need,
     split::part_of,
 };
 use crate::{
-    config::defaults::{MERGE_INDEX_BYTES, OUTPUT_BATCH_BYTES, SPILL_BUFFER_BYTES},
+    config::defaults::{MERGE_INDEX_BYTES, OUTPUT_BATCH_BYTES, SEED, SPILL_BUFFER_BYTES},
     dedup::{Entry, ShardFile, Spiller},
     model::{decode_accs, encode_acc, unpack_into},
     output::{OutputBatch, OutputSink},
@@ -57,8 +58,23 @@ fn shard_paths(dir: &Path) -> Vec<PathBuf> {
 
 /// Every peptide `group_shard` emits for `file`: letters → accession ids, plus the batches.
 fn group(file: &ShardFile) -> (BTreeMap<String, Vec<u32>>, Vec<OutputBatch>) {
+    collect(|emit| group_shard(file, &mut GroupBuffers::default(), emit))
+}
+
+/// [`group`] with `hash` as the sort index's sequence hash.
+fn group_by(
+    file: &ShardFile,
+    hash: impl Fn(&[u8]) -> u64,
+) -> (BTreeMap<String, Vec<u32>>, Vec<OutputBatch>) {
+    collect(|emit| group_shard_by(file, &mut GroupBuffers::default(), hash, emit))
+}
+
+/// The batches `run` emits, and their peptides. Fails on a sequence emitted twice.
+fn collect(
+    run: impl FnOnce(&mut dyn FnMut(OutputBatch) -> anyhow::Result<()>) -> anyhow::Result<()>,
+) -> (BTreeMap<String, Vec<u32>>, Vec<OutputBatch>) {
     let mut batches = Vec::new();
-    group_shard(file, &mut GroupBuffers::default(), |b| {
+    run(&mut |b| {
         batches.push(b);
         Ok(())
     })
@@ -69,7 +85,8 @@ fn group(file: &ShardFile) -> (BTreeMap<String, Vec<u32>>, Vec<OutputBatch>) {
         for (seq, accs) in batch.iter() {
             unpack_into(&mut letters, seq.iter().copied());
             let name = String::from_utf8(letters.clone()).unwrap();
-            assert!(peptides.insert(name, decode_accs(accs).collect()).is_none());
+            let accs = decode_accs(accs).collect();
+            assert!(peptides.insert(name, accs).is_none(), "sequence emitted twice");
         }
     }
     (peptides, batches)
@@ -97,6 +114,38 @@ fn copies_of_a_sequence_merge_into_one_entry() {
             ("PEPTIDE".to_string(), vec![2, 5, 7]),
         ])
     );
+}
+
+/// Sequences whose sort-index hashes collide are still told apart by their bytes: each is
+/// written once with all of its accessions, whatever the hash. The copies are interleaved
+/// (every sequence once, then again, then again), so grouping by hash alone, or a sort
+/// without the byte tie-break, would split them and write sequences twice.
+#[test]
+fn sequences_with_colliding_hashes_are_grouped_apart() {
+    let tmp = tempdir().unwrap();
+    let mut entries = Vec::new();
+    let mut expected = BTreeMap::new();
+    for copy in 0..3u32 {
+        for i in 0..200u32 {
+            let id = 3 * i + copy;
+            entries.push((0, entry(&name(i), &[id])));
+            expected.entry(name(i)).or_insert_with(Vec::new).push(id);
+        }
+    }
+    let file = spill(tmp.path(), 0, 1, &entries).remove(0);
+
+    let hashes: [(&str, fn(&[u8]) -> u64); 4] = [
+        ("one value for all", |_| 7),
+        ("two values", |seq| xxh64(seq, SEED) & 1),
+        ("16 values", |seq| xxh64(seq, SEED) >> 60),
+        ("xxh64", |seq| xxh64(seq, SEED)),
+    ];
+    for (label, hash) in hashes {
+        let (peptides, _) = group_by(&file, hash);
+        assert_eq!(peptides, expected, "{label}");
+    }
+    // the hash the merge uses
+    assert_eq!(group(&file).0, expected);
 }
 
 #[test]
