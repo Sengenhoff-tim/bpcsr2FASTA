@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use crossbeam_channel::{Receiver, Sender};
 use xxhash_rust::xxh64::xxh64;
 
@@ -12,7 +12,7 @@ use crate::{
     graph::TraversalContext,
     model::pack_codes_into,
     support::StoppedEarly,
-    traversal::{TraversalJob, WorkerBatch},
+    traversal::{TraversalJob, WorkerBatch, batch::MAX_SEQ_BYTES},
 };
 
 /// The part of the sequences a pass keeps when the passes split the sequences: those
@@ -39,7 +39,6 @@ pub fn worker_loop(
     txs_writer: Vec<Sender<WorkerBatch>>,
     ctx: &TraversalContext,
     filter: Option<PassFilter>,
-    batch_bytes: usize,
 ) -> Result<Instant> {
     let n_writers = txs_writer.len();
     let mut batches: Vec<WorkerBatch> = (0..n_writers)
@@ -58,13 +57,16 @@ pub fn worker_loop(
             if filter.is_some_and(|f| !f.keeps(hash)) {
                 return Ok(());
             }
-            batches[idx].push(hash, acc, &sequence_buffer);
-            if batches[idx].byte_len() >= batch_bytes {
-                let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);
-                txs_writer[idx]
-                    .send(full)
-                    .map_err(|_| StoppedEarly::error(format!("writer {idx} thread")))?;
+            if !batches[idx].fits(sequence_buffer.len()) {
+                make_room(
+                    &mut batches[idx],
+                    sequence_buffer.len(),
+                    &rx_reuse,
+                    &txs_writer[idx],
+                    idx,
+                )?;
             }
+            batches[idx].push(hash, acc, &sequence_buffer);
             Ok(())
         })?;
     }
@@ -77,6 +79,31 @@ pub fn worker_loop(
         }
     }
     Ok(done)
+}
+
+/// Sends `batch` to writer `idx` and takes an empty one, when a record of `seq_len` bytes
+/// doesn't fit. An empty batch takes it anyway (and grows), so a record never waits.
+#[cold]
+#[inline(never)]
+fn make_room(
+    batch: &mut WorkerBatch,
+    seq_len: usize,
+    rx_reuse: &Receiver<WorkerBatch>,
+    tx: &Sender<WorkerBatch>,
+    idx: usize,
+) -> Result<()> {
+    ensure!(
+        seq_len <= MAX_SEQ_BYTES,
+        "a peptide packs into {seq_len} bytes, more than a batch record holds \
+         ({MAX_SEQ_BYTES}); lower --upper_bound"
+    );
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let full = std::mem::replace(batch, take_empty(rx_reuse)?);
+    tx.send(full)
+        .map_err(|_| StoppedEarly::error(format!("writer {idx} thread")))?;
+    Ok(())
 }
 
 /// An empty batch buffer from the pool; blocks while the writers are behind.

@@ -29,6 +29,19 @@ pub const DEFAULT_UPPER_BOUND: i64 = 10000;
 pub const DEFAULT_BUCKET_SIZE: u8 = 16;
 /// One pass over the input unless memory forces more.
 pub const DEFAULT_PASSES: u32 = 1;
+/// Size of a worker → writer batch buffer (`--batch_kib`): one channel message for one
+/// writer, so smaller batches mean more sends and wake-ups. Measured 21 Dec on the full
+/// 18 Dec input (production flags, 32 threads, 2 runs each), traversal time: 16 KiB
+/// 108.9–110.5 s, 32 KiB 104.8–106.0 s, 64 KiB 98.6–98.8 s, 128 KiB 95.5–96.9 s, 256 KiB
+/// 93.2–95.0 s (4 runs), 512 KiB 90.3–93.0 s, 1 MiB 92.2–92.5 s; system time halves from
+/// 16 to 256 KiB. Flat from 256 KiB on (the 512 KiB gain is within the run-to-run spread),
+/// so the smallest size on the plateau: the pool holds `2·t² + 2·t` of them (t threads),
+/// 528 MiB at 32 threads (`bench_batch/sweep.txt`).
+pub const DEFAULT_BATCH_KIB: u32 = 256;
+/// Range of `--batch_kib`: below 16 KiB the sends dominate, above 4 MiB the pool grows
+/// large (2112 buffers at 32 threads: 8.3 GiB) for no measured gain.
+pub const MIN_BATCH_KIB: u32 = 16;
+pub const MAX_BATCH_KIB: u32 = 4096;
 
 // ==== internal values ====
 
@@ -37,19 +50,27 @@ pub const GIB: u64 = 1 << 30;
 
 // ---- memory shares of `--memory` ----
 
-/// Share for the dedup tables during traversal. The rest is headroom for the worker
-/// batches, the spill buffers, graphs in flight and allocator overhead. Production runs at
-/// 110 GB stayed below the limit with it; chosen, not measured further.
-pub const TABLE_MEMORY_PERCENT: u64 = 80;
-/// Upper bound for the worker batch buffers during traversal. The pool grows with
-/// threads², so this only caps it on many threads (see `MIN/MAX_BATCH_BYTES`).
-pub const BATCH_MEMORY_PERCENT: u64 = 5;
-/// Upper bound for the spill buffers during traversal ([`SPILL_BUFFER_BYTES`] per shard
-/// file): it caps the default shard count on small `--memory` (a given
-/// `--max_file_handles` is used as is). 8192 shards (the most file handles
-/// used) take 256 MiB, so from ~13 GiB on the handles are the limit. Chosen, not measured:
-/// fewer shards only make the files the final dedup reads larger.
-pub const SPILL_BUFFER_PERCENT: u64 = 2;
+// The dedup tables get what `--memory` leaves after the counted uses (batch pool, spill
+// buffers, read-ahead, output queues) and the headroom below; see `config/memory.rs`.
+// Production at 110 GiB peaked at 86.8 GiB with the tables at a fixed 80% (88 GiB): besides
+// the table slots (83.6 GiB) the run used ~3 GiB, while 22 GiB were held back.
+
+/// Headroom for what isn't counted (graphs in flight, allocator overhead, small
+/// structures): this much, plus [`HEADROOM_PER_THREAD_BYTES`] per worker thread, plus
+/// [`HEADROOM_PERCENT`] of `--memory`. PROVISIONAL, not measured yet: to be set from peak
+/// RSS minus the counted uses on the production input, the dense graphs and a small
+/// `--memory`, with a margin.
+pub const HEADROOM_BYTES: u64 = 256 << 20;
+/// Headroom per worker thread: up to ~3 graphs in flight per thread (queued jobs, the one
+/// being traversed), its stack and path state. PROVISIONAL (see [`HEADROOM_BYTES`]).
+pub const HEADROOM_PER_THREAD_BYTES: u64 = 32 << 20;
+/// Headroom in percent of `--memory`, for allocator overhead that grows with the heap.
+/// PROVISIONAL (see [`HEADROOM_BYTES`]).
+pub const HEADROOM_PERCENT: u64 = 3;
+/// The least the dedup tables must get per writer; fewer would evict nearly everything to
+/// disk. Below it too many threads were asked for the memory (an explicit `--threads` is an
+/// error, a detected count is lowered). Chosen, not measured.
+pub const MIN_TABLE_BYTES_PER_WRITER: u64 = 16 << 20;
 /// Share for the final dedup of the spilled shards once the tables are freed. Chosen, not
 /// measured: leaves room for the output buffers and allocator overhead.
 pub const SHARD_DEDUP_MEMORY_PERCENT: u64 = 70;
@@ -117,10 +138,6 @@ pub const FILE_QUEUE_DEPTH: usize = 8;
 
 // ---- batches ----
 
-/// Largest worker batch buffer: larger batches do not reduce channel traffic noticeably.
-pub const MAX_BATCH_BYTES: usize = 256 * 1024;
-/// Smallest worker batch buffer, the floor for many threads under a small memory cap.
-pub const MIN_BATCH_BYTES: usize = 16 * 1024;
 /// Bytes (packed sequences and accession ids) per output batch at the end of a pass and in the shard dedup. Chosen, not
 /// measured: large enough that a gzip member per batch costs little in size, small enough
 /// that many batches spread the formatting over the senders.
@@ -145,7 +162,7 @@ pub const SPILL_ZSTD_LEVEL: i32 = 1;
 /// (512 KiB window) 1.55x, 8 KiB frames 1.45x.
 pub const SPILL_BUFFER_BYTES: usize = 32 * 1024;
 /// Spill files per writer and pass when `--max_file_handles` is not given (fewer if the
-/// handle limit or [`SPILL_BUFFER_PERCENT`] is lower). Enough files for a parallel merge on
+/// handle limit is lower; their buffers are counted in the memory plan). Enough files for a parallel merge on
 /// any thread count (2 writers per thread); fewer, larger files mean fewer, larger writes.
 /// A file too large to merge in memory is split at the end, which costs one more read and
 /// write of it: on A at `--memory 32` that starts beyond ~200 GB to merge (A: 39 GB).

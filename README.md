@@ -172,23 +172,36 @@ reference and a variant); each is one row.
 
 ## Large runs: memory and performance
 
-The defaults suit most runs; only `--memory` must be given. 80% of it holds the in-memory
-dedup tables. When they are full, entries are spilled to `<outdir>/.incomplete/tmp` and deduplicated
-from there at the end, so a run with too little memory still finishes, only slower.
+The defaults suit most runs; only `--memory` must be given. Most of it holds the in-memory
+dedup tables: they get what the batch buffers between the threads, the spill and output
+buffers and a headroom for graphs in flight and allocator overhead leave, typically ~95%
+(the log's `MEMORY` line shows the split). When the tables are full, entries are spilled
+to `<outdir>/.incomplete/tmp` and deduplicated from there at the end, so a run with too
+little memory still finishes, only slower. The batch buffers grow with threads² (2112 of
+256 KiB, 528 MiB, at 32 threads): if `--threads` leaves the tables less than 16 MiB per
+writer, the run stops with the most threads that fit; detected threads are lowered to it
+with a warning.
 
 | Argument | Short | Default | Description |
 |----------|-------|---------|-------------|
-| `--memory` | | required | Memory the run may use, in GiB; 80% is used for the in-memory dedup tables |
+| `--memory` | | required | Memory the run may use, in GiB; the in-memory dedup tables get what the buffers and the headroom leave (~95%) |
 | `--threads` | | detected | Worker threads; by default the processors this process may use (CPU affinity and cgroup quota respected) |
 | `--passes` | `-p` | 1 | Divide the sequences into this many passes over all graphs (by sequence hash, so dedup stays exact). Each pass repeats the whole search and keeps its share, so less is spilled to disk. Only useful for runs that spill a lot: 2–4 passes cut the temporary disk space and can be slightly faster; more only add searches |
 | `--no_keep_graphs` | | off | With `--passes` > 1 the graphs parsed in the first pass are kept in memory, so later passes don't read and parse the input again. Their memory (about the size of the decompressed input) comes out of the dedup tables' share; the log says how much of `--memory` that is. This flag leaves it to the tables and reads the input in every pass |
 | `--bucket_size` | | 16 | Entries per bucket of the in-memory dedup tables |
-| `--max_file_handles` | | 16 per writer (2 writers per thread), fewer if 80% of RLIMIT_NOFILE (clamped 64–8192; Windows: 2048) or 2% of `--memory` (32 KiB buffer per file) is lower | Spill files open at once during traversal, over all writers. Spill files too large to merge in memory are split at the end, so more files only save that step |
+| `--max_file_handles` | | 16 per writer (2 writers per thread), fewer if 80% of RLIMIT_NOFILE (clamped 64–8192; Windows: 2048) is lower (32 KiB buffer per file) | Spill files open at once during traversal, over all writers. Spill files too large to merge in memory are split at the end, so more files only save that step |
 | `--log_level` | | info | Detail of `exceptions.log`: `info` logs what the run did (input, passes, a progress line per minute, output, warnings); `debug` adds internals (table sizing, per-writer and eviction stats, one line per graph) |
 
 Queue depths and buffer sizes are derived from `--threads` and `--memory`; the
 fixed shares and sizes behind them, with the reason for each value, are in
 `src/config/defaults.rs`, together with the argument defaults.
+
+`--batch_kib` (hidden from `--help`, default 256, 16–4096) sets the size of the batch
+buffers between the workers and the writers. Each is one message for one writer, so
+smaller batches cost traversal time (16 KiB was ~17% slower than 256 KiB on the
+production input). The pool holds `2·t² + 2·t` buffers for `t` threads (528 MiB at 32
+threads and 256 KiB), taken from the tables' share of `--memory`. A knob for
+measurements; the default is the measured best.
 
 ## Pipeline overview
 

@@ -3,16 +3,16 @@ use std::{io::Write, path::PathBuf};
 use rand::{Rng, RngExt};
 use tempfile::NamedTempFile;
 
-use clap::{Parser, error::ErrorKind};
+use clap::{CommandFactory, Parser, error::ErrorKind};
 use tracing::level_filters::LevelFilter;
 
 use crate::{
     config::{
-        Cli, LogLevel,
+        Cli, LogLevel, MemoryPlan,
         defaults::{
-            BATCH_MEMORY_PERCENT, DEFAULT_BUCKET_SIZE, DEFAULT_LIMIT, DEFAULT_LOWER_BOUND,
+            DEFAULT_BATCH_KIB, DEFAULT_BUCKET_SIZE, DEFAULT_LIMIT, DEFAULT_LOWER_BOUND,
             DEFAULT_PASSES, DEFAULT_UPPER_BOUND, DEFAULT_ZIP_LEVEL, GIB,
-            SHARD_DEDUP_MEMORY_PERCENT, SPILL_BUFFER_PERCENT, TABLE_MEMORY_PERCENT,
+            MIN_TABLE_BYTES_PER_WRITER, SHARD_DEDUP_MEMORY_PERCENT, WRITERS_PER_THREAD,
         },
         read_query_csv,
     },
@@ -39,7 +39,7 @@ fn params(exit_after_run: bool) -> RunParams {
             },
             bucket_size: 16,
             table_budget: (80 * GIB) as usize,
-            batch_budget: 0,
+            batch_bytes: 16 << 10,
             spill_budget: 0,
             max_file_handles: None,
             keep_graphs_up_to: None,
@@ -380,6 +380,29 @@ fn cli_refuses_missing_out_of_range_and_old_arguments() {
         parse(&["--upper_bound", "9223372036"]).unwrap().upper_bound,
         MAX_DA
     );
+    // the batch size: within 16 KiB-4 MiB, in KiB; hidden from --help
+    for bad in ["15", "4097", "0"] {
+        let err = parse(&["--batch_kib", bad]).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::ValueValidation,
+            "--batch_kib {bad}: {err}"
+        );
+    }
+    let batch = |args: &[&str]| {
+        RunParams::from_cli(&parse(args).unwrap())
+            .unwrap()
+            .traversal
+            .batch_bytes
+    };
+    assert_eq!(batch(&["--batch_kib", "64"]), 64 << 10);
+    assert_eq!(batch(&["--batch_kib", "4096"]), 4 << 20);
+    assert!(
+        !Cli::command()
+            .render_help()
+            .to_string()
+            .contains("batch_kib")
+    );
     let no_memory = ["x", "-g", "a", "-q", "b", "-o", "c", "--memory", "0"];
     let err = Cli::try_parse_from(no_memory).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ValueValidation, "{err}");
@@ -410,7 +433,7 @@ fn run_params_follow_the_command_line() {
         "2",
     ])
     .unwrap();
-    let p = RunParams::from_cli(&cli);
+    let p = RunParams::from_cli(&cli).unwrap();
     assert_eq!(
         p.traversal.limits,
         PathLimits {
@@ -427,12 +450,14 @@ fn run_params_follow_the_command_line() {
     let memory = 10 * GIB;
     assert_eq!(p.memory, memory);
     let share = |percent: u64| memory / 100 * percent;
-    assert_eq!(p.traversal.table_budget as u64, share(TABLE_MEMORY_PERCENT));
-    assert_eq!(p.traversal.batch_budget as u64, share(BATCH_MEMORY_PERCENT));
-    assert_eq!(p.traversal.spill_budget as u64, share(SPILL_BUFFER_PERCENT));
+    let batch_bytes = (DEFAULT_BATCH_KIB as usize) << 10;
+    let plan = MemoryPlan::new(memory, 3, batch_bytes).unwrap();
+    assert_eq!(p.traversal.table_budget as u64, plan.tables);
+    assert_eq!(p.traversal.batch_bytes, batch_bytes);
+    assert_eq!(p.traversal.spill_budget as u64, plan.spill_buffers);
     assert_eq!(p.dedup_budget, share(SHARD_DEDUP_MEMORY_PERCENT));
 
-    let zip = |args: &[&str]| RunParams::from_cli(&parse(args).unwrap()).zip;
+    let zip = |args: &[&str]| RunParams::from_cli(&parse(args).unwrap()).unwrap().zip;
     assert_eq!(zip(&["--zip_level", "6"]), Some(6));
     assert_eq!(zip(&["--no_zip", "--zip_level", "6"]), None);
 }
@@ -441,4 +466,82 @@ fn run_params_follow_the_command_line() {
 fn log_levels_map_to_filters() {
     assert_eq!(LogLevel::Info.filter(), LevelFilter::INFO);
     assert_eq!(LogLevel::Debug.filter(), LevelFilter::DEBUG);
+}
+
+/// The tables get what the counted uses and the headroom leave: on the production setting
+/// (110 GiB, 32 threads, 256 KiB batches) far more than the old fixed 80%, and every part
+/// adds up to `--memory`.
+#[test]
+fn the_tables_get_what_the_rest_leaves() {
+    let memory = 110 * GIB;
+    let plan = MemoryPlan::new(memory, 32, 256 << 10).unwrap();
+    // 2112 buffers of 256 KiB
+    assert_eq!(plan.batch_pool, 2112 * (256 << 10));
+    assert_eq!(
+        plan.tables
+            + plan.batch_pool
+            + plan.spill_buffers
+            + plan.read_ahead
+            + plan.output
+            + plan.headroom,
+        memory
+    );
+    let percent = plan.tables as f64 * 100.0 / memory as f64;
+    assert!((90.0..99.0).contains(&percent), "{percent:.1}%");
+
+    // more threads or larger batches leave the tables less
+    let more = MemoryPlan::new(memory, 64, 256 << 10).unwrap();
+    assert!(more.tables < plan.tables);
+    let larger = MemoryPlan::new(memory, 32, 1 << 20).unwrap();
+    assert!(larger.tables < plan.tables);
+}
+
+/// Too many threads for the memory: the plan doesn't fit beyond `max_threads`, an explicit
+/// `--threads` is an error naming the most that fit, a detected count is lowered to it.
+#[test]
+fn too_many_threads_for_the_memory_are_refused_or_lowered() {
+    let memory = GIB;
+    let batch = 256 << 10;
+    let max = MemoryPlan::max_threads(memory, batch);
+    assert!(max >= 2, "the test fixtures run 2 threads in 1 GiB: {max}");
+    let at_max = MemoryPlan::new(memory, max, batch).unwrap();
+    let writers = (WRITERS_PER_THREAD * max) as u64;
+    assert!(at_max.tables >= writers * MIN_TABLE_BYTES_PER_WRITER);
+    assert!(MemoryPlan::new(memory, max + 1, batch).is_none());
+
+    let err = MemoryPlan::for_threads(memory, max + 1, true, batch).unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains(&format!("--threads {}", max + 1)) && msg.contains(&format!("at most {max}")),
+        "{msg}"
+    );
+    let lowered = MemoryPlan::for_threads(memory, 1000, false, batch).unwrap();
+    assert_eq!(lowered.threads, max);
+    // a fitting count is used as is, explicit or not
+    for explicit in [true, false] {
+        assert_eq!(
+            MemoryPlan::for_threads(memory, 2, explicit, batch)
+                .unwrap()
+                .threads,
+            2
+        );
+    }
+    // the command line (`parse` gives --memory 10): an explicit count beyond the most is an
+    // error before the run
+    let too_many = (MemoryPlan::max_threads(10 * GIB, batch) + 1).to_string();
+    let cli = parse(&["--threads", &too_many]).unwrap();
+    assert!(RunParams::from_cli(&cli).is_err());
+}
+
+/// Memory too small for even one thread is an error, whatever the thread count.
+#[test]
+fn memory_too_small_for_one_thread_is_an_error() {
+    // below the fixed reservations (output queues, read-ahead, headroom)
+    let tiny = 200 << 20;
+    assert_eq!(MemoryPlan::max_threads(tiny, 256 << 10), 0);
+    let err = MemoryPlan::for_threads(tiny, 1, false, 256 << 10).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("too small even for 1 worker thread"),
+        "{err:#}"
+    );
 }

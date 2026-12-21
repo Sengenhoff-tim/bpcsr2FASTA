@@ -40,7 +40,7 @@ fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
     let cli = Cli::parse();
     *log_guard = Some(init_logging(cli.log_level.filter())?);
     let config = Config::load(cli)?;
-    let params = RunParams::from_cli(&config.cli);
+    let params = RunParams::from_cli(&config.cli)?;
     let limits = &params.traversal.limits;
     info!(
         "CONFIG: {} GiB memory, max {} variants, {} modifications, {} missed cleavages; \

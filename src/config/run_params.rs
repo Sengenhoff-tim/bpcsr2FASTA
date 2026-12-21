@@ -1,12 +1,11 @@
 use std::path::PathBuf;
 
+use anyhow::Result;
 use tracing::info;
 
+use super::memory::MemoryPlan;
 use crate::{
-    config::defaults::{
-        BATCH_MEMORY_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, SPILL_BUFFER_PERCENT,
-        TABLE_MEMORY_PERCENT,
-    },
+    config::defaults::{GIB, SHARD_DEDUP_MEMORY_PERCENT},
     graph::PathLimits,
     output::OutputStats,
     support::count,
@@ -36,34 +35,40 @@ pub struct RunParams {
 }
 
 impl RunParams {
-    /// Splits `--memory` into the tables' and the batches' share during traversal and
-    /// the shard dedup's share at the end (see `config::defaults`).
-    pub fn from_cli(cli: &Cli) -> Self {
+    /// Splits `--memory` during the traversal ([`MemoryPlan`]: the tables get what the
+    /// counted uses and the headroom leave) and gives the shard dedup its share at the end.
+    /// Fails if an explicit `--threads` leaves the tables too little; a detected thread
+    /// count is lowered instead.
+    pub fn from_cli(cli: &Cli) -> Result<Self> {
         let memory = cli.memory as u64 * GIB;
         let share = |percent: u64| memory / 100 * percent;
-        Self {
+        let batch_bytes = (cli.batch_kib as usize) << 10;
+        let (threads, explicit) = worker_threads(cli.threads);
+        let plan = MemoryPlan::for_threads(memory, threads, explicit, batch_bytes)?;
+        plan.log(memory);
+        Ok(Self {
             outdir: cli.outdir.clone(),
             zip: (!cli.no_zip).then_some(cli.zip_level),
             passes: cli.passes as usize,
             keep_graphs: !cli.no_keep_graphs,
             traversal: TraversalParams {
-                threads: worker_threads(cli.threads),
+                threads: plan.threads,
                 limits: PathLimits {
                     variants: cli.max_variants,
                     ptms: cli.max_ptms,
                     missed_cleavages: cli.max_missed_cleavages,
                 },
                 bucket_size: cli.bucket_size as usize,
-                table_budget: share(TABLE_MEMORY_PERCENT) as usize,
-                batch_budget: share(BATCH_MEMORY_PERCENT) as usize,
-                spill_budget: share(SPILL_BUFFER_PERCENT) as usize,
+                table_budget: plan.tables as usize,
+                batch_bytes,
+                spill_budget: plan.spill_buffers as usize,
                 max_file_handles: cli.max_file_handles,
                 keep_graphs_up_to: None,
             },
             memory,
             dedup_budget: share(SHARD_DEDUP_MEMORY_PERCENT),
             exit_after_run: true,
-        }
+        })
     }
 
     /// What happens to the dedup tables after the traversal. `spill_need` is the memory
@@ -99,17 +104,17 @@ impl RunParams {
     }
 }
 
-/// `--threads` if given, else the processors this process may use.
-fn worker_threads(arg: Option<u64>) -> usize {
+/// `--threads` if given, else the processors this process may use; and whether given.
+fn worker_threads(arg: Option<u64>) -> (usize, bool) {
     match arg {
         Some(n) => {
             info!("CONFIG: {} (--threads)", count(n, "worker thread"));
-            n as usize
+            (n as usize, true)
         }
         None => {
             let n = std::thread::available_parallelism().map_or(1, |n| n.get());
             info!("CONFIG: {} (detected)", count(n, "worker thread"));
-            n
+            (n, false)
         }
     }
 }

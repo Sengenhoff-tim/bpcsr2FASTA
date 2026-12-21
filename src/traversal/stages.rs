@@ -66,13 +66,12 @@ pub(super) fn spawn_workers<'s>(
     rx_reuse: Receiver<WorkerBatch>,
 ) -> Result<Stage<'s, Sender<TraversalJob>, Instant>> {
     let (tx_jobs, rx_jobs) = bounded::<TraversalJob>(sizing.queue_depth);
-    let batch_bytes = sizing.batch_bytes;
     let handles = (0..sizing.threads)
         .map(|idx| {
             let (rx_jobs, rx_reuse, txs_writer) =
                 (rx_jobs.clone(), rx_reuse.clone(), txs_writer.clone());
             spawn_scoped(s, format!("worker {idx}"), move || {
-                worker_loop(rx_jobs, rx_reuse, txs_writer, ctx, filter, batch_bytes)
+                worker_loop(rx_jobs, rx_reuse, txs_writer, ctx, filter)
             })
         })
         .collect::<Result<_>>()?;

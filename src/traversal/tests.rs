@@ -3,13 +3,13 @@
 
 use super::{
     PassReport, TraversalJob, TraversalParams, WorkerBatch, WorkerRecord,
+    batch::MAX_SEQ_BYTES,
     sizing::Sizing,
     worker::{pass_of, writer_of},
 };
 use crate::{
     config::defaults::{
-        JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES,
-        WRITERS_PER_THREAD,
+        JOBS_PER_THREAD, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES, WRITERS_PER_THREAD,
     },
     dedup::{PartitionReport, ShardFile, TableConfig, TableStats},
     graph::{PathLimits, ProteinGraph, RawEdge, RawNode},
@@ -43,9 +43,53 @@ fn mem_buffer_roundtrip() {
         ]
     );
     assert_eq!(buf.len(), 3);
-    assert!(buf.byte_len() >= 8);
+    // 14 header bytes per record, then the sequence
+    assert_eq!(buf.byte_len(), 3 * 14 + 3 + 5);
     buf.clear();
     assert!(buf.is_empty());
+    assert_eq!(buf.iter().count(), 0);
+}
+
+#[test]
+fn a_batch_filled_by_its_fit_check_never_grows() {
+    let mut buf = WorkerBatch::with_capacity(1000);
+    let cap = buf.capacity();
+    let seq = [7u8; 10];
+    let mut pushed = 0;
+    while buf.fits(seq.len()) {
+        buf.push(pushed, 1, &seq);
+        pushed += 1;
+    }
+    assert_eq!(buf.capacity(), cap);
+    // full to within one record
+    assert!(
+        cap - buf.byte_len() < 14 + seq.len(),
+        "{} of {cap}",
+        buf.byte_len()
+    );
+    assert_eq!(buf.len() as u64, pushed);
+    assert!(buf.iter().map(|r| r.hash).eq(0..pushed));
+    // cleared, it holds as many again without growing
+    buf.clear();
+    assert!(buf.fits(seq.len()));
+    assert_eq!(buf.capacity(), cap);
+}
+
+#[test]
+fn record_lengths_up_to_the_two_byte_limit_round_trip() {
+    let long = vec![0xABu8; MAX_SEQ_BYTES];
+    let mut buf = WorkerBatch::with_capacity(16);
+    // no room in a small buffer, and nothing longer than the limit ever fits
+    assert!(!buf.fits(long.len()));
+    assert!(!WorkerBatch::with_capacity(1 << 20).fits(MAX_SEQ_BYTES + 1));
+    assert!(WorkerBatch::with_capacity(1 << 20).fits(MAX_SEQ_BYTES));
+    // an empty buffer takes a record too large for it by growing
+    buf.push(9, 8, &long);
+    buf.push(1, 2, b"x");
+    let recs: Vec<_> = buf.iter().collect();
+    assert_eq!(recs.len(), 2);
+    assert_eq!((recs[0].hash, recs[0].acc, recs[0].seq), (9, 8, &long[..]));
+    assert_eq!((recs[1].hash, recs[1].acc, recs[1].seq), (1, 2, &b"x"[..]));
 }
 
 // ---- jobs ----
@@ -152,7 +196,7 @@ fn big_graphs_are_also_cut_below_branching_starts() {
 
 // ---- sizes ----
 
-fn params(threads: usize, max_file_handles: Option<u32>, batch_budget: usize) -> TraversalParams {
+fn params(threads: usize, max_file_handles: Option<u32>) -> TraversalParams {
     TraversalParams {
         threads,
         limits: PathLimits {
@@ -162,7 +206,7 @@ fn params(threads: usize, max_file_handles: Option<u32>, batch_budget: usize) ->
         },
         bucket_size: 16,
         table_budget: 64 << 20,
-        batch_budget,
+        batch_bytes: 16 << 10,
         spill_budget: usize::MAX,
         max_file_handles,
         keep_graphs_up_to: None,
@@ -171,7 +215,7 @@ fn params(threads: usize, max_file_handles: Option<u32>, batch_budget: usize) ->
 
 #[test]
 fn sizes_follow_the_thread_count() {
-    let s = Sizing::new(&params(4, Some(100), 1 << 30));
+    let s = Sizing::new(&params(4, Some(100)));
     assert_eq!(s.threads, 4);
     assert_eq!(s.n_writers, WRITERS_PER_THREAD * 4);
     assert_eq!(s.queue_depth, JOBS_PER_THREAD * 4);
@@ -183,28 +227,25 @@ fn sizes_follow_the_thread_count() {
         TableConfig::from_budget((64 << 20) / s.n_writers, 16)
     );
 
-    let one = Sizing::new(&params(0, Some(100), 0));
+    let one = Sizing::new(&params(0, Some(100)));
     assert_eq!(one.threads, 1, "at least one worker");
 }
 
 #[test]
 fn batch_buffers_and_shards_stay_within_their_bounds() {
-    assert_eq!(
-        Sizing::new(&params(2, Some(8), 0)).batch_bytes,
-        MIN_BATCH_BYTES
-    );
-    assert_eq!(
-        Sizing::new(&params(2, Some(8), usize::MAX)).batch_bytes,
-        MAX_BATCH_BYTES
-    );
-    let s = Sizing::new(&params(2, Some(8), 0));
-    let between = Sizing::new(&params(2, Some(8), s.pool_size * 100_000));
-    assert_eq!(between.batch_bytes, 100_000);
+    // the batch size is taken as given, whatever the thread count
+    for threads in [1, 2, 64] {
+        let p = TraversalParams {
+            batch_bytes: 100_000,
+            ..params(threads, Some(8))
+        };
+        assert_eq!(Sizing::new(&p).batch_bytes, 100_000);
+    }
     // fewer handles than writers: still one shard each
-    assert_eq!(Sizing::new(&params(8, Some(3), 0)).n_shards, 1);
+    assert_eq!(Sizing::new(&params(8, Some(3))).n_shards, 1);
     // by default SHARDS_PER_WRITER, fewer if the spill buffers' memory is lower; given
     // handles are used as is
-    let mut p = params(2, None, 0);
+    let mut p = params(2, None);
     p.spill_budget = usize::MAX;
     assert_eq!(Sizing::new(&p).n_shards, SHARDS_PER_WRITER);
     p.spill_budget = 40 * SPILL_BUFFER_BYTES + 1;
@@ -346,7 +387,7 @@ fn kept_graphs_spare_later_passes_the_input() {
         let sink = OutputSink::spawn(&dir.path().join("out"), None).unwrap();
         let params = TraversalParams {
             keep_graphs_up_to,
-            ..params(2, Some(8), 0)
+            ..params(2, Some(8))
         };
         let mut traversal = Traversal::new(
             &params,
@@ -400,7 +441,7 @@ fn a_writer_that_cannot_spill_exits_with_the_reason() {
         let params = TraversalParams {
             table_budget: 0,
             bucket_size: 1,
-            ..params(1, Some(8), 0)
+            ..params(1, Some(8))
         };
         let graphs = open_graphs(&dir.join("database.bpcsr")).unwrap();
         let tmp = dir.join("locked/tmp");

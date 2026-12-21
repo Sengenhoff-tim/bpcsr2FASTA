@@ -7,10 +7,10 @@ use tracing::level_filters::LevelFilter;
 
 use crate::{
     config::defaults::{
-        DEFAULT_BUCKET_SIZE, DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_PASSES,
-        DEFAULT_UPPER_BOUND, DEFAULT_ZIP_LEVEL, FILE_HANDLE_PERCENT, MAX_FILE_HANDLES,
-        MIN_FILE_HANDLES, SHARD_DEDUP_MEMORY_PERCENT, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES,
-        SPILL_BUFFER_PERCENT, TABLE_MEMORY_PERCENT, WINDOWS_FILE_HANDLES, WRITERS_PER_THREAD,
+        DEFAULT_BATCH_KIB, DEFAULT_BUCKET_SIZE, DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_PASSES,
+        DEFAULT_UPPER_BOUND, DEFAULT_ZIP_LEVEL, FILE_HANDLE_PERCENT, MAX_BATCH_KIB,
+        MAX_FILE_HANDLES, MIN_BATCH_KIB, MIN_FILE_HANDLES, SHARD_DEDUP_MEMORY_PERCENT,
+        SHARDS_PER_WRITER, SPILL_BUFFER_BYTES, WINDOWS_FILE_HANDLES, WRITERS_PER_THREAD,
     },
     graph::{MAX_PTMS, MAX_VARIANTS},
     model::MAX_DA,
@@ -136,6 +136,18 @@ pub struct Cli {
     )]
     pub bucket_size: u8,
 
+    /// Size of a worker → writer batch buffer, in KiB. A tuning knob, hidden from --help:
+    /// smaller batches cost traversal time (16 KiB was ~17% slower than 256 KiB), and the
+    /// batch pool holds 2·threads² + 2·threads of them.
+    #[arg(
+        long = "batch_kib",
+        value_name = "KiB",
+        default_value_t = DEFAULT_BATCH_KIB,
+        value_parser = clap::value_parser!(u32).range(MIN_BATCH_KIB as i64..=MAX_BATCH_KIB as i64),
+        hide = true
+    )]
+    pub batch_kib: u32,
+
     /// Divide the sequences into this many passes over all graphs (by sequence hash, so
     /// dedup stays exact). Each pass repeats the whole search and keeps its share, so less
     /// is spilled to disk. Only useful for runs that spill a lot: 2-4 passes cut the
@@ -176,14 +188,14 @@ pub struct Cli {
         long = "memory",
         value_name = "GIB",
         value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..),
-        help = format!("Memory the run may use, in GiB. During traversal {TABLE_MEMORY_PERCENT}% is used for the in-memory dedup tables (results that do not fit are spilled to disk), {SHARD_DEDUP_MEMORY_PERCENT}% for the final dedup of spilled files.")
+        help = format!("Memory the run may use, in GiB. During traversal the in-memory dedup tables get what the batch buffers between the threads (growing with threads²), the spill and output buffers and a headroom leave, typically ~95% (results that do not fit are spilled to disk); the final dedup of spilled files uses {SHARD_DEDUP_MEMORY_PERCENT}%. The log's MEMORY line shows the split. Too many --threads for it is an error (detected threads are lowered).")
     )]
     pub memory: usize,
 
     #[arg(
         long = "max_file_handles",
         value_name = "N",
-        help = format!("Spill files open at once during traversal, over all writers ({WRITERS_PER_THREAD} per thread). Defaults to {SHARDS_PER_WRITER} per writer, fewer if {FILE_HANDLE_PERCENT}% of RLIMIT_NOFILE (clamped between {MIN_FILE_HANDLES} and {MAX_FILE_HANDLES}; Windows: {WINDOWS_FILE_HANDLES}) or {SPILL_BUFFER_PERCENT}% of --memory ({} KiB buffer per file) is lower. Spill files too large to merge in memory are split at the end, so more files only save that step.", SPILL_BUFFER_BYTES >> 10)
+        help = format!("Spill files open at once during traversal, over all writers ({WRITERS_PER_THREAD} per thread). Defaults to {SHARDS_PER_WRITER} per writer, fewer if {FILE_HANDLE_PERCENT}% of RLIMIT_NOFILE (clamped between {MIN_FILE_HANDLES} and {MAX_FILE_HANDLES}; Windows: {WINDOWS_FILE_HANDLES}) is lower ({} KiB buffer per file). Spill files too large to merge in memory are split at the end, so more files only save that step.", SPILL_BUFFER_BYTES >> 10)
     )]
     pub max_file_handles: Option<u32>,
 }

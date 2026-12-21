@@ -5,8 +5,7 @@ use tracing::debug;
 
 use crate::{
     config::defaults::{
-        JOBS_PER_THREAD, MAX_BATCH_BYTES, MIN_BATCH_BYTES, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES,
-        WRITERS_PER_THREAD,
+        JOBS_PER_THREAD, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES, WRITERS_PER_THREAD,
     },
     dedup::TableConfig,
     graph::PathLimits,
@@ -22,9 +21,9 @@ pub struct TraversalParams {
     pub bucket_size: usize,
     /// memory for all dedup tables together
     pub table_budget: usize,
-    /// upper bound for the worker → writer batch pool (buffers are at most
-    /// [`MAX_BATCH_BYTES`] each)
-    pub batch_budget: usize,
+    /// size of a worker → writer batch buffer (`--batch_kib`); the pool holds
+    /// [`Sizing::pool_size`] of them
+    pub batch_bytes: usize,
     /// upper bound for the spill buffers of all writers ([`SPILL_BUFFER_BYTES`] per shard
     /// file), which caps the default shard count
     pub spill_budget: usize,
@@ -72,8 +71,7 @@ impl Sizing {
             n_writers,
             queue_depth: threads * JOBS_PER_THREAD,
             pool_size,
-            // the pool grows with threads², so the budget only caps it
-            batch_bytes: (params.batch_budget / pool_size).clamp(MIN_BATCH_BYTES, MAX_BATCH_BYTES),
+            batch_bytes: params.batch_bytes,
             table: TableConfig::from_budget(params.table_budget / n_writers, params.bucket_size),
             n_shards,
         }

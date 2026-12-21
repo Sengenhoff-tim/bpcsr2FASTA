@@ -23,6 +23,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use crossbeam_channel::{Receiver, Sender, bounded};
+use tracing::debug;
 
 use crate::{
     config::defaults::OUTPUT_QUEUE_DEPTH,
@@ -164,8 +165,11 @@ fn sink_loop(
     // arrive; few batches wait here.
     let mut early: BTreeMap<u64, FormattedBatch> = BTreeMap::new();
     let mut next_id = 0u64;
+    // the most batches waiting at once: their memory is not counted in `MemoryPlan`
+    let mut most_early = 0usize;
     for batch in rx {
         early.insert(batch.first_id, batch);
+        most_early = most_early.max(early.len());
         while let Some(batch) = early.remove(&next_id) {
             next_id += batch.ids;
             peptide_count += batch.peptides;
@@ -178,6 +182,7 @@ fn sink_loop(
         "metadata.bin incomplete: ids from {next_id} were reserved but never sent ({BUG})"
     );
 
+    debug!("OUTPUT: at most {most_early} formatted batches waited for an earlier one");
     if peptide_count == 0 {
         // an empty file is no valid gzip file, an empty member is
         peptides.write(encode(Vec::new(), zip)?)?;

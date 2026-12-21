@@ -418,7 +418,59 @@ incl. tests in 8–9 files; nothing touches the traversal.
 - [x] **7. Docs**: README query file section (strict: header exactly `lower,upper`, two
   columns, finite, 0–9,223,372,036 Da) and exit codes (the empty-input errors); `-q` help
   says the format is strict.
-- [ ] **Batch pool: measured static size, tables get the rest.** The batch pool has
+- [x] **`--batch_kib`** (21 Dec; built and tested after the sweep): hidden flag, 16–4096 KiB, default 256 (`DEFAULT_BATCH_KIB`; sweep extension
+  21 Dec, traversal: 256 KiB 93.2–95.0 s over 4 runs, 512 KiB 90.3/93.0 s, 1 MiB
+  92.5/92.2 s, peak RSS +0.5/+1.5 GiB, counts identical: plateau from 256 KiB, kept);
+  replaces `BATCH_MEMORY_PERCENT` and the 16/256 KiB
+  clamp (`TraversalParams.batch_budget` → `batch_bytes`). Tests: the CLI range and hidden
+  help, `batch_buffers_and_shards_stay_within_their_bounds`.
+- [x] **Inline batch records, flush on the fit check** (21 Dec). `WorkerBatch` was two
+  Vecs (sequences, 24-byte `RecRef`) split 50/50 and sent at `byte_len >= batch_bytes`:
+  the record half overflowed and doubled, so a buffer held ~1.25–1.5x `batch_bytes`,
+  uncounted. Now one `Vec<u8>`, each record `hash(8)|acc(4)|len(u16)|seq`; the worker
+  sends the batch when the next record doesn't fit (`fits`, cold `make_room`), so a buffer
+  never grows (an empty one takes any record; > 65,535 packed bytes is an error naming
+  `--upper_bound`). The pool is exactly `count × batch_bytes`, and 14 instead of 24 header
+  bytes put ~1.45x the records into a batch of the same size. Hot path on the cut
+  (`bench_new_input/inline.txt`, `inline2.txt`, 3 rounds alternating each): traversal
+  9.2–9.4 s both, output digest equal (`64ca5ffff021`); user CPU +2% with four
+  `extend_from_slice` per record, gone with one header write (345.1 vs 347.2 s, within
+  run-to-run spread: the old layout alone measured 338–346 s); `dfs` 470 → 403
+  instructions. Open: with more records per batch, 128 KiB may now be on the plateau
+  (re-measure 128 vs 256 KiB on A when the machine is free).
+- [ ] **Memory model and thread guard: built and tested 21 Dec, NOT MEASURED YET**
+  (`config/memory.rs`, `MemoryPlan`; steps 3–4 below). Tables = `--memory` − batch pool −
+  spill buffers (writers × 16 shards × 32 KiB) − read-ahead (5 × 4 MiB) − output queues
+  (80 batches × 3 MiB) − headroom; `TABLE_MEMORY_PERCENT` and `SPILL_BUFFER_PERCENT` are
+  gone. Headroom PROVISIONAL: 256 MiB + 32 MiB/thread + 3% of `--memory` (~95% tables at
+  110 GiB / 32 threads; ~400 MiB of tables for the fixtures' 1 GiB / 2 threads). Guard:
+  less than `MIN_TABLE_BYTES_PER_WRITER` (16 MiB) per writer → explicit `--threads` is an
+  error naming `max_threads`, detected ones are lowered with a warning, < 1 thread is an
+  error. `RunParams::from_cli` returns `Result` (main: before the input is opened). Log:
+  one `MEMORY:` line. To do:
+  1. ~~build, test, clippy~~ done 21 Dec (`the_tables_get_what_the_rest_leaves`,
+     `too_many_threads_for_the_memory_are_refused_or_lowered`,
+     `memory_too_small_for_one_thread_is_an_error`). Checked on the cut: `--memory 1
+     --threads 64` stops before reading ("at most 6 threads fit"); 16 GiB / 8 threads
+     logs tables 15080 MiB (92.0%), headroom 1003 MiB, peak RSS 14.4 GiB (the cut fills
+     too little of the tables to say anything about the headroom). Read-ahead counted as
+     `DEPTH + 1` blocks (the reader fills one while 4 wait); the output reservation is an
+     upper bound (a file queue entry holds one of a batch's two parts);
+  2. **measure the headroom**: peak RSS (time -v) minus the counted uses, on A (110 GiB),
+     the 200 dense graphs, a small `--memory` (e.g. 4 GiB) and many threads; set the three
+     constants with a margin. Until then the 95% may be too much: an OOM kill leaves no
+     message (watch RSS against `--memory` on the first production runs);
+  3. measure the gain on A: spill volume, evictions and wall with ~95% vs 80% tables;
+  4. the end of the traversal: `memory − table_budget` is now small, so the merge frees the
+     tables (~7 s) whenever anything spilled; check that this is fine or count it.
+  Also in 2.: log the largest size of the output thread's reorder map (`early` in
+  `sink_loop`, unbounded; guess ≤ ~one batch per sender, ~192 MiB at 32 threads); count or
+  bound it if it is large.
+  Not counted (on purpose, check in 2.): the zstd compressor per writer, gzip encoder
+  state per sender during the drain, kept graphs (reserved from the tables as before).
+- [x] **Batch pool: measured static size, tables get the rest** (21 Dec: 1. sweep, 2.
+  `--batch_kib` default 256, 3.–4. `MemoryPlan`, see the two items above; the spill-file
+  half of 4. is still open: every writer needs one file within the handle limit). The batch pool has
   `2·t² + 2·t` buffers; today their size is 5% of `--memory` / buffers, clamped to
   16–256 KiB (`BATCH_MEMORY_PERCENT`, `MIN/MAX_BATCH_BYTES`). The 5% is neither a cap (the
   16 KiB floor overrides it: `--memory 1` with 1000 threads allocated 2,002,000 buffers,
@@ -566,9 +618,8 @@ incl. tests in 8–9 files; nothing touches the traversal.
   `a_pass_thread_that_stopped_early_lets_the_cause_report` (child process); each caught
   its mutation (no record, no grace). Hot path (the worker's send error branch): see the
   timing in `bench_new_input/errmsg.txt`.
-- [ ] **Clearer error messages, round 2: written 21 Dec, NOT BUILT OR TESTED YET** (written
-  while the batch sweep ran; no build then). To do: `cargo build`, `cargo test`, clippy,
-  then the tests below.
+- [ ] **Clearer error messages, round 2: committed 21 Dec (`d4f3d53`), builds, clippy
+  clean, the existing tests pass; ITS OWN TESTS BELOW ARE NOT WRITTEN YET.
   1. Wrong input file: graph 1's errors say `reading graph 1 of X (not a ProtGraph .bpcsr
      file?)` (`traversal/reader.rs`). Open: a plausibility check before allocating. A FASTA
      reads `>sp|` as ~1.04e9 accessions, then `read_until(0)` buffers the whole file, and
