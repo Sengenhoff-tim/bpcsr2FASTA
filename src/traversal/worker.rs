@@ -1,6 +1,8 @@
 //! Worker thread of a pass: searches jobs and batches the peptides per writer, keeping
 //! only the peptides of its pass when passes split the sequences ([`PassFilter`]).
 
+use std::time::Instant;
+
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender};
 use xxhash_rust::xxh64::xxh64;
@@ -29,7 +31,7 @@ impl PassFilter {
 
 /// Traverses jobs and batches the results per writer, only those `filter` keeps if
 /// given. When the job channel closes (the pass is traversed), sends the partially filled
-/// batches and returns.
+/// batches and returns when it ran out of jobs.
 pub fn worker_loop(
     rx_jobs: Receiver<TraversalJob>,
     rx_reuse: Receiver<WorkerBatch>,
@@ -37,7 +39,7 @@ pub fn worker_loop(
     ctx: &TraversalContext,
     filter: Option<PassFilter>,
     batch_bytes: usize,
-) -> Result<()> {
+) -> Result<Instant> {
     let n_writers = txs_writer.len();
     let mut batches: Vec<WorkerBatch> = (0..n_writers)
         .map(|_| take_empty(&rx_reuse))
@@ -49,36 +51,30 @@ pub fn worker_loop(
     for job in rx_jobs {
         let graph = &job.graph;
         let acc = graph.acc_id();
-        graph.traverse_root_edges(
-            ctx,
-            job.root_edges,
-            job.inner,
-            &mut path,
-            &mut codes,
-            &mut |_, codes| {
-                pack_codes_into(&mut sequence_buffer, codes.iter().copied());
-                let (hash, idx) = route(&sequence_buffer, n_writers);
-                if filter.is_some_and(|f| !f.keeps(hash)) {
-                    return Ok(());
-                }
-                batches[idx].push(hash, acc, &sequence_buffer);
-                if batches[idx].byte_len() >= batch_bytes {
-                    let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);
-                    txs_writer[idx]
-                        .send(full)
-                        .context("writer thread stopped early")?;
-                }
-                Ok(())
-            },
-        )?;
+        graph.traverse_units(ctx, job.units(), &mut path, &mut codes, &mut |_, codes| {
+            pack_codes_into(&mut sequence_buffer, codes.iter().copied());
+            let (hash, idx) = route(&sequence_buffer, n_writers);
+            if filter.is_some_and(|f| !f.keeps(hash)) {
+                return Ok(());
+            }
+            batches[idx].push(hash, acc, &sequence_buffer);
+            if batches[idx].byte_len() >= batch_bytes {
+                let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);
+                txs_writer[idx]
+                    .send(full)
+                    .context("writer thread stopped early")?;
+            }
+            Ok(())
+        })?;
     }
+    let done = Instant::now();
 
     for (batch, tx) in batches.into_iter().zip(&txs_writer) {
         if !batch.is_empty() {
             tx.send(batch).context("writer thread stopped early")?;
         }
     }
-    Ok(())
+    Ok(done)
 }
 
 /// An empty batch buffer from the pool; blocks while the writers are behind.

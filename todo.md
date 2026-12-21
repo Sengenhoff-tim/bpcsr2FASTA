@@ -40,21 +40,94 @@ A on the new input (same 16 Dec reader binary as before, `--threads 16 --memory 
 | merge | 70–100 s | 75–92 s |
 | wall | 1:50–2:19 | 5:11–5:38 |
 
-The reader follows the workers ("graphs read" = "traversal done"): the traversal is the
-limit. Isoform paths mostly repeat canonical sequence, so most of the work finds peptides
-already found, and the tables overflow into a 4× larger spill.
+Isoform paths mostly repeat canonical sequence, so most of the work finds peptides
+already found, and the tables overflow into a 4× larger spill. "Traversal done" (the PASS
+line) includes draining the tables to the output, see below.
 
-- [ ] **Timing table on the new input**: a production-style run (32 threads, production
-  `--memory`) under samply with `--log_level debug`, replacing the 7 Dec table above; once
-  with plain output and once with `--zip`, which gzips only the output files and costs CPU
-  in the writers' drain. Check the disk space the spill needs at that size: spill files are
-  always zstd-compressed (fixed `SPILL_ZSTD_LEVEL`), `--zip` does not shrink them.
-- [ ] **Profile the traversal** on that run: where the 242 s go (path enumeration, hashing,
-  writer inserts, channel waits) and how much of it produces duplicates.
+**Production-style run, profiled** (21 Dec, HEAD `9037454` with line tables, production
+flags: `--threads 32 --memory 110 -v 3 --max_ptms 3 -c 30 -l 500 -u 5000`, plain output,
+`--log_level debug`, under samply; `/home/ubuntu/bench_new_input/plain`: log, `time -v`,
+busy cores per second `cpu.txt`, profile). Wall 4:46.6, user 3196 s, sys 751 s, peak RSS
+87.6 GiB, output 42.4 GB, written to disk 43.3 GB (the 66 GB of spill was deleted before
+writeback). Busy cores averaged 13.7 of 32. The 18 Dec pipeline run of the same input
+(Docker image of that morning) matches: traversal 4:55, ~11.7 cores on average, merge 5.7 s.
+Small probes overlapped the last ~60 s of the tail, when the reader used 1.5–2 cores.
+
+| Time | What runs | Busy cores | Limited by |
+|---|---|---|---|
+| 0–3 s | table setup (2.7 s) | – | – |
+| 3–78 s | small graphs | ~11 | the reader thread |
+| 80–160 s | large graphs (ids ~13k–23k) | ~30 | CPU: workers ~17, writers ~13 cores |
+| 160–188 s | small graphs (20k graphs in 10 s) | ~12 | the reader thread |
+| 188–277 s | writers drain the tables to the output | ~1.5 | disk writes |
+| 277–282 s | spill merge | – | – |
+
+- **Reader-bound phases (~105 s).** The reader (main thread) is on CPU 90–92% there, the
+  workers wait for jobs (`worker.rs:49`, ~64% of their CPU in that phase is channel
+  overhead). ~85% of the reader's time is in `send_jobs`, inside libc: most likely the
+  futex wake per job (no kernel stacks in the profile: confirm with `strace -c`/`perf
+  trace` on a small input); parsing is ~15%. 15.7M jobs for 47,707 graphs (most graphs 3–100
+  jobs of ≤ 64 root edges), ~150k jobs/s in phase 1.
+- **Drain tail (~90 s), disk-bound.** No worker runs after ~188 s. 42.4 GB in ~87 s ≈
+  490 MB/s, the VM's write ceiling (`dd` 441 MB/s direct); the two output file threads are
+  blocked in `write` ~80% of it; the writers' log: drained in 89.3 s on average, 86.1 s of
+  it waiting for the output queue.
+- **Batch pool is no bottleneck**: no worker waits for an empty batch (`worker.rs:85`) in
+  any phase, at 256 KiB. The batch-size sweep (5) only picks a size for memory.
+- **The largest graphs come last or in the middle of the file**: Q13936 (168,721 jobs),
+  O43497 (153,657), Q99102 (118,030) are the last three graphs (ids 47704–47706).
+- Analysis scripts (samply profile → per-phase on/off-CPU by function, file:line):
+  `bench_new_input/prof.py`, `phases.py`, `reader.py`.
+
+- [x] **`--zip` run on the same setup** (21 Dec, `bench_new_input/zip`, input cache warmed
+  like the plain run's): wall **3:31.8 vs 4:46.6** plain (−75 s). The writers drain in
+  23.5 s on average (max 26.7 s), 0.2 s of it waiting for the output queue, at ~31 busy
+  cores (gzip, CPU-bound); plain: 89.3 s, **86.1 s of it waiting for the output queue**
+  (the disk). Output 13.4 GB vs 42.4 GB; written to disk 14.3 vs 43.3 GB; user 3825 vs
+  3196 s; peak RSS 86.8 vs 87.6 GiB; same counts (6,672,769,472 paths, 922,041,765
+  peptides, 1,157,647,294 accession ids). Reader-bound phase unchanged (~11 cores, 0–70 s).
+  On this VM `--zip` is the faster run; whether it is in production depends on that
+  disk's write speed against 32 cores of gzip.
+- [ ] Decide the pipeline default (`zip_output`: `nextflow.config` true, local params
+  false): with the numbers above, true; check that the consumers of `peptides.fasta`
+  (search engine) read gzip.
+- [ ] **Cheaper job dispatch: strided unit groups.** 96% of the 15.7M jobs come from the
+  deep split: 1,012 graphs (≥ `DEEP_SPLIT_MIN_ROOT_EDGES` = 4096 root edges) give ~14,900
+  jobs each, one per out-edge of every branching start (with isoforms nearly every start
+  branches); phase 1 alone: 842 graphs, 11.98M of its 12.23M jobs. Jobs ≠ work: the
+  CPU-bound phase ran 544 graphs from 0.5M jobs.
+  - **Change:** a *unit* is a root edge, or (root edge, out-edge) in deep-split graphs.
+    The units of a graph are built once (`Arc<[Unit]>`, ~8 B each, ~1.3 MB for the
+    largest); job `k` of `J = ceil(units / 64)` takes units `k, k+J, k+2J, …`. Striding
+    spreads the branches of one start and a variant-dense region over all jobs, so balance
+    stays as today's; consecutive groups would put a heavy start's branches back into one
+    job. `traverse_root_edges` loops over the job's units; `dfs`/`process_edge` unchanged.
+    Shallow and deep split become one path. ~+40/−40 lines in `job.rs`,
+    `graph/traversal.rs`, `reader.rs`; the channel, reader and workers stay.
+    15.7M → ~0.83M jobs: the reader's ~57 s of sends in phase 1 should drop to ~3 s.
+  - **Per-pass metric:** time from the first worker going idle to the last one done
+    (today ~0: all workers drop out together at 180–190 s), so a straggler shows on any
+    input.
+  - **Tests:** rewrite the 11 `split` tests (`traversal/tests.rs`, `graph/tests.rs`);
+    every unit covered exactly once, for graphs below and above the deep-split threshold.
+  - **Correctness at scale:** paths found must stay exactly 6,672,769,472 on A (a missing
+    or doubled unit changes it, while dedup would hide a doubled one in the output), plus
+    distinct peptides and accession ids.
+  - **Measure** (it schedules the hot path): a cut of A at a graph boundary (`graphs.idx`)
+    with the first ~18k graphs (reader-bound, ~75 s), HEAD vs strided, alternating, 3 runs
+    each: time until the workers finish (PASS minus the writers' drain), reader busy share.
+    Then full A, production flags, 2 runs each: the CPU-bound phase (80–160 s) must not
+    get slower (striding loses some cache locality), phases 1 and 3 should shrink.
+    Optional: `strace -c` on the cut to confirm the reader's libc time is futex wakes.
+  - **If not enough** (reader still limits, or the metric shows stragglers): one message
+    per graph with pieces claimed through a shared atomic counter, shrinking towards the
+    end of a graph (~+80/−50 lines, one concurrency primitive). Rejected: rayon work
+    stealing (new dependency, per-thread batch state, backpressure and blocking
+    `take_empty` inside tasks; ~200 lines rewritten).
 - [ ] Then decide: more passes (`-p 2–4` cut the spill and its disk space on the old input),
-  and/or changes to the traversal itself. Recheck the pdb count (see 1) while at it: with the
-  traversal as the limit, pruning quality may matter now. The duplicates come from protgraph
-  copying each isoform whole and re-applying every canonical variant on each copy.
+  and/or changes to the traversal itself. Recheck the pdb count (see 1) while at it. The
+  duplicates come from protgraph copying each isoform whole and re-applying every canonical
+  variant on each copy.
 
 ## 1. Reading the input
 
@@ -237,7 +310,7 @@ count twice). The production `.bpcsr` is built without `-fm`/`-vm`.
   merge thread's share, peak RSS equal). A hash table over the (hash, offset) records would
   be as predictable and skip the O(n log n) sort, but could save 2–4 s at most: not worth
   it. 16 Dec A runs for reference (old input): `bench_pass_split/merge.txt`.
-- [ ] **Production input changed on 18 Dec: isoforms now built, 8 proteins excluded.** All
+- [x] **Production input changed on 18 Dec: isoforms now built, 8 proteins excluded.** All
   A numbers above (911.8M peptides, fingerprint `927e579c…`, the timing table at the top)
   are from the old input. Same 16 Dec reader binary, old → new input (21 Dec):
   47,715 → 47,707 graphs, 1.16B → 6.67B peptide paths, 911.8M → 922.0M distinct peptides,
@@ -248,8 +321,62 @@ count twice). The production `.bpcsr` is built without `-fm`/`-vm`.
   - Excluded on purpose (`thp1_test_run/exclude_accessions.txt`): titin, MUC16 and six more
     proteins, with six ENST entries; their peptides are missing from the output. Reason:
     protgraph's `-elbpcsr` export is quadratic in the nodes.
-  - Todo here: the timing table and the traversal profile on the new input are in 0; a new
-    A fingerprint baseline is part of "Fingerprint the current spill + merge path" above.
+  - Closed 21 Dec: the follow-ups are the timing table and traversal profile (0) and a new
+    A fingerprint baseline ("Fingerprint the current spill + merge path" above).
+
+## 5. Input validation (planned 21 Dec)
+
+Probed with the HEAD build on an empty `.bpcsr` (21 Dec). Today an empty query file, a
+query file with no range inside `-l`..`-u` and a 0-byte `.bpcsr` each warn, write an empty
+output and exit 0; negative ranges are accepted, `NaN` becomes 0 Da, `inf` ~9.2e9 Da;
+`-u 10000000000` overflows (Da × `WEIGHT_FACTOR` wraps: `600,700` is reported "wholly
+outside 0..10000000000"); `--memory 0` is accepted. The production query file passes all
+rules below (38,284 rows, 698–7337 Da, none negative or inverted).
+
+- [ ] **Empty input fails the run** (exit 1, logged, before the output directory exists):
+  a query file without ranges; no range left within `-l`..`-u` (the warning for *some*
+  ranges outside stays: production drops 473); a `.bpcsr` with no bytes, plain or gzipped
+  (read the first byte when opening; any other file holds a graph or fails to parse).
+  Zero peptides found on a non-empty run stays a warning.
+- [ ] **Strict query CSV, die on invalid input**: header exactly `lower,upper`, exactly two
+  columns per row, each value finite and within `0..=MAX_DA`, lower ≤ upper; errors name
+  the line. `MAX_DA = i64::MAX / WEIGHT_FACTOR` (9,223,372,036 Da: the largest mass the
+  i64 units hold). `recover_metadata -q` shares the reader, so it gets the same rules.
+- [ ] **Command line** (clap, exit 2): `-l`/`-u` within `0..=MAX_DA`, `--memory` ≥ 1.
+- [ ] **Batch pool: measured static size, tables get the rest.** The batch pool has
+  `2·t² + 2·t` buffers; today their size is 5% of `--memory` / buffers, clamped to
+  16–256 KiB (`BATCH_MEMORY_PERCENT`, `MIN/MAX_BATCH_BYTES`). The 5% is neither a cap (the
+  16 KiB floor overrides it: `--memory 1` with 1000 threads allocated 2,002,000 buffers,
+  31 GiB RSS; 10000 threads 98 GiB after 10 s, still allocating) nor reserved (the tables
+  take 80% regardless), and production never reaches it (32 threads: 2112 × 256 KiB =
+  528 MiB of 5.5 GiB).
+  1. Measure the batch size: 16, 32, 64, 128, 256 KiB on A, production flags (32 threads,
+     110 GiB), alternating, 2 runs each; traversal time and busy cores. Bench-only env var
+     in a separate build. Not a speed question: the profile (0) shows no worker waiting
+     for an empty batch at 256 KiB; pick the smallest size that doesn't slow the
+     CPU-bound phase (80–160 s).
+  2. Set the size statically (`BATCH_BYTES`); the pool is buffers × size, exact. Drop
+     `BATCH_MEMORY_PERCENT` and the clamp.
+  3. Tables = `--memory` − pool − spill buffers − headroom, instead of a fixed 80%. The
+     headroom (graphs in flight, allocator) stays a chosen number: the one real guess.
+     The log states the shares; `--threads` help and the README document that the pool
+     grows with threads² and is taken from the tables.
+  4. If the tables would get nothing (or too little to hold a bucket per writer): an
+     explicit `--threads` is an error naming the most threads this `--memory` holds; a
+     detected count is lowered to it with a warning. Same for spill files: every writer
+     (2 per thread) needs one within the handle limit (`n_shards` is `.max(1)`, ignoring
+     it). More threads than processors: a warning only.
+  - Not here: the pool is quadratic because it holds one buffer per (worker, writer) pair;
+    a per-writer pool would remove that, but changes the traversal's batching (hot path).
+- [ ] **`--passes`: no cap.** Nothing breaks at large counts: per pass, empty input,
+  1000 passes 0.23 s, 100000 ~0.2 ms each plus one INFO line each; the cost is a full
+  search per pass, which is the user's choice. Only `plan_passes` builds a `Vec` of all
+  filters up front (~24 B each: ~100 GB at `u32::MAX`): make it lazy.
+- [ ] Tests: unit tests per rejected value (`config/tests.rs`), CLI tests for the exit
+  code and that no output directory is created (`tests/cli.rs`).
+- [ ] **Partial output after an error** (later): a run that fails mid-way (e.g. a corrupt
+  `.bpcsr`) leaves `peptides.fasta`/`metadata.bin` behind. Nextflow discards failed
+  tasks, a manual run may not notice: write to temporary names and rename at the end?
 
 ## Done
 

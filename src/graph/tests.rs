@@ -97,19 +97,12 @@ fn arena_peptides_via_jobs(
     let mut packed = Vec::new();
     for job in TraversalJob::split(graph, per_job, deep) {
         job.graph
-            .traverse_root_edges(
-                ctx,
-                job.root_edges,
-                job.inner,
-                &mut path,
-                &mut codes,
-                &mut |_, codes| {
-                    pack_codes_into(&mut packed, codes.iter().copied());
-                    unpack_into(&mut letters, packed.iter().copied());
-                    out.push(String::from_utf8(letters.clone()).unwrap());
-                    Ok(())
-                },
-            )
+            .traverse_units(ctx, job.units(), &mut path, &mut codes, &mut |_, codes| {
+                pack_codes_into(&mut packed, codes.iter().copied());
+                unpack_into(&mut letters, packed.iter().copied());
+                out.push(String::from_utf8(letters.clone()).unwrap());
+                Ok(())
+            })
             .unwrap();
     }
     out.sort();
@@ -370,29 +363,20 @@ fn jobs_cover_every_path_start_once() {
                 .collect();
             for per_job in [1, 2, 3, n.max(1), n + 5] {
                 let jobs = TraversalJob::split(to_graph(&tg), per_job, deep);
-                assert!(jobs.iter().all(|job| {
-                    let r = &job.root_edges;
-                    !r.is_empty()
-                        && r.len() <= per_job
-                        && job
-                            .inner
-                            .as_ref()
-                            .is_none_or(|j| r.len() == 1 && !j.is_empty())
-                }));
-                let mut covered: Vec<(usize, Option<usize>)> = jobs
+                let units: Vec<Vec<(usize, Option<usize>)>> = jobs
                     .iter()
-                    .flat_map(|job| match &job.inner {
-                        None => job
-                            .root_edges
-                            .clone()
-                            .map(|i| (i, None))
-                            .collect::<Vec<_>>(),
-                        Some(inner) => inner
-                            .clone()
-                            .map(|j| (job.root_edges.start, Some(j)))
-                            .collect(),
+                    .map(|job| {
+                        job.units()
+                            .map(|u| (u.root_edge as usize, u.out_edge()))
+                            .collect()
                     })
                     .collect();
+                assert!(
+                    units.iter().all(|u| !u.is_empty() && u.len() <= per_job),
+                    "per_job {per_job}, deep from {deep}: {units:?}"
+                );
+                assert_eq!(jobs.len(), expected.len().div_ceil(per_job));
+                let mut covered: Vec<(usize, Option<usize>)> = units.concat();
                 covered.sort();
                 assert_eq!(covered, expected, "per_job {per_job}, deep from {deep}");
             }

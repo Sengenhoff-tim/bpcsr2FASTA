@@ -13,7 +13,7 @@ pub(crate) use protein_graph::{ProteinGraph, ROOT};
 pub use traversal::PathLimits;
 #[cfg(test)]
 pub(crate) use traversal::PathState;
-pub(crate) use traversal::TraversalContext;
+pub(crate) use traversal::{TraversalContext, Unit};
 
 #[cfg(test)]
 mod tests;

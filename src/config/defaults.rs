@@ -86,17 +86,19 @@ pub const WRITERS_PER_THREAD: usize = 2;
 /// Jobs queued per worker thread between the reader and the workers. Chosen, not measured:
 /// enough that no worker waits while the reader parses the next graph.
 pub const JOBS_PER_THREAD: usize = 2;
-/// Root edges per traversal job. The only reason to split a graph is the end of a pass,
-/// where every worker would otherwise wait for one last big graph. Big graphs are big
-/// mostly because they have many starts (the root links to every peptide start): a
-/// 35k-residue graph gives ~550 jobs, a small graph one. Chosen, not measured: smaller
-/// means more jobs (an `Arc` clone and a channel send each), larger a longer tail.
-pub const ROOT_EDGES_PER_JOB: usize = 64;
-/// Graphs with at least this many root edges are also cut below the root: one job per
+/// Units (root edges, or out-edges below them, see [`TraversalJob::split`]) per traversal
+/// job. Jobs only exist for the end of a pass, where every worker would otherwise wait for
+/// one last big graph; each costs a channel send by the single reader thread and a receive.
+/// One job per unit (as the deep split used to be) made 15.7M jobs on the 18 Dec input and
+/// left the reader as the limit for ~105 s of a 5 min run. Chosen, not measured.
+///
+/// [`TraversalJob::split`]: crate::traversal::TraversalJob::split
+pub const UNITS_PER_JOB: usize = 64;
+/// Graphs with at least this many root edges are also cut below the root: one unit per
 /// out-edge of each branching start, so a single heavy start (variant-dense, high
 /// `--max_variants`/`--max_missed_cleavages`) does not run on one core while the others wait at the
-/// end of the pass. Small graphs stay cut at the root only, to keep the job count low.
-/// Chosen, not measured: ~the longest 1–2% of proteins.
+/// end of the pass. Small graphs stay cut at the root only. Chosen, not measured: ~the
+/// longest 1–2% of proteins on the old input; 1,012 graphs (2%) on the 18 Dec input.
 pub const DEEP_SPLIT_MIN_ROOT_EDGES: usize = 4096;
 /// Shard file paths queued per shard dedup worker. Chosen, not measured: the paths are
 /// cheap, a worker only needs the next one ready.

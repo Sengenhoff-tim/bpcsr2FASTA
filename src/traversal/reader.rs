@@ -10,7 +10,7 @@ use crossbeam_channel::Sender;
 use tracing::{debug, info};
 
 use crate::{
-    config::defaults::{DEEP_SPLIT_MIN_ROOT_EDGES, PROGRESS_INTERVAL, ROOT_EDGES_PER_JOB},
+    config::defaults::{DEEP_SPLIT_MIN_ROOT_EDGES, PROGRESS_INTERVAL, UNITS_PER_JOB},
     graph::ProteinGraph,
     input::BpcsrFile,
     traversal::TraversalJob,
@@ -81,10 +81,10 @@ pub fn read_graphs(
         if let Some(keep) = keep.as_deref_mut() {
             keep.add(&graph);
         }
-        let jobs = send_jobs(graph, &tx_jobs)?;
+        let (jobs, units) = send_jobs(graph, &tx_jobs)?;
         // ids count up in file order, so the id doubles as progress
         debug!(
-            "GRAPH {} (id {id}): {jobs} jobs",
+            "GRAPH {} (id {id}): {jobs} jobs of {units} units",
             source.accessions().display(id)
         );
     }
@@ -102,14 +102,17 @@ pub fn send_kept_graphs(
     Ok(graphs.len())
 }
 
-/// Splits `graph` into jobs and sends them. Returns the number of jobs.
-fn send_jobs(graph: Arc<ProteinGraph>, tx_jobs: &Sender<TraversalJob>) -> Result<usize> {
-    let mut jobs = 0usize;
-    for job in TraversalJob::split(graph, ROOT_EDGES_PER_JOB, DEEP_SPLIT_MIN_ROOT_EDGES) {
+/// Splits `graph` into jobs and sends them. Returns the number of jobs and of units.
+fn send_jobs(graph: Arc<ProteinGraph>, tx_jobs: &Sender<TraversalJob>) -> Result<(usize, usize)> {
+    let jobs = TraversalJob::split(graph, UNITS_PER_JOB, DEEP_SPLIT_MIN_ROOT_EDGES);
+    let counts = (
+        jobs.len(),
+        jobs.first().map_or(0, TraversalJob::graph_units),
+    );
+    for job in jobs {
         tx_jobs
             .send(job)
             .context("all worker threads stopped early")?;
-        jobs += 1;
     }
-    Ok(jobs)
+    Ok(counts)
 }

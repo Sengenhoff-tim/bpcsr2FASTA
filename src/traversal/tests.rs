@@ -1,8 +1,6 @@
 //! Worker batches, cutting graphs into jobs, the derived sizes, pass reports and the
 //! sequence split between passes.
 
-use std::ops::Range;
-
 use super::{
     PassReport, TraversalJob, TraversalParams, WorkerBatch, WorkerRecord,
     sizing::Sizing,
@@ -90,16 +88,26 @@ fn fan_graph(n: u32) -> ProteinGraph {
     ProteinGraph::build(0, &nodes).unwrap()
 }
 
-fn ranges(jobs: &[TraversalJob]) -> Vec<(Range<usize>, Option<Range<usize>>)> {
+/// The units of each job, as (root edge, out-edge).
+fn units(jobs: &[TraversalJob]) -> Vec<Vec<(usize, Option<usize>)>> {
     jobs.iter()
-        .map(|j| (j.root_edges.clone(), j.inner.clone()))
+        .map(|job| {
+            job.units()
+                .map(|u| (u.root_edge as usize, u.out_edge()))
+                .collect()
+        })
         .collect()
 }
 
 #[test]
-fn small_graphs_are_cut_at_the_root_only() {
+fn small_graphs_are_cut_at_the_root_only_and_strided() {
+    // 10 root edges, 4 per job: 3 jobs, job k takes every 3rd from k
     let jobs = TraversalJob::split(fan_graph(10), 4, 100);
-    assert_eq!(ranges(&jobs), [(0..4, None), (4..8, None), (8..10, None)]);
+    let root = |edges: &[usize]| edges.iter().map(|&i| (i, None)).collect::<Vec<_>>();
+    assert_eq!(
+        units(&jobs),
+        [root(&[0, 3, 6, 9]), root(&[1, 4, 7]), root(&[2, 5, 8])]
+    );
     // a per-job count of 0 still makes progress
     assert_eq!(TraversalJob::split(fan_graph(3), 0, 100).len(), 3);
 }
@@ -118,28 +126,26 @@ fn a_graph_without_root_edges_gives_no_jobs() {
 
 #[test]
 fn big_graphs_are_also_cut_below_branching_starts() {
-    // at the threshold: the even starts branch and get a job per out-edge
+    // at the threshold: the even starts branch, one unit per out-edge; 15 units
     let jobs = TraversalJob::split(fan_graph(10), 4, 10);
-    assert_eq!(
-        ranges(&jobs),
-        [
-            (0..1, Some(0..1)),
-            (0..1, Some(1..2)),
-            (1..2, None),
-            (2..3, Some(0..1)),
-            (2..3, Some(1..2)),
-            (3..4, None),
-            (4..5, Some(0..1)),
-            (4..5, Some(1..2)),
-            (5..6, None),
-            (6..7, Some(0..1)),
-            (6..7, Some(1..2)),
-            (7..8, None),
-            (8..9, Some(0..1)),
-            (8..9, Some(1..2)),
-            (9..10, None),
-        ]
-    );
+    let all: Vec<(usize, Option<usize>)> = (0..10)
+        .flat_map(|i| match i % 2 {
+            0 => vec![(i, Some(0)), (i, Some(1))],
+            _ => vec![(i, None)],
+        })
+        .collect();
+    assert_eq!(all.len(), 15);
+    // 4 jobs, job k takes units k, k + 4, …: the two out-edges of a start (adjacent
+    // units) land in different jobs
+    let expected: Vec<Vec<_>> = (0..4)
+        .map(|k| all.iter().skip(k).step_by(4).copied().collect())
+        .collect();
+    assert_eq!(units(&jobs), expected);
+    for job in units(&jobs) {
+        let mut starts: Vec<usize> = job.iter().map(|u| u.0).collect();
+        starts.dedup();
+        assert_eq!(starts.len(), job.len(), "a start twice in one job: {job:?}");
+    }
     // one below the threshold: root edges only
     assert_eq!(TraversalJob::split(fan_graph(10), 4, 11).len(), 3);
 }

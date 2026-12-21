@@ -5,7 +5,7 @@
 //! pipeline order once the reader closes the job channel. A thread that fails ends the
 //! process (see [`crate::support::spawn_scoped`]).
 
-use std::thread::Scope;
+use std::{thread::Scope, time::Instant};
 
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
@@ -56,7 +56,7 @@ pub(super) fn spawn_writers<'s>(
     Ok((txs, handles))
 }
 
-/// Workers traverse jobs. Returns the job sender.
+/// Workers traverse jobs; each returns when it ran out of them. Returns the job sender.
 pub(super) fn spawn_workers<'s>(
     s: &'s Scope<'s, '_>,
     sizing: &Sizing,
@@ -64,7 +64,7 @@ pub(super) fn spawn_workers<'s>(
     filter: Option<PassFilter>,
     txs_writer: Vec<Sender<WorkerBatch>>,
     rx_reuse: Receiver<WorkerBatch>,
-) -> Result<Stage<'s, Sender<TraversalJob>, ()>> {
+) -> Result<Stage<'s, Sender<TraversalJob>, Instant>> {
     let (tx_jobs, rx_jobs) = bounded::<TraversalJob>(sizing.queue_depth);
     let batch_bytes = sizing.batch_bytes;
     let handles = (0..sizing.threads)

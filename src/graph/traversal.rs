@@ -2,8 +2,6 @@
 //! ([`TraversalContext`], [`PathLimits`]), the state per path step ([`PathState`]), and
 //! the search itself.
 
-use std::ops::Range;
-
 use anyhow::Result;
 
 use crate::{
@@ -40,6 +38,47 @@ pub struct PathState {
     pub missed_cleavages: u16,
     /// 1e-9 Da
     pub mass: i64,
+}
+
+/// Where a part of a graph's paths starts: a root edge (all paths over it), or one
+/// out-edge of a root edge's target (the paths over both). Indices count the edges of
+/// the root and of that target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unit {
+    pub root_edge: u32,
+    /// [`Unit::ALL`]: every out-edge
+    out_edge: u32,
+}
+
+impl Unit {
+    const ALL: u32 = u32::MAX;
+
+    /// The paths over root edge `root_edge`.
+    pub fn root(root_edge: usize) -> Self {
+        Self {
+            root_edge: index(root_edge),
+            out_edge: Self::ALL,
+        }
+    }
+
+    /// The paths over root edge `root_edge` and then out-edge `out_edge` of its target.
+    pub fn below(root_edge: usize, out_edge: usize) -> Self {
+        let out_edge = index(out_edge);
+        assert_ne!(out_edge, Self::ALL, "out-edge index out of range");
+        Self {
+            root_edge: index(root_edge),
+            out_edge,
+        }
+    }
+
+    /// The out-edge of the root edge's target, `None` for all of them.
+    pub fn out_edge(self) -> Option<usize> {
+        (self.out_edge != Self::ALL).then_some(self.out_edge as usize)
+    }
+}
+
+fn index(i: usize) -> u32 {
+    u32::try_from(i).expect("edge index out of range")
 }
 
 impl ProteinGraph {
@@ -81,15 +120,12 @@ impl ProteinGraph {
             })
     }
 
-    /// Traverses the paths that start with the root edges `root_edges` (indices into the
-    /// root's edges) and calls `on_complete` with every completed path and its residue codes.
-    /// With `inner`, only the paths continuing over those out-edges (indices) of the root
-    /// edge's target are traversed. `path` and `codes` are scratch space.
-    pub fn traverse_root_edges(
+    /// Traverses the paths that start with each of `units` and calls `on_complete` with
+    /// every completed path and its residue codes. `path` and `codes` are scratch space.
+    pub fn traverse_units(
         &self,
         ctx: &TraversalContext,
-        root_edges: Range<usize>,
-        inner: Option<Range<usize>>,
+        units: impl IntoIterator<Item = Unit>,
         path: &mut Vec<PathState>,
         codes: &mut Vec<u8>,
         on_complete: &mut impl FnMut(&[PathState], &[u8]) -> Result<()>,
@@ -101,25 +137,23 @@ impl ProteinGraph {
             missed_cleavages: 0,
             mass: 0,
         };
-        let edges = self.node(ROOT).edges();
-        for edge in edges.skip(root_edges.start).take(root_edges.len()) {
+        for unit in units {
+            let edge = self.node(ROOT).edge(unit.root_edge as usize);
             let Some(next) = self.process_edge(edge, ctx, &root) else {
                 continue;
             };
-            let Some(inner) = &inner else {
-                path.clear();
-                path.extend([root, next]);
-                self.traverse_depth_first(ctx, path, codes, on_complete)?;
-                continue;
-            };
-            let edges = self.node(next.node).edges();
-            for edge in edges.skip(inner.start).take(inner.len()) {
-                if let Some(after) = self.process_edge(edge, ctx, &next) {
-                    path.clear();
+            path.clear();
+            match unit.out_edge() {
+                None => path.extend([root, next]),
+                Some(j) => {
+                    let edge = self.node(next.node).edge(j);
+                    let Some(after) = self.process_edge(edge, ctx, &next) else {
+                        continue;
+                    };
                     path.extend([root, next, after]);
-                    self.traverse_depth_first(ctx, path, codes, on_complete)?;
                 }
             }
+            self.traverse_depth_first(ctx, path, codes, on_complete)?;
         }
         Ok(())
     }

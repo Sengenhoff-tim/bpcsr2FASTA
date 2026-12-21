@@ -86,7 +86,10 @@ fn collect(
             unpack_into(&mut letters, seq.iter().copied());
             let name = String::from_utf8(letters.clone()).unwrap();
             let accs = decode_accs(accs).collect();
-            assert!(peptides.insert(name, accs).is_none(), "sequence emitted twice");
+            assert!(
+                peptides.insert(name, accs).is_none(),
+                "sequence emitted twice"
+            );
         }
     }
     (peptides, batches)

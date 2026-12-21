@@ -161,7 +161,7 @@ impl Traversal {
                 start.elapsed().as_secs_f64()
             );
             let n_graphs = read?;
-            traversed?;
+            log_worker_spread(&traversed?);
             Ok((n_graphs, reports?))
         })?;
 
@@ -192,6 +192,17 @@ impl Traversal {
             report.add(r);
         }
         Ok(report)
+    }
+}
+
+/// Logs how far apart the workers ran out of jobs: the time all but one worker wait at
+/// the end of a pass for a job too big to share.
+fn log_worker_spread(done: &[Instant]) {
+    if let (Some(first), Some(last)) = (done.iter().min(), done.iter().max()) {
+        debug!(
+            "PASS workers: ran out of jobs within {:.1} s of each other",
+            last.duration_since(*first).as_secs_f64()
+        );
     }
 }
 

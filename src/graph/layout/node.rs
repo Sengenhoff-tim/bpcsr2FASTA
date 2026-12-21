@@ -110,6 +110,17 @@ impl<'a> Node<'a> {
             .map(|&w| Edge(w))
     }
 
+    /// Out-edge `i` of this node.
+    #[inline]
+    pub fn edge(self, i: usize) -> Edge {
+        assert!(
+            i < self.n_edges,
+            "edge {i} of a node with {} edges",
+            self.n_edges
+        );
+        Edge(self.block[HDR_WORDS + 2 * self.n_pdbs + i])
+    }
+
     /// Residue codes of this node.
     #[inline]
     pub fn seq(self) -> impl Iterator<Item = u8> + 'a {

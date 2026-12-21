@@ -1,60 +1,73 @@
 //! Work items passed between the pipeline stages.
 
-use std::{ops::Range, sync::Arc};
+use std::sync::Arc;
 
-use crate::graph::{ProteinGraph, ROOT};
+use crate::graph::{ProteinGraph, ROOT, Unit};
 
-/// A part of a graph, traversed depth first by a worker: the paths starting with the root
-/// edges `root_edges`, or, with `inner` set, those continuing over the out-edges `inner`
-/// of the (single) root edge's target.
+/// A part of a graph, traversed depth first by a worker: every `stride`-th of the graph's
+/// units, from unit `first` on.
 pub struct TraversalJob {
     pub graph: Arc<ProteinGraph>,
-    pub root_edges: Range<usize>,
-    pub inner: Option<Range<usize>>,
+    units: Arc<[Unit]>,
+    first: usize,
+    stride: usize,
 }
 
 impl TraversalJob {
-    /// Splits `graph` into jobs of at most `per_job` root edges; none for a graph without
-    /// root edges. Graphs with at least `deep_min_root_edges` root edges are cut one level
-    /// deeper: each root edge whose target branches becomes one job per out-edge, so a
+    /// Splits `graph` into jobs of at most `per_job` units; none for a graph without root
+    /// edges. A unit is a root edge; in graphs with at least `deep_min_root_edges` root
+    /// edges, each root edge whose target branches is one unit per out-edge instead, so a
     /// single heavy start (a variant-dense region) is spread over the workers too.
+    ///
+    /// Job `k` of `n` takes units `k, k + n, k + 2n, …`: the out-edges of one start and
+    /// the starts of one region fall into different jobs, while the job count (a channel
+    /// send each) stays at `units / per_job`. Before, each unit of a deep split was a
+    /// job of its own: up to ~170k jobs for one graph, and the single reader thread
+    /// spent most of its time sending them.
     pub fn split(
         graph: impl Into<Arc<ProteinGraph>>,
         per_job: usize,
         deep_min_root_edges: usize,
     ) -> Vec<Self> {
         let graph: Arc<ProteinGraph> = graph.into();
-        let per_job = per_job.max(1);
-        let job = |root_edges: Range<usize>, inner| Self {
-            graph: Arc::clone(&graph),
-            root_edges,
-            inner,
-        };
-        let n = graph.root_edge_count();
-        if n < deep_min_root_edges {
-            return (0..n)
-                .step_by(per_job)
-                .map(|start| job(start..(start + per_job).min(n), None))
-                .collect();
-        }
-
-        let mut jobs = Vec::new();
-        // consecutive root edges that are not cut deeper, grouped as above
-        let mut run_start = 0;
-        let flush = |jobs: &mut Vec<Self>, run: Range<usize>| {
-            for start in run.clone().step_by(per_job) {
-                jobs.push(job(start..(start + per_job).min(run.end), None));
-            }
-        };
-        for (i, edge) in graph.node(ROOT).edges().enumerate() {
-            let branches = graph.node(edge.target()).edges().len();
-            if branches >= 2 {
-                flush(&mut jobs, run_start..i);
-                jobs.extend((0..branches).map(|j| job(i..i + 1, Some(j..j + 1))));
-                run_start = i + 1;
-            }
-        }
-        flush(&mut jobs, run_start..n);
-        jobs
+        let units: Arc<[Unit]> = units(&graph, deep_min_root_edges).into();
+        let n_jobs = units.len().div_ceil(per_job.max(1));
+        (0..n_jobs)
+            .map(|first| Self {
+                graph: Arc::clone(&graph),
+                units: Arc::clone(&units),
+                first,
+                stride: n_jobs,
+            })
+            .collect()
     }
+
+    /// The units of this job.
+    pub fn units(&self) -> impl Iterator<Item = Unit> + '_ {
+        self.units[self.first..]
+            .iter()
+            .step_by(self.stride)
+            .copied()
+    }
+
+    /// Units of the whole graph this job is part of.
+    pub fn graph_units(&self) -> usize {
+        self.units.len()
+    }
+}
+
+/// The units of `graph`, in root edge order; see [`TraversalJob::split`].
+fn units(graph: &ProteinGraph, deep_min_root_edges: usize) -> Vec<Unit> {
+    let n = graph.root_edge_count();
+    if n < deep_min_root_edges {
+        return (0..n).map(Unit::root).collect();
+    }
+    let mut units = Vec::with_capacity(n);
+    for (i, edge) in graph.node(ROOT).edges().enumerate() {
+        match graph.node(edge.target()).edges().len() {
+            branches if branches >= 2 => units.extend((0..branches).map(|j| Unit::below(i, j))),
+            _ => units.push(Unit::root(i)),
+        }
+    }
+    units
 }
