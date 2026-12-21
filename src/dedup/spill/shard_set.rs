@@ -106,9 +106,14 @@ impl ShardSet {
         let shard = &mut self.shards[s];
         self.frame.clear();
         self.frame.reserve(compress_bound(shard.buffer.len()));
-        self.compressor
+        if let Err(e) = self
+            .compressor
             .compress_to_buffer(&shard.buffer, &mut self.frame)
-            .context("compressing spilled records")?;
+        {
+            let path = self.path(s);
+            return Err(e)
+                .with_context(|| format!("compressing records for spill file {}", path.display()));
+        }
         shard.buffer.clear();
         let frame = std::mem::take(&mut self.frame);
         let written = self.append(s, &frame);
@@ -122,20 +127,20 @@ impl ShardSet {
         if self.shards[s].file.is_none() {
             if !self.shards[s].created {
                 create_dir_all(&self.dir)
-                    .with_context(|| format!("creating {}", self.dir.display()))?;
+                    .with_context(|| format!("creating spill directory {}", self.dir.display()))?;
             }
             let file = OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(&path)
-                .with_context(|| format!("opening {}", path.display()))?;
+                .with_context(|| format!("opening spill file {}", path.display()))?;
             self.shards[s].file = Some(file);
             self.shards[s].created = true;
         }
         let shard = &mut self.shards[s];
         let file = shard.file.as_mut().expect("just opened");
         file.write_all(bytes)
-            .with_context(|| format!("writing {}", path.display()))?;
+            .with_context(|| format!("writing spill file {}", path.display()))?;
         shard.compressed += bytes.len() as u64;
         if !self.keep_open {
             shard.file = None;

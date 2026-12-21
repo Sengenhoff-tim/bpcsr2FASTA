@@ -57,13 +57,23 @@ impl GraphIndex {
     }
 
     pub fn write(&self, path: &Path) -> Result<()> {
-        let file = File::create(path).with_context(|| format!("creating {}", path.display()))?;
+        self.write_to(path)
+            .with_context(|| format!("writing {}", path.display()))
+    }
+
+    fn write_to(&self, path: &Path) -> Result<()> {
+        let file = File::create(path)?;
         let mut w = BufWriter::new(file);
         w.write_all(&MAGIC)?;
         let source = self
             .source
             .to_str()
-            .context("source path is not valid utf-8")?
+            .with_context(|| {
+                format!(
+                    "the input path {} is not valid UTF-8",
+                    self.source.display()
+                )
+            })?
             .as_bytes();
         w.write_u32::<LittleEndian>(source.len().try_into()?)?;
         w.write_all(source)?;

@@ -4,7 +4,10 @@
 use anyhow::{Result, ensure};
 
 use super::OutputBatch;
-use crate::model::{ACC_BYTES, unpack_into};
+use crate::{
+    model::{ACC_BYTES, unpack_into},
+    support::BUG,
+};
 
 /// Residues per line of `peptides.fasta`.
 pub const FASTA_LINE_LEN: usize = 60;
@@ -16,7 +19,7 @@ pub fn push_fasta(fasta: &mut Vec<u8>, batch: &OutputBatch, first_id: u64) -> Re
     let mut id = first_id;
     for (packed, accs) in batch.iter() {
         let n = (accs.len() / ACC_BYTES) as u64;
-        ensure!(n > 0, "peptide without accessions");
+        ensure!(n > 0, "peptide without accessions ({BUG})");
         // `write!` would cost ~3x as much
         fasta.extend_from_slice(b">pg|");
         push_decimal(fasta, id);

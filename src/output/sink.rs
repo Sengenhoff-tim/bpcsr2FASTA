@@ -21,13 +21,13 @@ use std::{
     thread::JoinHandle,
 };
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, ensure};
 use crossbeam_channel::{Receiver, Sender, bounded};
 
 use crate::{
     config::defaults::OUTPUT_QUEUE_DEPTH,
     model::ACC_BYTES,
-    support::{join, spawn},
+    support::{BUG, Failure, join, spawn},
 };
 
 use super::{
@@ -58,6 +58,8 @@ pub struct OutputSender {
     next_id: Arc<AtomicU64>,
     /// gzip level, if zipped
     zip: Option<u32>,
+    /// the output thread's error, once it failed
+    failure: Failure,
 }
 
 impl OutputSender {
@@ -71,10 +73,10 @@ impl OutputSender {
     /// [`Self::send_formatted`]: the output thread waits for every reserved range.
     pub fn format(&self, batch: OutputBatch) -> Result<FormattedBatch> {
         // an empty batch would reserve no ids and share its position with the next one
-        ensure!(!batch.is_empty(), "empty output batch");
+        ensure!(!batch.is_empty(), "empty output batch ({BUG})");
         ensure!(
             batch.accs().len().is_multiple_of(ACC_BYTES),
-            "accession bytes not a multiple of {ACC_BYTES}"
+            "accession bytes not a multiple of {ACC_BYTES} ({BUG})"
         );
         let ids = (batch.accs().len() / ACC_BYTES) as u64;
         let first_id = self.next_id.fetch_add(ids, Ordering::Relaxed);
@@ -97,7 +99,7 @@ impl OutputSender {
     pub fn send_formatted(&self, batch: FormattedBatch) -> Result<()> {
         self.tx
             .send(batch)
-            .map_err(|_| anyhow!("output thread stopped early"))
+            .map_err(|_| self.failure.closed("output"))
     }
 }
 
@@ -113,19 +115,27 @@ impl OutputSink {
         create_dir_all(outdir)?;
         let create = |name| {
             let path = output_path(outdir, name, zip.is_some());
-            File::create(&path).with_context(|| format!("creating {}", path.display()))
+            let file =
+                File::create(&path).with_context(|| format!("creating {}", path.display()))?;
+            FileStream::open(file, &path)
         };
         // batches arrive compressed already; the file threads only write
-        let peptides = FileStream::open(create(PEPTIDES_FILE)?)?;
-        let metadata = FileStream::open(create(METADATA_FILE)?)?;
+        let peptides = create(PEPTIDES_FILE)?;
+        let metadata = create(METADATA_FILE)?;
 
         let (tx, rx) = bounded::<FormattedBatch>(OUTPUT_QUEUE_DEPTH);
-        let handle = spawn("output", move || sink_loop(rx, peptides, metadata, zip))?;
+        let failure = Failure::default();
+        let handle = spawn("output", {
+            let failure = failure.clone();
+            // the error is kept before `rx` closes, so senders can report it
+            move || failure.record(sink_loop(&rx, peptides, metadata, zip))
+        })?;
         Ok(Self {
             sender: OutputSender {
                 tx,
                 next_id: Arc::default(),
                 zip,
+                failure,
             },
             handle,
         })
@@ -143,7 +153,7 @@ impl OutputSink {
 }
 
 fn sink_loop(
-    rx: Receiver<FormattedBatch>,
+    rx: &Receiver<FormattedBatch>,
     peptides: FileStream,
     metadata: FileStream,
     zip: Option<u32>,
@@ -165,7 +175,7 @@ fn sink_loop(
     }
     ensure!(
         early.is_empty(),
-        "metadata.bin incomplete: ids from {next_id} were reserved but never sent"
+        "metadata.bin incomplete: ids from {next_id} were reserved but never sent ({BUG})"
     );
 
     if peptide_count == 0 {

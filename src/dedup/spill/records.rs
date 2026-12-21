@@ -9,7 +9,7 @@ use std::io::{ErrorKind, Read, Write};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::model::ACC_BYTES;
+use crate::{model::ACC_BYTES, support::BUG};
 
 /// Bytes of a record header: `seq_len` and `n_acc`.
 const HEADER_LEN: usize = 8;
@@ -23,7 +23,7 @@ pub fn record_len(seq: &[u8], accs: &[u8]) -> usize {
 pub fn write_record<W: Write>(out: &mut W, seq: &[u8], accs: &[u8]) -> Result<()> {
     ensure!(
         accs.len().is_multiple_of(ACC_BYTES),
-        "accession bytes not a multiple of {ACC_BYTES}"
+        "accession bytes not a multiple of {ACC_BYTES} ({BUG})"
     );
     let seq_len = u32::try_from(seq.len()).context("sequence too long")?;
     let n_acc = u32::try_from(accs.len() / ACC_BYTES).context("too many accessions")?;

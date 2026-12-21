@@ -8,6 +8,9 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 /// The log file, in the working directory.
 pub const LOG_FILE: &str = "exceptions.log";
 
+/// Appended to errors that only a bug can cause, so nobody looks for them in the input.
+pub const BUG: &str = "a bug in bpcsr_to_fasta: please report it with exceptions.log";
+
 /// `n` and `word`, plural unless `n` is 1: "1 graph", "2 graphs", "2 passes".
 pub fn count(n: impl TryInto<u64>, word: &str) -> String {
     match n.try_into().unwrap_or(u64::MAX) {
@@ -33,8 +36,10 @@ pub fn report_error(e: &anyhow::Error) {
 /// Logs to [`LOG_FILE`] (this crate at `level`, dependencies at warn) and shows warnings
 /// on stderr.
 pub fn init_logging(level: LevelFilter) -> Result<tracing_appender::non_blocking::WorkerGuard> {
-    let log_file =
-        File::create(LOG_FILE).with_context(|| format!("creating log file {LOG_FILE}"))?;
+    let log_file = File::create(LOG_FILE).with_context(|| {
+        let dir = std::env::current_dir().map_or_else(|_| ".".into(), |d| d.display().to_string());
+        format!("creating the log file {LOG_FILE} in the working directory {dir}")
+    })?;
     let (non_blocking, guard) = tracing_appender::non_blocking(log_file);
 
     let file_layer = tracing_subscriber::fmt::layer()

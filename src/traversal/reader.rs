@@ -13,6 +13,7 @@ use crate::{
     config::defaults::{DEEP_SPLIT_MIN_ROOT_EDGES, PROGRESS_INTERVAL, UNITS_PER_JOB},
     graph::ProteinGraph,
     input::BpcsrFile,
+    support::StoppedEarly,
     traversal::TraversalJob,
 };
 
@@ -65,7 +66,11 @@ pub fn read_graphs(
             source.path().display(),
             source.accessions().display(id)
         ),
-        None => format!("reading graph 1 of {}", source.path().display()),
+        // a wrong file fails here, with garbage counts read as a graph
+        None => format!(
+            "reading graph 1 of {} (not a ProtGraph .bpcsr file?)",
+            source.path().display()
+        ),
     })? {
         n += 1;
         let id = graph.acc_id();
@@ -112,7 +117,7 @@ fn send_jobs(graph: Arc<ProteinGraph>, tx_jobs: &Sender<TraversalJob>) -> Result
     for job in jobs {
         tx_jobs
             .send(job)
-            .context("all worker threads stopped early")?;
+            .map_err(|_| StoppedEarly::error("every worker thread"))?;
     }
     Ok(counts)
 }

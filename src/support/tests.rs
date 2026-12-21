@@ -2,7 +2,7 @@
 
 use anyhow::bail;
 
-use super::{count, join, join_all, spawn, spawn_scoped};
+use super::{Failure, StoppedEarly, count, join, join_all, spawn, spawn_scoped};
 
 #[test]
 fn count_pluralizes_unless_one() {
@@ -58,4 +58,65 @@ fn join_all_reports_a_panicked_pass_thread() {
         join_all(handles)
     });
     assert_eq!(result.unwrap_err().to_string(), "pipeline thread panicked");
+}
+
+/// A sender to a thread that failed reports that thread's error; to one that ended without
+/// recording an error, a [`StoppedEarly`].
+#[test]
+fn closed_channels_report_the_cause() {
+    let failure = Failure::default();
+    let err = failure.closed("output");
+    assert!(err.downcast_ref::<StoppedEarly>().is_some(), "{err:#}");
+    assert_eq!(err.to_string(), "output thread stopped early");
+
+    let _ = failure.record::<()>(Err(anyhow::anyhow!("disk full").context("writing f")));
+    let err = failure.closed("output");
+    assert!(err.downcast_ref::<StoppedEarly>().is_none());
+    assert_eq!(
+        format!("{err:#}"),
+        "output thread failed: writing f: disk full"
+    );
+}
+
+/// Set in the child process of `a_pass_thread_that_stopped_early_lets_the_cause_report`.
+const CHILD: &str = "SUPPORT_TEST_CHILD";
+
+/// Two pass threads fail: one with the cause, a moment later, and one at once because the
+/// first stopped. The process must report the cause and exit. The failures exit the
+/// process, so they run in a child: this test binary, started again for this test only.
+#[test]
+fn a_pass_thread_that_stopped_early_lets_the_cause_report() {
+    use std::{process::Command, thread, time::Duration};
+
+    if std::env::var(CHILD).is_ok() {
+        thread::scope(|s| {
+            spawn_scoped(s, "writer 0".into(), || -> anyhow::Result<()> {
+                thread::sleep(Duration::from_millis(100));
+                bail!("writing spill file w0: disk full")
+            })
+            .unwrap();
+            spawn_scoped(s, "worker 0".into(), || -> anyhow::Result<()> {
+                Err(StoppedEarly::error("writer 0 thread"))
+            })
+            .unwrap();
+        });
+        panic!("the threads returned instead of exiting");
+    }
+
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "support::tests::a_pass_thread_that_stopped_early_lets_the_cause_report",
+            "--exact",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert_eq!(child.status.code(), Some(1), "stderr: {stderr}");
+    assert!(
+        stderr.contains("error: writer 0 thread failed: writing spill file w0: disk full"),
+        "stderr: {stderr}"
+    );
+    assert!(!stderr.contains("stopped early"), "stderr: {stderr}");
 }

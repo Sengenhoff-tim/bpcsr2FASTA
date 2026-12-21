@@ -354,7 +354,7 @@ fn accessions_csv_lists_ids_in_order() {
 fn file_stream_writes_in_queue_order() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("f");
-    let stream = FileStream::open(fs::File::create(&path).unwrap()).unwrap();
+    let stream = FileStream::open(fs::File::create(&path).unwrap(), &path).unwrap();
     let mut expected = Vec::new();
     // more buffers than the queue holds, one larger than the BufWriter's buffer
     for i in 0..64u8 {
@@ -408,4 +408,31 @@ fn a_kept_staging_directory_stays_until_the_next_run() {
         !next.staging().join("evidence").exists(),
         "the next run starts afresh"
     );
+}
+
+/// A full disk (`/dev/full` under the name of `peptides.fasta`): the error names the file,
+/// and the senders and `finish` get it as the cause, not as "stopped early".
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failing_output_file_is_reported_to_the_senders() {
+    let dir = tempdir().unwrap();
+    let peptides = output_path(dir.path(), PEPTIDES_FILE, false);
+    std::os::unix::fs::symlink("/dev/full", &peptides).unwrap();
+    let sink = OutputSink::spawn(dir.path(), None).unwrap();
+    let sender = sink.sender();
+    let err = (0..10_000)
+        .find_map(|_| {
+            batches_for_zip()
+                .into_iter()
+                .find_map(|batch| sender.send(batch).err())
+        })
+        .expect("the full disk stops the senders");
+    let msg = format!("{err:#}");
+    let cause = format!("writing {}: No space left on device", peptides.display());
+    assert!(msg.contains(&cause), "{msg}");
+    assert!(!msg.contains("stopped early"), "{msg}");
+
+    drop(sender);
+    let finished = format!("{:#}", sink.finish().unwrap_err());
+    assert!(finished.contains(&cause), "{finished}");
 }

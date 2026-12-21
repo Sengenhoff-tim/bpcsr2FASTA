@@ -88,10 +88,33 @@ Small probes overlapped the last ~60 s of the tail, when the reader used 1.5–2
   peptides, 1,157,647,294 accession ids). Reader-bound phase unchanged (~11 cores, 0–70 s).
   On this VM `--zip` is the faster run; whether it is in production depends on that
   disk's write speed against 32 cores of gzip.
-- [ ] Decide the pipeline default (`zip_output`: `nextflow.config` true, local params
-  false): with the numbers above, true; check that the consumers of `peptides.fasta`
-  (search engine) read gzip.
-- [ ] **Cheaper job dispatch: strided unit groups.** 96% of the 15.7M jobs come from the
+- [x] **Pipeline default `zip_output`: true** (decided 21 Dec), as `nextflow.config`
+  already has it. Consumers of `peptides.fasta` are assumed to read gzip; at worst it is
+  unzipped by hand. The crate gzips always now (21 Dec): `-z`/`--zip` is gone (an unknown
+  argument), `--no_zip` writes plain. Open: the Nextflow module passes `--zip` for
+  `zip_output: true`, which now fails: it must pass nothing for true and `--no_zip` for
+  false; the local params (`thp1_test_run/params_files/*.yaml`) set `zip_output: false`.
+  Bench scripts that need plain output (`digest`) must pass `--no_zip` with new binaries.
+- [x] **Cheaper job dispatch: strided unit groups** (done 21 Dec, `1605ecf`). Measured
+  (`bench_new_input/dispatch.txt`, `dispatch.sh`; production flags, `--zip`, alternating,
+  no samply; `9037454` before vs `1605ecf`):
+
+  | | before | strided |
+  |---|---|---|
+  | cut (first 18,089 graphs), traversal | 86.5 / 90.0 / 91.2 s | 9.4 / 9.4 / 9.4 s |
+  | cut, wall | 1:40.7–1:44.0 | 0:20.8–0:22.5 |
+  | full A, traversal | 195.5 / 192.1 s | 93.8 / 95.1 s |
+  | full A, wall | 3:48.6 / 3:42.0 | 2:07.2 / 2:09.1 |
+  | full A, user / system CPU | 3687, 3605 / 407, 383 s | 3394, 3429 / 115, 129 s |
+  | full A, busy cores in the first 78 s | 7.5–7.6 | 29.1–29.2 |
+  | jobs | 15,667,306 | 825,853 |
+
+  Paths found (6,672,769,472), peptides (922,041,765) and accession ids (1,157,647,294)
+  identical in every run; workers ran out of jobs within 0.0 s of each other (no
+  straggler). Hot path: the same paths for ~6% less user CPU (worse locality from striding
+  would have raised it); system CPU −70% (the per-job futex wakes). The traversal is now
+  CPU-bound (~29 of 32 cores). Exact proof, if wanted: a profile comparison of `dfs` self
+  time. Plan as it was: 96% of the 15.7M jobs come from the
   deep split: 1,012 graphs (≥ `DEEP_SPLIT_MIN_ROOT_EDGES` = 4096 root edges) give ~14,900
   jobs each, one per out-edge of every branching start (with isoforms nearly every start
   branches); phase 1 alone: 842 graphs, 11.98M of its 12.23M jobs. Jobs ≠ work: the
@@ -274,9 +297,16 @@ count twice). The production `.bpcsr` is built without `-fm`/`-vm`.
   files: no splitting, small groups). At scale the current path has counts only, which catch
   duplicates and wrongly merged sequences but not content errors (an id on the wrong
   peptide, a record read from a wrong offset in the sort merge's index).
-  - Run HEAD once on A (as `merge.sh`: `--threads 16 --memory 32 -p 1 -c 30`) and digest it.
-  - `bench_pass_split/digest-src` asserts the `metadata.bin` width byte, which outputs since
-    18 Dec (`1ca9bbe`) no longer have: make it read plain u32 ids (or take a flag).
+  - **R1 done (21 Dec):** the 18 Dec pipeline output (pre-`1ca9bbe` build, new input, width
+    byte) digested: `peptides=922041765 ids=1157647294
+    fingerprint=f9fd275e1f60ec6f30c407c094239573 duplicate_sequences=0` (8:17,
+    `bench_new_input/digests.txt`). `digest` now reads both `metadata.bin` layouts (by size:
+    4n + 1 with the width byte). This is the reference on the new input.
+  - **R2 done (21 Dec): R1 == R2.** `1605ecf` (strided dispatch, no width byte), plain
+    output, same input and flags as the 18 Dec run: run 3:11.6, digest 3:40, identical
+    counts and `fingerprint=f9fd275e1f60ec6f30c407c094239573`, `duplicate_sequences=0`. So
+    the spill/merge path, the `metadata.bin` change and the new dispatch give byte-for-byte
+    the same peptides and accessions at scale.
   - The A input and its query file were rewritten on 18 Dec, so the baseline fingerprint
     `927e579cb202b2059fd77acf4b6fc849` (911,771,710 peptides) is not a reference for a new
     run. Make a reference from the same input with an independent path: e.g. the same HEAD
@@ -333,16 +363,61 @@ output and exit 0; negative ranges are accepted, `NaN` becomes 0 Da, `inf` ~9.2e
 outside 0..10000000000"); `--memory 0` is accepted. The production query file passes all
 rules below (38,284 rows, 698–7337 Da, none negative or inverted).
 
-- [ ] **Empty input fails the run** (exit 1, logged, before the output directory exists):
-  a query file without ranges; no range left within `-l`..`-u` (the warning for *some*
-  ranges outside stays: production drops 473); a `.bpcsr` with no bytes, plain or gzipped
-  (read the first byte when opening; any other file holds a graph or fails to parse).
-  Zero peptides found on a non-empty run stays a warning.
-- [ ] **Strict query CSV, die on invalid input**: header exactly `lower,upper`, exactly two
-  columns per row, each value finite and within `0..=MAX_DA`, lower ≤ upper; errors name
-  the line. `MAX_DA = i64::MAX / WEIGHT_FACTOR` (9,223,372,036 Da: the largest mass the
-  i64 units hold). `recover_metadata -q` shares the reader, so it gets the same rules.
-- [ ] **Command line** (clap, exit 2): `-l`/`-u` within `0..=MAX_DA`, `--memory` ≥ 1.
+Done 21 Dec (steps 1–7, uncommitted at the time of writing): 120 unit + 32 integration
+tests pass, clippy and fmt clean. Deviations from the plan: `plan_passes` became a
+`PassPlan` (count + filter per index) without its own test (it holds one `usize`);
+`tests/pipeline.rs` `intervals_without_matches…` keeps `-100..-50`: the random graphs
+have pdb slots unbounded above (`(x, i64::MAX)`), so any high range overlaps one and finds
+peptides; only a range below 0 is sure to match nothing (library level, below the CSV
+validation; commented there). Implementation plan (agreed 21 Dec; everything but the batch
+pool, which waits for its measurement). One commit per step, the suite after each: 1+2, 3, 4+5, docs. ~+150 lines
+incl. tests in 8–9 files; nothing touches the traversal.
+
+- [x] **1. Strict query CSV** (`config/queries.rs`): header exactly `lower,upper` (empty
+  file: "… is empty"; otherwise "expected the header `lower,upper`, found `…`"); exactly
+  two fields per row (the csv crate refuses others while `flexible` stays off: test it);
+  each value finite and within `0..=MAX_DA`, lower ≤ upper. Rows read with `records()` +
+  `position().line()`, so every error names its line (`line 7: NaN is not a mass in Da`).
+  No ranges at all, or none left within `-l`..`-u`: an error in `read_query_csv` itself,
+  so `recover_metadata -q` shares it; *some* ranges outside stays a warning (production
+  drops 473). `MAX_DA = i64::MAX / WEIGHT_FACTOR` (9,223,372,036 Da) next to
+  `WEIGHT_FACTOR` in `model/interval.rs`: any value up to it converts without overflow.
+- [x] **2. Command line** (clap, exit 2): `-l`/`-u` `value_parser!(i64).range(0..=MAX_DA)`
+  (also in `recover_metadata`); `--memory` `RangedU64ValueParser::<usize>::new().range(1..)`.
+- [x] **3. Empty input stops the run**: the query checks run in `Config::load`; the
+  `.bpcsr` check in `open_graphs` (`input/source.rs`) reads the first byte through
+  `open_bpcsr` (decompresses gzip too): 0 bytes → "the input X is empty: no graphs". Both
+  run in `main` before `run()`, whose first steps create the output directory
+  (`OutputSink::spawn`) and allocate the dedup tables (`Traversal::new`, `run.rs`): a
+  failed check leaves only the log, no output directory, no table memory. The
+  "holds no graphs" warning in `run_passes` stays for library callers.
+- [x] **4. Zero peptides found: a warning** in `main` after `DONE` ("no peptide of the
+  input falls into the query ranges"); there is none today.
+- [x] **5. `--passes`: no cap.** Nothing breaks at large counts: per pass, empty input,
+  1000 passes 0.23 s, 100000 ~0.2 ms each plus one INFO line each; the cost is a full
+  search per pass, which is the user's choice. Only `plan_passes` (`run.rs`) builds a
+  `Vec` of all filters up front (~24 B each: ~100 GB at `u32::MAX`): a pass count plus the
+  filter per index instead, `run_passes` iterates `0..count`.
+- [x] **6. Tests.**
+  - `config/tests.rs`: empty file, header only, wrong/reordered header, extra column, a
+    row with 3 fields, `NaN`, `inf`, `-inf`, negative, above `MAX_DA` (errors name the
+    line); none within bounds is an error, some outside fine (existing test); `-l=-1`,
+    `-u 9223372037`, `--memory 0` refused, `-u 9223372036` accepted.
+  - `tests/cli.rs` `run_errors_exit_with_1…`: `empty.csv`, header only, `nan.csv`,
+    `negative.csv`, wrong header, all ranges outside (`-l 5`), 0-byte `.bpcsr`, empty
+    gzip `.bpcsr`: exit 1, the reason on stderr and in the log, and **no `out/` at all**
+    (stricter than today's "no peptides.fasta").
+  - `bad_command_lines_exit_with_2`: `--memory 0`, `--lower_bound=-1`,
+    `--upper_bound 9223372037`.
+  - `query_ranges_outside…`: one range outside plus one inside (success, warning, right
+    peptides); all outside moves to the exit-1 test.
+  - New: a range matching nothing → success, empty output, the zero-peptides warning.
+  - `tests/pipeline.rs` `intervals_without_matches…` uses `-100..-50` below the
+    validation: a positive range that matches nothing instead.
+  - `plan_passes` with a huge count allocates nothing up front.
+- [x] **7. Docs**: README query file section (strict: header exactly `lower,upper`, two
+  columns, finite, 0–9,223,372,036 Da) and exit codes (the empty-input errors); `-q` help
+  says the format is strict.
 - [ ] **Batch pool: measured static size, tables get the rest.** The batch pool has
   `2·t² + 2·t` buffers; today their size is 5% of `--memory` / buffers, clamped to
   16–256 KiB (`BATCH_MEMORY_PERCENT`, `MIN/MAX_BATCH_BYTES`). The 5% is neither a cap (the
@@ -368,15 +443,164 @@ rules below (38,284 rows, 698–7337 Da, none negative or inverted).
      it). More threads than processors: a warning only.
   - Not here: the pool is quadratic because it holds one buffer per (worker, writer) pair;
     a per-writer pool would remove that, but changes the traversal's batching (hot path).
-- [ ] **`--passes`: no cap.** Nothing breaks at large counts: per pass, empty input,
-  1000 passes 0.23 s, 100000 ~0.2 ms each plus one INFO line each; the cost is a full
-  search per pass, which is the user's choice. Only `plan_passes` builds a `Vec` of all
-  filters up front (~24 B each: ~100 GB at `u32::MAX`): make it lazy.
-- [ ] Tests: unit tests per rejected value (`config/tests.rs`), CLI tests for the exit
-  code and that no output directory is created (`tests/cli.rs`).
-- [ ] **Partial output after an error** (later): a run that fails mid-way (e.g. a corrupt
-  `.bpcsr`) leaves `peptides.fasta`/`metadata.bin` behind. Nextflow discards failed
-  tasks, a manual run may not notice: write to temporary names and rename at the end?
+  - **Why quadratic, and why it stays (21 Dec).** A buffer is one channel message for one
+    writer (a peptide's writer is fixed by its hash), so a fixed size `B` keeps the channel
+    cost per record constant at any thread count: the quadratic memory buys throughput
+    that scales. All buffers become resident (every pair gets traffic; 1000 threads ×
+    16 KiB measured 31 GiB). Pool `(2t² + 2t) × B`:
+
+    | threads | 16 KiB | 64 KiB | 256 KiB |
+    |---|---|---|---|
+    | 32 (production) | 33 MiB | 132 MiB | 528 MiB |
+    | 128 (64-core, SMT) | 516 MiB | 2.0 GiB | 8.1 GiB |
+    | 256 (128-core, SMT) | 2.0 GiB | 8.0 GiB | 32 GiB |
+    | 512 (2 × 128-core, SMT) | 8.0 GiB | 32 GiB | 128 GiB |
+
+    Memory grows with cores too, so the pool's *share* grows only linearly: `2t·B / g` at
+    `g` GiB of `--memory` per thread. At 2 GiB/thread and 256 KiB: 0.8% (32 threads),
+    3.1% (128), 6.3% (256), 12.5% (512); at 64 KiB a quarter of that, ≤ 3% on any current
+    CPU. So on hardware sized as usual it balances; the case that doesn't is a small
+    `--memory` with many threads (a 16 GB task seeing 256 cores, `--memory 1` with 1000
+    threads): that is what the guard in step 4 is for, not the growth itself.
+  - Alternatives weighed (21 Dec), none needed for current hardware:
+    - **Cap the writers** (e.g. `min(2t, 64)`): pool `t × W`, linear; sizing only, messages
+      stay `B`. Costs: the drain runs on ≤ 64 threads (disk-bound anyway), more traffic
+      per table (writers ~5% busy at 32 threads, ~20% at 256 on 64 writers). The change
+      to make if nodes with 128+ threads need 128–256 KiB batches.
+    - **One buffer per worker, partitioned at send** (slices of a shared buffer): linear
+      and small, but a slice is `B/2t`, the same per-record traffic as tiny buffers, plus
+      a partition pass over every record and buffers held by the slowest writer. Hot path.
+    - **Shared per-writer buffers** (lock or atomic append): contention on every one of the
+      6.7e9 peptides of a run. Rejected.
+  - Spill files grow with threads as well: 16 shards × 2t writers (8192 files at 256
+    threads); the handle limit cuts the shard count (larger files, no failure). Belongs to
+    the same guard (step 4).
+- [x] **Partial output: stage the run in `outdir/.incomplete/`, rename at the end**
+  **Done 21 Dec** as planned (`output/staging.rs`, `OutputDir`): lock, fresh staging,
+  spill in `.incomplete/tmp`, commit = remove old `run_params.txt`, remove the old outputs
+  not rewritten, rename, `run_params.txt` last. Tests:
+  `output_files_appear_only_when_the_run_completes` (failed rerun keeps the old output,
+  leftover staging removed, format switch both ways leaves no stale files),
+  `an_open_output_directory_locks_out_a_second_run`; each caught its mutation (no stale
+  removal, no `Drop` cleanup, no lock, no leftover removal). **fsync dropped** (21 Dec):
+  it cost +8.2 s on the cut (2.9 GB gzipped; wall 21 → 30 s), estimated +20–35 s on full
+  A gzipped and +45–60 s plain (most output is written in the run's last 30 s, so still
+  dirty: `dirty_expire` 30 s, background flush at ~12 GB). It only protected against a
+  power loss / kernel crash within ~30 s of the end (README documents it; Nextflow reruns
+  after such crashes anyway). `writer_failure_exits_with_the_reason` moved to
+  `traversal::tests::a_writer_that_cannot_spill_exits_with_the_reason`: `run()` recreates
+  the staging, so an integration test can no longer make the spill directory unwritable.
+  The plan as it was:
+  (planned 21 Dec). Today `OutputSink::spawn` creates `peptides.fasta`/`metadata.bin` with
+  `File::create`, which truncates a previous run's files at once; `write_run_files`
+  (`accessions.csv`, `graphs.idx`, `run_params.txt`) runs *before* the merge, so
+  `run_params.txt` does not mean complete. Anything stopping the run after the sink
+  starts leaves truncated files under final names (a plain FASTA prefix looks valid) and
+  the spill in `outdir/tmp` (66 GB on the new input): a corrupt `.bpcsr` mid-file, a full
+  disk, a spill file failing its checksum or counts, `process::exit` from a pass thread
+  (`support/threads.rs`, no cleanup), kills (OOM killer, SIGTERM, Nextflow time limit),
+  aborts. A failed rerun destroys the previous good output: happened on 7 Dec (see the top).
+  Nextflow publishes only successful tasks; the risk is manual runs.
+  - **Start:** remove a leftover `outdir/.incomplete/` (killed or exited run; one log
+    line), create a fresh one. The previous run's files in `outdir` are not touched.
+  - **During:** the sink, `write_run_files` and the spill (`.incomplete/tmp/`) write there
+    instead of `outdir`: path changes only.
+  - **End** (after the merge, `sink.finish()`, spill removed): `fsync` every file (waits
+    for the remaining dirty data, a few seconds on a plain run; without it a power loss or
+    kernel crash could leave renamed files short), then: (1) remove `outdir/run_params.txt`;
+    (2) remove old outputs this run doesn't replace (the other format's `.gz`/plain files,
+    `graphs.idx` if none was written); (3) `fs::rename` the data files into `outdir`;
+    (4) rename `run_params.txt` **last**; (5) remove the empty `.incomplete/`. Renames on
+    one filesystem move only directory entries: no copy, milliseconds for 42 GB, atomic
+    replace (Linux; Windows once the files are closed). `.incomplete/` is inside `outdir`,
+    so always the same filesystem; a cross-device error (someone mounted or symlinked it
+    elsewhere) fails clearly, never falls back to copying.
+  - **Invariant:** `run_params.txt` present ⇒ every file beside it belongs to that run. A
+    crash between (1) and (4) leaves no `run_params.txt`: detectably incomplete.
+  - **Errors:** an error returned drops the handle, whose `Drop` removes `.incomplete/`
+    (best effort, frees the spill). `process::exit`, kills, aborts leave it to the next run.
+  - **Code:** `output/staging.rs` (~60 lines): `Staging::create(outdir)`, `dir()`,
+    `commit(files)` (fsync, then the steps above), `Drop` cleanup; `run()` passes
+    `staging.dir()` where it passes `outdir` today; `commit` replaces the final
+    `remove_dir_if_exists(&tmp)`.
+  - **Tests:** a run failing mid-way leaves no final names and no `.incomplete/`; a failed
+    rerun keeps the previous complete output; a leftover `.incomplete/` is removed by the
+    next run; a plain run after a `--zip` run leaves no `.gz` behind.
+  - Alternative rejected: a timestamped directory per run (changes the layout for
+    Nextflow, `recover_metadata`, tests and scripts; disk grows 13–42 GB per rerun;
+    collisions within a second; stale vs. running leftovers indistinguishable). A history
+    of manual runs is a timestamped `-o` in the calling script.
+- [x] **Keep the staging directory when spill data is corrupt** (done 21 Dec). Errors
+  reading a spill file back (zstd checksum, cut record, fewer bytes or records than the
+  writer counted) carry the `merge::CorruptSpill` context:
+  `error: merging the spill files: spill file X is corrupt: <why>`. `run()` then calls
+  `OutputDir::keep` (warning with the size) instead of removing `.incomplete/`; other
+  errors remove it (logged with its size).
+  Before, a corrupt file found while grouping (returned error) was deleted while one found
+  while splitting (process exit) was kept. Test: `corrupt_spill_files_are_named_and_marked`
+  (6 cases, both readers; mutations caught), `a_kept_staging_directory_stays_until_the_next_run`.
+  Not tested: `run()`'s branch itself (no way to corrupt a spill file inside one `run()`).
+  - [ ] Open: errors in pass threads still `process::exit` and keep everything, whatever
+    the cause: a writer failing on a full disk leaves up to 66 GB of spill until the next
+    run. One rule would need the exit path to know the staging directory (or the pass
+    threads to return their errors instead of exiting).
+- [x] **Error tags rejected** (21 Dec): prefixing every error with its step's log tag
+  (`error: INPUT: …`) was built and reverted. The context chain already names what failed
+  (file, graph, line, spill file), the log shows the step before the error, pass threads
+  could only say `PASS` without the pass, several tags were arbitrary (`KEEP`, `SIZING`,
+  `END`), and `to_string()` of `run()`'s errors returned only the tag. Instead the vague
+  messages were made to name their object. A split by who must act (user input,
+  resources, bug), e.g. as exit codes, would serve scripts better if ever needed.
+- [x] **The cause of a failure reaches the user, not its consequence** (21 Dec). Before, a
+  full disk while writing `peptides.fasta` ended as `writer 3 thread failed: output thread
+  stopped early`: the file thread's bare `No space left on device` (no file named) was
+  never joined, and the writer exited first. Now `support::Failure`: the output and output
+  file threads record their error before their channel closes, and a sender finding it
+  closed reports it (`output thread failed: output file thread failed: writing
+  …/peptides.fasta: No space left on device`); file writes name their file. Pass threads
+  failing only because another stopped return `StoppedEarly`; `exit_on` waits
+  `STOPPED_EARLY_GRACE` (2 s) before reporting one, so the thread with the cause reports
+  and exits first. Spill writes say `spill directory`/`spill file`. Tests:
+  `a_failing_output_file_is_reported_to_the_senders` (`/dev/full` symlinked as
+  `peptides.fasta`), `closed_channels_report_the_cause`,
+  `a_pass_thread_that_stopped_early_lets_the_cause_report` (child process); each caught
+  its mutation (no record, no grace). Hot path (the worker's send error branch): see the
+  timing in `bench_new_input/errmsg.txt`.
+- [ ] **Clearer error messages, round 2: written 21 Dec, NOT BUILT OR TESTED YET** (written
+  while the batch sweep ran; no build then). To do: `cargo build`, `cargo test`, clippy,
+  then the tests below.
+  1. Wrong input file: graph 1's errors say `reading graph 1 of X (not a ProtGraph .bpcsr
+     file?)` (`traversal/reader.rs`). Open: a plausibility check before allocating. A FASTA
+     reads `>sp|` as ~1.04e9 accessions, then `read_until(0)` buffers the whole file, and
+     garbage node counts allocate GBs, before the EOF error. Bound the accession count /
+     cstring length (needs the real maxima from the input). Test: a FASTA as `-g` exits 1
+     with the hint, quickly and without a large RSS.
+  2. `graphs.idx` and `run_params.txt` writes name their file (`writing X: …`, before bare
+     io errors). The input path must be valid UTF-8 (absolute, as `graphs.idx` records it):
+     checked in `open_graphs` at start-up instead of failing at the end of the run, which
+     loses its output. Tests: `/dev/full` symlinked as `graphs.idx` / `run_params.txt`
+     names the file; a non-UTF-8 input path (`OsStr::from_bytes`) fails before the run.
+  3. Lock unsupported (`EOPNOTSUPP`, `ENOLCK` = 37 on Linux, e.g. NFS without a lock
+     service): warn and run unprotected instead of failing (`staging.rs`,
+     `locks_unsupported`). Test: `locks_unsupported` on both errors and not on others;
+     check on a real NFS mount if one is at hand.
+  4. Thread start failure at the system limit (`WouldBlock`/`EAGAIN`): hint `ulimit -u`,
+     lower `--threads` (`support/threads.rs`, `spawn_error`). Test: `spawn_error` with a
+     `WouldBlock` error has the hint, another error doesn't.
+  5. Log file: names the working directory. Test: CLI run from a read-only directory.
+  6. Errors only a bug can cause end in `(a bug in bpcsr_to_fasta: please report it with
+     exceptions.log)` (`support::BUG`): empty output batch, accession bytes not a multiple
+     of 4 (sink, spill record), `metadata.bin` incomplete, peptide without accessions.
+     Existing tests match substrings, so they should still pass.
+  README example error changed to graph 3 (graph 1 now carries the hint).
+- [x] **Lock the output directory** (done 21 Dec, `std::fs::File::try_lock`, `flock` on
+  Linux; CLI test `a_run_into_a_locked_output_directory_exits_with_1`): two runs into the same `outdir` would remove each
+  other's `.incomplete/` (today already each other's `tmp`). Take `flock` on `outdir/.lock`
+  at start (before touching `.incomplete/`), held for the whole run; a second run fails at
+  once with "another run is using X". The lock dies with the process, so a killed run
+  never leaves a stale lock (unlike a lock *file* checked for existence). Windows: an
+  exclusive open of the lock file. Test: a second run into a locked `outdir` exits 1 and
+  touches nothing.
 
 ## Done
 

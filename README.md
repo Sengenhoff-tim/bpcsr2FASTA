@@ -220,7 +220,7 @@ The spill is removed at the end of the run, or by the next run if the process wa
 
 A failure ends the run with exit code 1 and one line on stderr (and in the log) that names
 what failed, from the outside in, e.g.
-`error: reading graph 1 of in.bpcsr: accession P29033: reading pdbs: unexpected end of file (truncated input?)`.
+`error: reading graph 3 of in.bpcsr (after accession Q9Y6K9): accession P29033: reading pdbs: unexpected end of file (truncated input?)`.
 A command line that can't be parsed (unknown flag, value out of range) ends with exit code 2
 before the log is created.
 

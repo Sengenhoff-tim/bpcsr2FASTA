@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender};
 use xxhash_rust::xxh64::xxh64;
 
@@ -11,6 +11,7 @@ use crate::{
     config::defaults::SEED,
     graph::TraversalContext,
     model::pack_codes_into,
+    support::StoppedEarly,
     traversal::{TraversalJob, WorkerBatch},
 };
 
@@ -62,16 +63,17 @@ pub fn worker_loop(
                 let full = std::mem::replace(&mut batches[idx], take_empty(&rx_reuse)?);
                 txs_writer[idx]
                     .send(full)
-                    .context("writer thread stopped early")?;
+                    .map_err(|_| StoppedEarly::error(format!("writer {idx} thread")))?;
             }
             Ok(())
         })?;
     }
     let done = Instant::now();
 
-    for (batch, tx) in batches.into_iter().zip(&txs_writer) {
+    for (idx, (batch, tx)) in batches.into_iter().zip(&txs_writer).enumerate() {
         if !batch.is_empty() {
-            tx.send(batch).context("writer thread stopped early")?;
+            tx.send(batch)
+                .map_err(|_| StoppedEarly::error(format!("writer {idx} thread")))?;
         }
     }
     Ok(done)
@@ -79,7 +81,9 @@ pub fn worker_loop(
 
 /// An empty batch buffer from the pool; blocks while the writers are behind.
 fn take_empty(rx_reuse: &Receiver<WorkerBatch>) -> Result<WorkerBatch> {
-    rx_reuse.recv().context("all writer threads stopped early")
+    rx_reuse
+        .recv()
+        .map_err(|_| StoppedEarly::error("every writer thread"))
 }
 
 /// Hash of a packed sequence, and the writer it goes to (of `n_writers`). Every copy of a

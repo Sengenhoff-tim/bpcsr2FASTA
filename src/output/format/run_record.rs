@@ -35,8 +35,12 @@ pub struct RunRecord {
 impl RunRecord {
     pub fn write(&self, outdir: &Path) -> Result<()> {
         let path = outdir.join(RUN_RECORD_FILE);
-        let file =
-            fs::File::create(&path).with_context(|| format!("creating {}", path.display()))?;
+        self.write_to(&path)
+            .with_context(|| format!("writing {}", path.display()))
+    }
+
+    fn write_to(&self, path: &Path) -> Result<()> {
+        let file = fs::File::create(path)?;
         let mut w = BufWriter::new(file);
         writeln!(
             w,

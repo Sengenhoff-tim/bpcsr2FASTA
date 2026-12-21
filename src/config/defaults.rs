@@ -107,6 +107,10 @@ pub const SHARD_PATHS_PER_WORKER: usize = 2;
 /// not measured: deep enough that senders rarely wait (≤ 3.1 s of 28.5 s drain on
 /// production with gzipped output).
 pub const OUTPUT_QUEUE_DEPTH: usize = 64;
+/// How long a pass thread that failed only because another thread stopped (a closed
+/// channel) waits before reporting, so the thread with the cause reports and exits first.
+/// That takes microseconds; the wait only matters if it never comes.
+pub const STOPPED_EARLY_GRACE: Duration = Duration::from_secs(2);
 /// Buffers queued for each output file thread. Chosen, not measured: keeps one file's
 /// writeback stall off the other.
 pub const FILE_QUEUE_DEPTH: usize = 8;

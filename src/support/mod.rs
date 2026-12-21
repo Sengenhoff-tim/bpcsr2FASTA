@@ -3,8 +3,8 @@
 mod logging;
 mod threads;
 
-pub use logging::{LOG_FILE, count, init_logging, report_error};
-pub(crate) use threads::{Handle, join, join_all, spawn, spawn_scoped};
+pub use logging::{BUG, LOG_FILE, count, init_logging, report_error};
+pub(crate) use threads::{Failure, Handle, StoppedEarly, join, join_all, spawn, spawn_scoped};
 
 #[cfg(test)]
 mod tests;

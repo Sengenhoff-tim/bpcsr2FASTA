@@ -13,7 +13,7 @@ use anyhow::{Context, Result, ensure};
 use flate2::read::MultiGzDecoder;
 use tracing::info;
 
-use super::{AccessionNames, BpcsrGraphs, GraphIndex, GraphLocation, ReadAhead};
+use super::{AccessionNames, BpcsrGraphs, GRAPH_INDEX_FILE, GraphIndex, GraphLocation, ReadAhead};
 use crate::graph::ProteinGraph;
 
 /// Opens the graphs of the `.bpcsr` at `input` (plain or gzipped) for traversal. An empty
@@ -21,6 +21,15 @@ use crate::graph::ProteinGraph;
 /// creates its output or allocates its tables. Any other input holds a graph or fails to
 /// parse.
 pub fn open_graphs(input: &Path) -> Result<Arc<BpcsrFile>> {
+    // `graphs.idx` records the input's absolute path as UTF-8, at the end of the run
+    let absolute =
+        std::path::absolute(input).with_context(|| format!("resolving {}", input.display()))?;
+    ensure!(
+        absolute.to_str().is_some(),
+        "the input path {} is not valid UTF-8, which {GRAPH_INDEX_FILE} can't record; \
+         rename the file or the directories above it",
+        absolute.display()
+    );
     let gzip = is_gzip(input)?;
     info!(
         "INPUT: {}{}",

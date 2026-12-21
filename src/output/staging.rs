@@ -81,6 +81,13 @@ impl OutputDir {
                 "another run is using the output directory {}",
                 outdir.display()
             ),
+            // some network filesystems (NFS without a lock service) have no locks: run
+            // unprotected rather than not at all
+            Err(TryLockError::Error(e)) if locks_unsupported(&e) => warn!(
+                "OUTPUT: the filesystem of {} does not support file locks ({e}); runs into \
+                 this directory are not kept from each other",
+                outdir.display()
+            ),
             Err(TryLockError::Error(e)) => {
                 return Err(e).with_context(|| format!("locking {}", lock_path.display()));
             }
@@ -188,6 +195,15 @@ fn dir_size(dir: &Path) -> u64 {
             Err(_) => 0,
         })
         .sum()
+}
+
+/// Whether locking failed because the filesystem has no locks (`EOPNOTSUPP`, or `ENOLCK`
+/// from an NFS mount without a lock service), not because of the lock file.
+fn locks_unsupported(e: &std::io::Error) -> bool {
+    /// `ENOLCK` on Linux
+    const NO_LOCKS: i32 = 37;
+    e.kind() == ErrorKind::Unsupported
+        || (cfg!(target_os = "linux") && e.raw_os_error() == Some(NO_LOCKS))
 }
 
 fn remove_if_exists(path: &Path) -> Result<()> {
