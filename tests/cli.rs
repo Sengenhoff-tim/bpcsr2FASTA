@@ -403,3 +403,41 @@ fn several_passes_keep_the_graphs_unless_told_not_to() {
         assert_eq!(log.contains("kept in memory"), kept, "{extra:?}:\n{log}");
     }
 }
+
+/// A working directory the run can't write `exceptions.log` into: the error names it.
+#[cfg(unix)]
+#[test]
+fn a_working_directory_without_write_access_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let case = random_case(7);
+    let dir = setup(&case);
+    let readonly = dir.path().join("readonly");
+    fs::create_dir(&readonly).unwrap();
+    fs::set_permissions(&readonly, fs::Permissions::from_mode(0o555)).unwrap();
+    // root writes anyway: nothing to test then
+    if fs::write(readonly.join("probe"), b"").is_ok() {
+        return;
+    }
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (graphs, queries, outdir) = (path("database.bpcsr"), path("queries.csv"), path("out"));
+    let out = bpcsr_to_fasta(
+        &readonly,
+        &run_args(&[
+            "--graphs",
+            &graphs,
+            "--queries",
+            &queries,
+            "--outdir",
+            &outdir,
+        ]),
+    );
+    fs::set_permissions(&readonly, fs::Permissions::from_mode(0o755)).unwrap();
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("creating the log file exceptions.log in the working directory")
+            && err.contains(readonly.to_str().unwrap()),
+        "{err}"
+    );
+}

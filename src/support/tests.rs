@@ -227,3 +227,30 @@ fn a_pass_thread_exit_flushes_the_log() {
     );
 }
 
+/// A thread the system refuses at its limit on threads (`EAGAIN`) gets a hint how to stay
+/// below it; other refusals don't.
+#[test]
+fn a_thread_refused_at_the_system_limit_gets_a_hint() {
+    use std::io::{Error, ErrorKind};
+
+    use super::threads::spawn_error;
+
+    let at_limit = format!(
+        "{:#}",
+        spawn_error("worker 3", &Error::from(ErrorKind::WouldBlock))
+    );
+    assert!(
+        at_limit.contains("failed to start thread worker 3")
+            && at_limit.contains("ulimit -u")
+            && at_limit.contains("lower --threads"),
+        "{at_limit}"
+    );
+    let other = format!(
+        "{:#}",
+        spawn_error("worker 3", &Error::from(ErrorKind::OutOfMemory))
+    );
+    assert!(
+        other.contains("failed to start thread worker 3") && !other.contains("ulimit"),
+        "{other}"
+    );
+}

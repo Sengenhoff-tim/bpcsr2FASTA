@@ -241,7 +241,7 @@ fn dir_size(dir: &Path) -> u64 {
 
 /// Whether locking failed because the filesystem has no locks (`EOPNOTSUPP`, or `ENOLCK`
 /// from an NFS mount without a lock service), not because of the lock file.
-fn locks_unsupported(e: &std::io::Error) -> bool {
+pub(super) fn locks_unsupported(e: &std::io::Error) -> bool {
     /// `ENOLCK` on Linux
     const NO_LOCKS: i32 = 37;
     e.kind() == ErrorKind::Unsupported

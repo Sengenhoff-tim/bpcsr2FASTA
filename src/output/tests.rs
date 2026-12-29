@@ -460,3 +460,35 @@ fn a_failing_output_file_is_reported_to_the_senders() {
     let finished = format!("{:#}", sink.finish().unwrap_err());
     assert!(finished.contains(&cause), "{finished}");
 }
+
+/// A full disk while writing `run_params.txt` (`/dev/full` under its name): the error names
+/// the file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failing_run_record_write_names_the_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join(super::RUN_RECORD_FILE);
+    std::os::unix::fs::symlink("/dev/full", &path).unwrap();
+    let err = format!("{:#}", record().write(dir.path()).unwrap_err());
+    assert!(
+        err.contains(&format!("writing {}", path.display())) && err.contains("No space left"),
+        "{err}"
+    );
+}
+
+/// Filesystems without file locks (NFS without a lock service) are recognised by their
+/// error, so the run warns and goes on; other lock errors still fail it.
+#[test]
+fn missing_file_locks_are_told_from_other_lock_errors() {
+    use std::io::{Error, ErrorKind};
+
+    use super::staging::locks_unsupported;
+
+    assert!(locks_unsupported(&Error::from(ErrorKind::Unsupported)));
+    #[cfg(target_os = "linux")]
+    assert!(locks_unsupported(&Error::from_raw_os_error(37)), "ENOLCK");
+    assert!(!locks_unsupported(&Error::from(
+        ErrorKind::PermissionDenied
+    )));
+    assert!(!locks_unsupported(&Error::from_raw_os_error(13)), "EACCES");
+}

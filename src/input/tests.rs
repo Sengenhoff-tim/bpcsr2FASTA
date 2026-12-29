@@ -507,3 +507,38 @@ fn full_graph_keeps_every_section() {
     assert!(g.residues(0).is_empty() && g.residues(g.terminal()).is_empty());
     assert_eq!(g.residues(1), tg.seqs[1].as_bytes());
 }
+
+// ---- errors that name their file ----
+
+/// A full disk while writing `graphs.idx` (`/dev/full` under its name): the error names the
+/// file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failing_graph_index_write_names_the_file() {
+    let dir = tempdir().unwrap();
+    let bytes = write_bpcsr(&shared_accession_graphs(10));
+    let source = dir.path().join("database.bpcsr");
+    fs::write(&source, &bytes).unwrap();
+    let index = GraphIndex::new(&source, locations(&bytes)).unwrap();
+    let path = dir.path().join("graphs.idx");
+    std::os::unix::fs::symlink("/dev/full", &path).unwrap();
+    let err = format!("{:#}", index.write(&path).unwrap_err());
+    assert!(
+        err.contains(&format!("writing {}", path.display())) && err.contains("No space left"),
+        "{err}"
+    );
+}
+
+/// `graphs.idx` records the input path as UTF-8: an input path that isn't is refused when
+/// the input is opened, not at the end of the run (which would lose its output).
+#[cfg(unix)]
+#[test]
+fn an_input_path_that_is_not_utf8_is_refused_at_once() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join(OsStr::from_bytes(b"graphs\xff.bpcsr"));
+    fs::write(&path, write_bpcsr(&shared_accession_graphs(1))).unwrap();
+    let err = open_graphs(&path).expect_err("a path that is not UTF-8");
+    assert!(format!("{err:#}").contains("not valid UTF-8"), "{err:#}");
+}

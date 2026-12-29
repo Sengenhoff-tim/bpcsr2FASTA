@@ -116,7 +116,7 @@ pub fn spawn_scoped<'s, T: Send + 's>(
 
 /// The error for a thread `name` the system refused to start; at its thread limit, with a
 /// hint how to stay below it.
-fn spawn_error(name: &str, e: &std::io::Error) -> Error {
+pub(super) fn spawn_error(name: &str, e: &std::io::Error) -> Error {
     let hint = if e.kind() == std::io::ErrorKind::WouldBlock {
         " (the system's limit on threads or processes, see `ulimit -u`; lower --threads)"
     } else {
