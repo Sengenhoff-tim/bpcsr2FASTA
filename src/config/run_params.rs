@@ -1,15 +1,15 @@
 use std::path::PathBuf;
 
-use anyhow::Result;
-use tracing::info;
+use anyhow::{Result, bail};
+use tracing::{info, warn};
 
 use super::memory::MemoryPlan;
 use crate::{
-    config::defaults::{GIB, SHARD_DEDUP_MEMORY_PERCENT},
+    config::defaults::{FILE_HANDLE_PERCENT, GIB, SHARD_DEDUP_MEMORY_PERCENT, WRITERS_PER_THREAD},
     graph::PathLimits,
     output::OutputStats,
     support::count,
-    traversal::TraversalParams,
+    traversal::{TraversalParams, sys_open_files},
 };
 
 use super::Cli;
@@ -37,13 +37,14 @@ pub struct RunParams {
 impl RunParams {
     /// Splits `--memory` during the traversal ([`MemoryPlan`]: the tables get what the
     /// counted uses and the headroom leave) and gives the shard dedup its share at the end.
-    /// Fails if an explicit `--threads` leaves the tables too little; a detected thread
-    /// count is lowered instead.
+    /// Fails if an explicit `--threads` leaves the tables too little or needs more spill
+    /// files than may be open; a detected thread count is lowered instead.
     pub fn from_cli(cli: &Cli) -> Result<Self> {
         let memory = cli.memory as u64 * GIB;
         let share = |percent: u64| memory / 100 * percent;
         let batch_bytes = (cli.batch_kib as usize) << 10;
         let (threads, explicit) = worker_threads(cli.threads);
+        let threads = threads_within_file_handles(threads, explicit, cli.max_file_handles)?;
         let plan = MemoryPlan::for_threads(memory, threads, explicit, batch_bytes)?;
         plan.log(memory);
         Ok(Self {
@@ -117,6 +118,48 @@ fn worker_threads(arg: Option<u64>) -> (usize, bool) {
             (n, false)
         }
     }
+}
+
+/// Every writer keeps at least one spill file open ([`WRITERS_PER_THREAD`] writers per
+/// thread), so the threads are bounded by the spill files that may be open at once:
+/// `--max_file_handles`, else [`FILE_HANDLE_PERCENT`]% of the process limit. Too many for an
+/// explicit `--threads` is an error; a detected count is lowered, with a warning.
+pub(super) fn threads_within_file_handles(
+    threads: usize,
+    explicit: bool,
+    max_file_handles: Option<u32>,
+) -> Result<usize> {
+    let handles = max_file_handles.map_or_else(|| sys_open_files() as usize, |n| n as usize);
+    let max = handles / WRITERS_PER_THREAD;
+    if threads <= max {
+        return Ok(threads);
+    }
+    let limit = match max_file_handles {
+        Some(n) => format!("--max_file_handles {n}"),
+        None => {
+            format!("the open-file limit ({FILE_HANDLE_PERCENT}% of `ulimit -n`: {handles} files)")
+        }
+    };
+    if max == 0 {
+        bail!(
+            "{limit} leaves no spill file for the {WRITERS_PER_THREAD} writers of even 1 \
+             worker thread"
+        );
+    }
+    if explicit {
+        bail!(
+            "--threads {threads} needs {} spill files open at once ({WRITERS_PER_THREAD} \
+             writers per thread, one file each), more than {limit} allows; at most {} fit",
+            threads * WRITERS_PER_THREAD,
+            count(max, "thread")
+        );
+    }
+    warn!(
+        "CONFIG: {} detected, but {limit} holds the spill files of at most {max}; running {}",
+        count(threads, "processor"),
+        count(max, "worker thread")
+    );
+    Ok(max)
 }
 
 /// See [`RunParams::end_of_traversal`].

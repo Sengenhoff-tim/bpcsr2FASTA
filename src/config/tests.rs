@@ -21,7 +21,7 @@ use crate::{
     traversal::TraversalParams,
 };
 
-use super::{EndOfTraversal, RunParams};
+use super::{EndOfTraversal, RunParams, run_params::threads_within_file_handles};
 
 /// 100 GiB, 80 GiB of it for the tables.
 fn params(exit_after_run: bool) -> RunParams {
@@ -560,4 +560,38 @@ fn memory_too_small_for_one_thread_is_an_error() {
         format!("{err:#}").contains("too small even for 1 worker thread"),
         "{err:#}"
     );
+}
+
+/// Every writer needs one spill file open: threads beyond what the spill files allow are an
+/// error if given, lowered if detected; no file even for one thread is an error.
+#[test]
+fn threads_need_one_spill_file_per_writer() {
+    // --max_file_handles 10: 10 / WRITERS_PER_THREAD threads fit
+    let fit = 10 / WRITERS_PER_THREAD;
+    assert_eq!(
+        threads_within_file_handles(fit, true, Some(10)).unwrap(),
+        fit
+    );
+    assert_eq!(
+        threads_within_file_handles(64, false, Some(10)).unwrap(),
+        fit
+    );
+    let err = format!(
+        "{:#}",
+        threads_within_file_handles(fit + 1, true, Some(10)).unwrap_err()
+    );
+    assert!(
+        err.contains("--max_file_handles 10") && err.contains(&format!("at most {fit} thread")),
+        "{err}"
+    );
+    let err = format!(
+        "{:#}",
+        threads_within_file_handles(1, false, Some(1)).unwrap_err()
+    );
+    assert!(err.contains("even 1 worker thread"), "{err}");
+
+    // the same through the command line
+    let cli = parse(&["--threads", "8", "--max_file_handles", "10"]).unwrap();
+    let err = format!("{:#}", RunParams::from_cli(&cli).unwrap_err());
+    assert!(err.contains("--threads 8 needs"), "{err}");
 }

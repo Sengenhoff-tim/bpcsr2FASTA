@@ -31,6 +31,7 @@ pub(crate) use batch::WorkerRecord;
 pub(crate) use job::TraversalJob;
 pub(crate) use pass::{PassReport, Traversal};
 pub use sizing::TraversalParams;
+pub(crate) use sizing::sys_open_files;
 pub(crate) use worker::PassFilter;
 
 #[cfg(test)]

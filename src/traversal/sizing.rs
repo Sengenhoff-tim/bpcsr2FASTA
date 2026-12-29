@@ -95,7 +95,7 @@ impl Sizing {
 
 /// [`FILE_HANDLE_PERCENT`](crate::config::defaults::FILE_HANDLE_PERCENT) of the process' file handle limit.
 #[cfg(unix)]
-fn sys_open_files() -> u32 {
+pub(crate) fn sys_open_files() -> u32 {
     use nix::sys::resource::{Resource, getrlimit};
 
     use crate::config::defaults::{
@@ -111,6 +111,6 @@ fn sys_open_files() -> u32 {
 }
 
 #[cfg(windows)]
-fn sys_open_files() -> u32 {
+pub(crate) fn sys_open_files() -> u32 {
     crate::config::defaults::WINDOWS_FILE_HANDLES
 }
