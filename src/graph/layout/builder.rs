@@ -1,6 +1,6 @@
 //! Lays out nodes into the arena, see [`node`](super::node) for the block layout.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 use crate::{graph::ProteinGraph, model::Interval};
 
@@ -21,10 +21,16 @@ pub struct RawNode<'a> {
 impl ProteinGraph {
     /// Lays out the nodes into the arena. Node 0 is the root, the last node the terminal.
     pub fn build(acc_id: u32, nodes: &[RawNode]) -> Result<Self> {
+        Self::build_with(acc_id, nodes, &mut Vec::new())
+    }
+
+    /// [`build`](Self::build) with the block offsets in `offsets`, reused from graph to
+    /// graph by the reader.
+    pub fn build_with(acc_id: u32, nodes: &[RawNode], offsets: &mut Vec<u32>) -> Result<Self> {
         ensure!(!nodes.is_empty(), "graph has no nodes");
 
         // pass 1: block offsets
-        let mut offsets = Vec::with_capacity(nodes.len());
+        offsets.clear();
         let mut total = 0usize;
         for (i, node) in nodes.iter().enumerate() {
             ensure!(
@@ -47,8 +53,21 @@ impl ProteinGraph {
                 "graph too large: node {i} at word offset {total} exceeds 32 bit addressing"
             );
             offsets.push(total as u32);
-            total += block_words(node.edges.len(), node.pdbs.len(), node.seq.len());
+            // each count is within u32 (checked above), so a block fits a 64-bit usize;
+            // the sum is checked anyway
+            total = total
+                .checked_add(block_words(
+                    node.edges.len(),
+                    node.pdbs.len(),
+                    node.seq.len(),
+                ))
+                .context("graph too large: its size overflows")?;
         }
+        // the start offsets fit 32 bits; the whole arena must too
+        ensure!(
+            total <= MAX_OFFSET,
+            "graph too large: {total} words exceed 32-bit addressing"
+        );
 
         // pass 2: write blocks
         let mut arena = Vec::with_capacity(total);
@@ -60,7 +79,7 @@ impl ProteinGraph {
                 arena.push(iv.upper as u64);
             }
             for edge in node.edges {
-                arena.push(edge.encode(&offsets)?.0);
+                arena.push(edge.encode(offsets)?.0);
             }
             arena.extend(encode_seq(node.seq));
         }

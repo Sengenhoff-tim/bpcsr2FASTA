@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use byteorder::{BigEndian, ReadBytesExt};
 
 use super::{
-    binary_read::{read_bytes, read_cstring_into, read_i64_vec, skip_bytes},
+    binary_read::{read_bytes, read_cstring_into, read_i64_vec, read_u16_vec, skip_bytes},
     sections::{Counts, read_accessions, read_counts, read_edge_ends, read_targets},
 };
 
@@ -93,22 +93,18 @@ pub fn read_full_graph<R: BufRead>(reader: &mut R) -> Result<FullGraph> {
     };
     let utf8 = |bytes: Vec<u8>| String::from_utf8(bytes).context("not utf-8");
 
-    let edge_ends = read_edge_ends(reader, n_nodes, n_edges)?;
+    let mut edge_ends = Vec::new();
+    read_edge_ends(reader, n_nodes, n_edges, &mut edge_ends)?;
     ensure!(
         edge_ends.last().is_some_and(|&e| e as usize == n_edges),
         "invalid edge offsets: the last node does not end at {n_edges} edges"
     );
-    let targets = read_targets(reader, n_edges, n_nodes)?;
+    let mut targets = Vec::new();
+    read_targets(reader, n_edges, n_nodes, &mut targets)?;
     let seqs = cstrings(reader, n_nodes, "sequences")?;
-    let mut position = vec![0u16; n_nodes];
-    reader
-        .read_u16_into::<BigEndian>(&mut position)
-        .context("reading positions")?;
+    let position = read_u16_vec(reader, n_nodes).context("reading positions")?;
     let iso_index = read_bytes(reader, n_nodes).context("reading isoform indices")?;
-    let mut iso_position = vec![0u16; n_nodes];
-    reader
-        .read_u16_into::<BigEndian>(&mut iso_position)
-        .context("reading isoform positions")?;
+    let iso_position = read_u16_vec(reader, n_nodes).context("reading isoform positions")?;
     let mono_weight = read_i64_vec(reader, n_nodes).context("reading mono weights")?;
     let cleaved = read_bytes(reader, n_edges)
         .context("reading cleaved")?
@@ -120,7 +116,12 @@ pub fn read_full_graph<R: BufRead>(reader: &mut R) -> Result<FullGraph> {
         .map(utf8)
         .collect::<Result<_>>()?;
     let var_count = read_bytes(reader, n_edges).context("reading variant counts")?;
-    skip_bytes(reader, n_nodes * n_pdbs * 16).context("skipping pdbs")?;
+    // two u32 counts times 16 bytes can exceed 64 bits
+    let pdb_bytes = n_nodes
+        .checked_mul(n_pdbs)
+        .and_then(|n| n.checked_mul(16))
+        .context("pdbs: size overflows")?;
+    skip_bytes(reader, pdb_bytes).context("skipping pdbs")?;
 
     Ok(FullGraph {
         accessions,

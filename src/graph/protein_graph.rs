@@ -4,6 +4,8 @@
 //! Nodes are addressed by the word offset of their block. The root is always at
 //! offset 0.
 
+use std::fmt;
+
 use super::Node;
 
 /// Word offset of the root node, the first block of the arena.
@@ -14,6 +16,17 @@ pub struct ProteinGraph {
     pub(super) acc_id: u32,
     pub(super) arena: Box<[u64]>,
     pub(super) terminal: u32,
+}
+
+/// The arena's size, not its words: a graph can have millions of them.
+impl fmt::Debug for ProteinGraph {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProteinGraph")
+            .field("acc_id", &self.acc_id)
+            .field("arena_words", &self.arena.len())
+            .field("terminal", &self.terminal)
+            .finish()
+    }
 }
 
 impl ProteinGraph {

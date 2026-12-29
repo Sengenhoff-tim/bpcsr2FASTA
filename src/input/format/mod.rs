@@ -14,6 +14,8 @@ pub use binary_read::skip_bytes;
 pub use bpcsr_reader::BpcsrGraphs;
 #[cfg(test)]
 pub use bpcsr_reader::read_single_graph;
+#[cfg(test)]
+pub(crate) use bpcsr_reader::{GraphScratch, read_single_graph_with};
 pub use counting_reader::CountingReader;
 pub use full_graph::{FullGraph, NO_POSITION, read_full_graph};
 pub use graph_index::{GRAPH_INDEX_FILE, GraphIndex, GraphLocation};

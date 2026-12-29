@@ -9,7 +9,7 @@ use flate2::{Compression, write::GzEncoder};
 use rand::{SeedableRng, rngs::StdRng};
 use tempfile::tempdir;
 
-use super::format::CountingReader;
+use super::format::{CountingReader, GraphScratch, read_single_graph_with};
 use crate::{
     graph::ProteinGraph,
     input::{
@@ -506,6 +506,127 @@ fn full_graph_keeps_every_section() {
     // root and terminal carry markers, not residues
     assert!(g.residues(0).is_empty() && g.residues(g.terminal()).is_empty());
     assert_eq!(g.residues(1), tg.seqs[1].as_bytes());
+}
+
+// ---- untrusted counts, the reused scratch ----
+
+/// Reads every graph of an in-memory .bpcsr with one scratch for all of them.
+fn read_all_with(bytes: &[u8], scratch: &mut GraphScratch) -> anyhow::Result<Vec<ProteinGraph>> {
+    let mut cur = Cursor::new(bytes);
+    let mut table = AccessionTable::default();
+    let mut out = Vec::new();
+    while (cur.position() as usize) < bytes.len() {
+        let mut n_acc = [0u8; 4];
+        cur.read_exact(&mut n_acc)?;
+        out.push(read_single_graph_with(
+            u32::from_be_bytes(n_acc),
+            &mut cur,
+            &mut table,
+            scratch,
+        )?);
+    }
+    Ok(out)
+}
+
+/// The scratch keeps the sections of the previous graph: every graph must come out as if
+/// read alone, small graphs after large ones included.
+#[test]
+fn graphs_read_with_one_scratch_are_the_graphs_read_alone() {
+    let mut rng = StdRng::seed_from_u64(7);
+    let graphs: Vec<TestGraph> = [40, 3, 25, 4, 60, 5]
+        .into_iter()
+        .map(|n| random_graph(&mut rng, n, 1 + n % 3))
+        .collect();
+    let bytes = write_bpcsr(&graphs);
+    let (alone, _) = read_all(&bytes).unwrap();
+    let mut scratch = GraphScratch::default();
+    let reused = read_all_with(&bytes, &mut scratch).unwrap();
+    assert_eq!(alone.len(), reused.len());
+    for (a, b) in alone.iter().zip(&reused) {
+        assert!(same(a, b));
+    }
+    assert!(scratch.bytes() > 0, "the scratch keeps its capacity");
+}
+
+/// A count in a graph's header far beyond what the file holds (a damaged or wrong file)
+/// fails at the end of the input, having allocated about what the file held: vectors grow
+/// with the data read, never with a count.
+#[test]
+fn counts_beyond_the_file_fail_at_its_end_without_allocating_them() {
+    let mut rng = StdRng::seed_from_u64(8);
+    let bytes = write_bpcsr(&[random_graph(&mut rng, 20, 2)]);
+    // header: accession count, node count, edge count, pdb slot count (u32, big endian)
+    for (field, what) in [(0, "accessions"), (4, "nodes"), (8, "edges"), (12, "pdbs")] {
+        let mut lying = bytes.clone();
+        lying[field..field + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut scratch = GraphScratch::default();
+        let err = read_all_with(&lying, &mut scratch).expect_err(what);
+        // u32::MAX values of 4-8 bytes would be 16-32 GiB
+        assert!(
+            scratch.bytes() < 4 << 20,
+            "{what}: {} bytes of scratch for {} bytes of input ({err:#})",
+            scratch.bytes(),
+            lying.len()
+        );
+    }
+}
+
+/// Counts one beyond what the file holds: both readers fail instead of reading garbage as a
+/// graph. One more pdb slot (the last section) runs into the end of the file; one more
+/// accession, node or edge shifts what is read after it, which a check of the misread offsets
+/// or targets refuses first.
+#[test]
+fn counts_one_beyond_the_file_fail_in_both_readers() {
+    let mut rng = StdRng::seed_from_u64(9);
+    let bytes = write_bpcsr(&[random_graph(&mut rng, 20, 2)]);
+    let ends = |err: anyhow::Error| format!("{err:#}").contains("end of file");
+    for (field, what) in [(0, "accessions"), (4, "nodes"), (8, "edges"), (12, "pdbs")] {
+        let mut lying = bytes.clone();
+        let count = u32::from_be_bytes(lying[field..field + 4].try_into().unwrap());
+        lying[field..field + 4].copy_from_slice(&(count + 1).to_be_bytes());
+        // as a run reads, which notes a truncation as such
+        let err = BpcsrGraphs::new(Cursor::new(&lying[..]))
+            .next_graph()
+            .expect_err(what);
+        let full = read_full_graph(&mut Cursor::new(&lying)).expect_err(what);
+        if what == "pdbs" {
+            assert!(ends(err), "{what}");
+            assert!(ends(full), "{what}");
+        }
+    }
+}
+
+/// A gzipped input with a lying node count fails at the end of the decompressed data, with
+/// no more scratch than an honest graph needs.
+#[test]
+fn a_gzipped_input_with_a_lying_count_fails_at_its_end() {
+    let dir = tempdir().unwrap();
+    let mut rng = StdRng::seed_from_u64(10);
+    let mut bytes = write_bpcsr(&[random_graph(&mut rng, 20, 2)]);
+    bytes[4..8].copy_from_slice(&u32::MAX.to_be_bytes()); // nodes
+    let path = dir.path().join("lying.bpcsr.gz");
+    fs::write(&path, gzip(&bytes, 2)).unwrap();
+    let mut graphs = BpcsrGraphs::new(std::io::BufReader::new(open_bpcsr(&path).unwrap()));
+    let err = graphs
+        .next_graph()
+        .expect_err("u32::MAX nodes in a small file");
+    assert!(format!("{err:#}").contains("end of file"), "{err:#}");
+    assert!(
+        graphs.scratch_bytes() < 4 << 20,
+        "{} bytes of scratch",
+        graphs.scratch_bytes()
+    );
+}
+
+/// A FASTA file given as the graph file: its first bytes read as a billion accessions and
+/// garbage counts. It must fail with an error, quickly and without allocating for them.
+#[test]
+fn a_fasta_file_is_refused_as_graph_input() {
+    let fasta =
+        b">sp|P12345|TEST_HUMAN Test protein OS=Homo sapiens\nMKVLAAGIVGLLLAGCSS\nPEPTIDE\n";
+    let mut graphs = BpcsrGraphs::new(Cursor::new(&fasta[..]));
+    let err = graphs.next_graph().expect_err("a FASTA file is no .bpcsr");
+    assert!(format!("{err:#}").contains("end of file"), "{err:#}");
 }
 
 // ---- errors that name their file ----

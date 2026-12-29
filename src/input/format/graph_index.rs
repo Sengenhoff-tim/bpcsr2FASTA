@@ -20,6 +20,8 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 
+use super::binary_read::read_bytes;
+
 /// Name of the graph index in the output directory.
 pub const GRAPH_INDEX_FILE: &str = "graphs.idx";
 /// File signature; the last byte is the format version.
@@ -100,8 +102,8 @@ impl GraphIndex {
             MAGIC[MAGIC.len() - 1]
         );
         let len = r.read_u32::<LittleEndian>()? as usize;
-        let mut source = vec![0u8; len];
-        r.read_exact(&mut source)?;
+        // grows with the bytes read, not with the length field
+        let source = read_bytes(&mut r, len)?;
         let source = PathBuf::from(String::from_utf8(source).context("source path is not utf-8")?);
         let source_len = r.read_u64::<LittleEndian>()?;
         let n = usize::try_from(r.read_u64::<LittleEndian>()?)?;

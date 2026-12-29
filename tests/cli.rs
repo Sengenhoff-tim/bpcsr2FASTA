@@ -404,6 +404,28 @@ fn several_passes_keep_the_graphs_unless_told_not_to() {
     }
 }
 
+/// A FASTA file given as `--graphs`: graph 1 fails with a hint at the likely cause, the run
+/// exits with 1, and its staging directory is gone.
+#[test]
+fn a_fasta_given_as_graphs_exits_with_1_and_a_hint() {
+    let case = random_case(7);
+    let dir = setup(&case);
+    fs::write(
+        dir.path().join("proteins.fasta"),
+        ">sp|P12345|TEST_HUMAN Test protein OS=Homo sapiens\nMKVLAAGIVGLLLAGCSSPEPTIDE\n",
+    )
+    .unwrap();
+    let out = bpcsr_to_fasta(dir.path(), &run_args(&["--graphs", "proteins.fasta"]));
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("reading graph 1 of")
+            && err.contains("proteins.fasta (not a ProtGraph .bpcsr file?)"),
+        "{err}"
+    );
+    assert!(!dir.path().join("out").join(STAGING_DIR).exists());
+}
+
 /// A working directory the run can't write `exceptions.log` into: the error names it.
 #[cfg(unix)]
 #[test]
