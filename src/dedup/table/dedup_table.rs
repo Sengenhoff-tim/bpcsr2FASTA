@@ -6,7 +6,7 @@ use std::mem;
 use anyhow::Result;
 
 use super::{AccBytes, Entry, SeqBytes, table_entry::contains_acc};
-use crate::{config::defaults::FIXED_SHARE_PERCENT, model::encode_acc};
+use crate::{config::defaults::FIXED_SHARE_PERCENT, model::encode_acc, support::huge_page_slice};
 
 pub struct DedupTable {
     cfg: TableConfig,
@@ -29,8 +29,9 @@ impl DedupTable {
         let slots = cfg.n_buckets * cfg.bucket_size;
         Self {
             cfg,
-            tags: vec![0; slots].into_boxed_slice(),
-            entries: (0..slots).map(|_| Entry::default()).collect(),
+            // the two large arrays, accessed at random (see `huge_page_slice`)
+            tags: huge_page_slice(slots, || 0),
+            entries: huge_page_slice(slots, Entry::default),
             counts: vec![0; cfg.n_buckets].into_boxed_slice(),
             evicted: vec![false; cfg.n_buckets].into_boxed_slice(),
             touched: Vec::new(),
