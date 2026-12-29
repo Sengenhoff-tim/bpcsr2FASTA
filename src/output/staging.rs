@@ -4,8 +4,9 @@
 //! files under final names, and a failed rerun keeps the previous complete output.
 //!
 //! A failed run removes its staging directory (the spill can be tens of GB), unless a spill
-//! file was corrupt: then it is kept for inspection ([`OutputDir::keep`]). A run that exits
-//! from a pass thread or is killed leaves it as it is; the next run removes it.
+//! file was corrupt: then it is kept for inspection ([`OutputDir::keep`]). A pass thread
+//! that ends the process applies the same rule on its way out ([`StagingCleanup`]); only a
+//! killed run (or an abort on a panic) leaves the directory, and the next run removes it.
 //!
 //! Invariant: `run_params.txt` present ⇒ every output file beside it belongs to that run.
 //! The commit removes the old `run_params.txt` first and renames the new one last.
@@ -152,25 +153,66 @@ impl OutputDir {
     /// the next run into this output directory removes it.
     pub fn keep(mut self) {
         self.done = true;
-        warn!(
-            "OUTPUT: kept {} ({} MiB) for inspection; the next run into {} removes it",
-            self.staging.display(),
-            dir_size(&self.staging) >> 20,
-            self.outdir.display()
-        );
+        self.cleanup().after_failure(true);
+    }
+
+    /// The cleanup of the staging directory after a failure, for a path that doesn't
+    /// return to the owner of this `OutputDir` (a pass thread ending the process).
+    pub fn cleanup(&self) -> StagingCleanup {
+        StagingCleanup {
+            outdir: self.outdir.clone(),
+            staging: self.staging.clone(),
+        }
     }
 }
 
 impl Drop for OutputDir {
     /// A run that neither committed nor kept its files (an error returned) removes them,
-    /// freeing the spill at once. Best effort: a run that exits or is killed leaves them to
-    /// the next.
+    /// freeing the spill at once. Best effort: a killed run leaves them to the next.
     fn drop(&mut self) {
-        if self.done {
-            return;
+        if !self.done {
+            self.cleanup().after_failure(false);
         }
+    }
+}
+
+/// What happens to the staging directory of a failed run: removed, or kept if a spill file
+/// was corrupt (the evidence). Used by [`OutputDir`] and by the exit of a pass thread.
+#[derive(Debug, Clone)]
+pub struct StagingCleanup {
+    outdir: PathBuf,
+    staging: PathBuf,
+}
+
+impl StagingCleanup {
+    /// Keeps the staging directory if `corrupt_spill`, else removes it.
+    pub fn after_failure(&self, corrupt_spill: bool) {
+        if corrupt_spill {
+            warn!(
+                "OUTPUT: kept {} ({} MiB) for inspection; the next run into {} removes it",
+                self.staging.display(),
+                dir_size(&self.staging) >> 20,
+                self.outdir.display()
+            );
+        } else {
+            self.remove();
+        }
+    }
+
+    /// Removes the staging directory, freeing the spill at once. A run ending from a pass
+    /// thread still has threads writing into it, which may create a file meanwhile: retried.
+    fn remove(&self) {
         let size = dir_size(&self.staging);
-        match fs::remove_dir_all(&self.staging) {
+        let mut result = fs::remove_dir_all(&self.staging);
+        for _ in 0..2 {
+            match &result {
+                Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => {
+                    result = fs::remove_dir_all(&self.staging);
+                }
+                _ => break,
+            }
+        }
+        match result {
             Ok(()) => info!(
                 "OUTPUT: removed {} ({} MiB) of the failed run; the previous output is untouched",
                 self.staging.display(),

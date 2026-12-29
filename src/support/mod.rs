@@ -7,7 +7,9 @@ mod threads;
 
 pub use huge_pages::huge_page_slice;
 pub use logging::{BUG, LOG_FILE, count, init_logging, report_error};
-pub(crate) use threads::{Failure, Handle, StoppedEarly, join, join_all, spawn, spawn_scoped};
+pub(crate) use threads::{
+    Failure, Handle, StoppedEarly, join, join_all, on_pass_exit, spawn, spawn_scoped,
+};
 
 #[cfg(test)]
 mod tests;

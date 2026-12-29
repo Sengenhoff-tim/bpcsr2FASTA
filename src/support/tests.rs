@@ -2,7 +2,7 @@
 
 use anyhow::bail;
 
-use super::{Failure, StoppedEarly, count, join, join_all, spawn, spawn_scoped};
+use super::{Failure, StoppedEarly, count, join, join_all, on_pass_exit, spawn, spawn_scoped};
 
 #[test]
 fn count_pluralizes_unless_one() {
@@ -119,4 +119,62 @@ fn a_pass_thread_that_stopped_early_lets_the_cause_report() {
         "stderr: {stderr}"
     );
     assert!(!stderr.contains("stopped early"), "stderr: {stderr}");
+}
+
+/// Set in the child process of `a_pass_thread_exit_runs_the_hook_of_the_run`: the file the
+/// hook writes; `HOOK_DROPPED` set too drops the hook's guard before the thread fails.
+const HOOK_MARKER: &str = "SUPPORT_TEST_HOOK_MARKER";
+const HOOK_DROPPED: &str = "SUPPORT_TEST_HOOK_DROPPED";
+
+/// A pass thread that ends the process runs the run's exit hook with its error, after
+/// reporting it (the staging cleanup of `run()`), and none once the run dropped the guard.
+/// The failure exits the process, so it runs in a child.
+#[test]
+fn a_pass_thread_exit_runs_the_hook_of_the_run() {
+    use std::{fs, process::Command, thread};
+
+    if let Ok(marker) = std::env::var(HOOK_MARKER) {
+        let guard = on_pass_exit(move |e| fs::write(marker, format!("{e:#}")).unwrap());
+        if std::env::var(HOOK_DROPPED).is_ok() {
+            drop(guard);
+        }
+        thread::scope(|s| {
+            spawn_scoped(s, "writer 0".into(), || -> anyhow::Result<()> {
+                bail!("writing spill file w0: disk full")
+            })
+            .unwrap();
+        });
+        panic!("the thread returned instead of exiting");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    for dropped in [false, true] {
+        let marker = dir.path().join(format!("hook_{dropped}"));
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "support::tests::a_pass_thread_exit_runs_the_hook_of_the_run",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(HOOK_MARKER, &marker);
+        if dropped {
+            child.env(HOOK_DROPPED, "1");
+        }
+        let out = child.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+        assert!(
+            stderr.contains("error: writer 0 thread failed: writing spill file w0: disk full"),
+            "stderr: {stderr}"
+        );
+        if dropped {
+            assert!(!marker.exists(), "a dropped guard removes the hook");
+        } else {
+            assert_eq!(
+                fs::read_to_string(&marker).unwrap(),
+                "writing spill file w0: disk full"
+            );
+        }
+    }
 }

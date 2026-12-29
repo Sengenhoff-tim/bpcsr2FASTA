@@ -17,7 +17,7 @@ pub(crate) use format::{OutputBatch, encode, push_fasta, write_accessions};
 #[cfg(test)]
 pub(crate) use sink::FormattedBatch;
 pub(crate) use sink::{OutputSender, OutputSink, OutputStats};
-pub use staging::{LOCK_FILE, OutputDir, STAGING_DIR};
+pub use staging::{LOCK_FILE, OutputDir, STAGING_DIR, StagingCleanup};
 
 #[cfg(test)]
 mod tests;

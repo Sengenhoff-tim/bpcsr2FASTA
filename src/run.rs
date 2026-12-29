@@ -11,7 +11,7 @@ use crate::{
     merge::{dedup_spilled, is_corrupt_spill, spill_need},
     model::Interval,
     output::{ACCESSIONS_FILE, OutputDir, OutputSink, RunRecord, write_accessions},
-    support::count,
+    support::{count, on_pass_exit},
     traversal::{PassFilter, PassReport, Traversal, TraversalParams},
 };
 
@@ -27,6 +27,10 @@ pub fn run(
     graphs: Arc<BpcsrFile>,
 ) -> Result<RunReport> {
     let outdir = OutputDir::open(&params.outdir)?;
+    // a failing pass thread ends the process without returning here: the same rule, on its
+    // way out
+    let cleanup = outdir.cleanup();
+    let _exit_hook = on_pass_exit(move |e| cleanup.after_failure(is_corrupt_spill(e)));
     match run_staged(params, intervals, graphs, outdir.staging()) {
         Ok(report) => {
             outdir.commit()?;

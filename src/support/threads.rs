@@ -4,7 +4,8 @@
 //!   there (a full disk while spilling, a closed output) can't be recovered within the run,
 //!   and unwinding the pass instead could deadlock (batch buffers queued for a failed writer
 //!   are lost while the other writers keep the pool open). Builds abort on panic (tests
-//!   unwind) for the same reason.
+//!   unwind) for the same reason. What the run would do with a returned error (remove its
+//!   staging directory) is done on the way out instead: [`on_pass_exit`].
 //! - **Other threads** ([`spawn`]: output, file writers, shard workers): their error is
 //!   returned by [`join`], since their callers wait for them without holding anything they
 //!   need.
@@ -16,7 +17,7 @@
 
 use std::{
     fmt,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     thread::{self, JoinHandle, Scope, ScopedJoinHandle},
 };
 
@@ -71,6 +72,35 @@ impl Failure {
 
 pub type Handle<'s, T> = ScopedJoinHandle<'s, T>;
 
+/// What a pass thread that ends the process does first, with its error.
+type ExitHook = Box<dyn FnOnce(&Error) + Send>;
+
+/// The hook of the running run, if it set one ([`on_pass_exit`]). Its lock also lets one
+/// failing pass thread at a time report and exit.
+static EXIT_HOOK: Mutex<Option<ExitHook>> = Mutex::new(None);
+
+fn exit_hook() -> MutexGuard<'static, Option<ExitHook>> {
+    EXIT_HOOK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `hook` with the error of a pass thread that ends the process, after the error is
+/// reported and before the process exits; until the returned guard is dropped (the end of
+/// the run that set it). A later hook replaces an earlier one.
+pub fn on_pass_exit(hook: impl FnOnce(&Error) + Send + 'static) -> PassExitGuard {
+    *exit_hook() = Some(Box::new(hook));
+    PassExitGuard(())
+}
+
+/// Removes the hook of [`on_pass_exit`] when dropped.
+#[must_use = "the hook is removed when the guard is dropped"]
+pub struct PassExitGuard(());
+
+impl Drop for PassExitGuard {
+    fn drop(&mut self) {
+        exit_hook().take();
+    }
+}
+
 /// Spawns `f` as a named thread of the pass. If `f` fails, the process exits.
 pub fn spawn_scoped<'s, T: Send + 's>(
     s: &'s Scope<'s, '_>,
@@ -95,14 +125,20 @@ fn spawn_error(name: &str, e: &std::io::Error) -> Error {
     anyhow!("failed to start thread {name}: {e}{hint}")
 }
 
-/// Reports the failure of thread `name` and exits. A [`StoppedEarly`] waits first, so the
-/// thread whose failure caused it reports its error and ends the process; only if that
-/// does not happen is the consequence reported.
+/// Reports the failure of thread `name`, runs the hook of [`on_pass_exit`] and exits. A
+/// [`StoppedEarly`] waits first, so the thread whose failure caused it reports its error and
+/// ends the process; only if that does not happen is the consequence reported. One thread
+/// at a time: another failing meanwhile waits for the lock (and the process ends first), so
+/// it neither reports a consequence nor exits while the hook is removing files.
 fn exit_on(name: &str, e: &Error) -> ! {
     if e.downcast_ref::<StoppedEarly>().is_some() {
         thread::sleep(STOPPED_EARLY_GRACE);
     }
+    let mut hook = exit_hook();
     report_error(&anyhow!("{name} thread failed: {e:#}"));
+    if let Some(hook) = hook.take() {
+        hook(e);
+    }
     std::process::exit(1)
 }
 

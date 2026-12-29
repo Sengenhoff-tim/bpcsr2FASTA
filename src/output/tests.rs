@@ -7,8 +7,9 @@ use flate2::{bufread::GzDecoder, read::MultiGzDecoder};
 use tempfile::tempdir;
 
 use super::{
-    ACCESSIONS_FILE, FileStream, FormattedBatch, METADATA_FILE, OutputBatch, OutputDir, OutputSink,
-    PEPTIDES_FILE, RunRecord, STAGING_DIR, output_path, push_decimal, push_fasta, write_accessions,
+    ACCESSIONS_FILE, FileStream, FormattedBatch, LOCK_FILE, METADATA_FILE, OutputBatch, OutputDir,
+    OutputSink, PEPTIDES_FILE, RunRecord, STAGING_DIR, output_path, push_decimal, push_fasta,
+    write_accessions,
 };
 use crate::{
     graph::PathLimits,
@@ -408,6 +409,29 @@ fn a_kept_staging_directory_stays_until_the_next_run() {
         !next.staging().join("evidence").exists(),
         "the next run starts afresh"
     );
+}
+
+/// The cleanup a pass thread's exit applies: the staging directory is removed after an
+/// ordinary failure and kept after a corrupt spill file, as `run()` does.
+#[test]
+fn the_exit_cleanup_removes_or_keeps_the_staging_directory() {
+    let dir = tempdir().unwrap();
+    let outdir = dir.path().join("out");
+    let run = OutputDir::open(&outdir).unwrap();
+    let staging = run.staging().to_path_buf();
+    fs::create_dir(staging.join("tmp")).unwrap();
+    fs::write(staging.join("tmp").join("spill"), b"records").unwrap();
+
+    run.cleanup().after_failure(true);
+    assert!(
+        staging.join("tmp").join("spill").exists(),
+        "kept for inspection"
+    );
+    run.cleanup().after_failure(false);
+    assert!(!staging.exists(), "removed");
+    // already gone: the run's own cleanup on drop finds nothing and does not fail
+    drop(run);
+    assert!(outdir.join(LOCK_FILE).exists() && !staging.exists());
 }
 
 /// A full disk (`/dev/full` under the name of `peptides.fasta`): the error names the file,
