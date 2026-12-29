@@ -42,63 +42,66 @@ use bpcsr_to_fasta::{
 #[derive(Parser)]
 #[command(about = "Recovers how output peptides of bpcsr_to_fasta were built")]
 struct Args {
-    /// Output directory of the run (peptides.fasta, metadata.bin, accessions.csv, graphs.idx)
-    #[arg(short = 'o', long = "outdir", value_name = "PATH")]
+    /// Output directory of the run (peptides.fasta, metadata.bin, accessions.csv, graphs.idx,
+    /// plain or gzipped).
+    #[arg(long = "outdir", value_name = "PATH")]
     outdir: PathBuf,
 
-    /// Peptide ids: the s of the fasta header >pg|s:c, comma separated
+    /// Peptide ids, comma separated: the s of the FASTA header >pg|s:c.
     #[arg(long = "ids", value_delimiter = ',', value_name = "ID,...")]
     ids: Vec<u64>,
 
-    /// File with more peptide ids, one per line
+    /// File with more peptide ids, one per line.
     #[arg(long = "ids_file", value_name = "PATH")]
     ids_file: Option<PathBuf>,
 
-    /// The run's .bpcsr, if it moved since the run (default: the path in graphs.idx)
-    #[arg(short = 'g', long = "graphs", value_name = "PATH")]
+    /// The run's .bpcsr, if it moved since the run (default: the path in graphs.idx). It
+    /// must be the same file: a changed one is refused.
+    #[arg(long = "graphs", value_name = "PATH")]
     graphs: Option<PathBuf>,
 
-    /// Query CSV for EMITTED, instead of the run's merged queries (run_params.txt)
-    #[arg(short = 'q', long = "queries", value_name = "PATH")]
+    /// Query CSV for EMITTED instead of the run's merged queries (run_params.txt), in the
+    /// format of bpcsr_to_fasta --queries.
+    #[arg(long = "queries", value_name = "PATH")]
     queries: Option<PathBuf>,
 
     #[arg(
-        short = 'v', long = "max_variants", value_name = "N",
-        help = format!("--max_variants for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
+        long = "max_variants", value_name = "N",
+        help = format!("--max_variants for EMITTED (default: the run's, else {DEFAULT_LIMIT}).")
     )]
     max_variants: Option<u16>,
 
     #[arg(
         long = "max_ptms", value_name = "N",
-        help = format!("--max_ptms for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
+        help = format!("--max_ptms for EMITTED (default: the run's, else {DEFAULT_LIMIT}).")
     )]
     max_ptms: Option<u16>,
 
     #[arg(
-        short = 'c', long = "max_missed_cleavages", value_name = "N",
-        help = format!("--max_missed_cleavages for EMITTED (default: the run's, else {DEFAULT_LIMIT})")
+        long = "max_missed_cleavages", value_name = "N",
+        help = format!("--max_missed_cleavages for EMITTED (default: the run's, else {DEFAULT_LIMIT}).")
     )]
     max_missed_cleavages: Option<u16>,
 
-    /// --lower_bound in Da for the --queries CSV
+    /// Global minimum mass in Da for the --queries CSV, as in bpcsr_to_fasta.
     #[arg(
-        short = 'l',
         long = "lower_bound",
+        value_name = "DA",
         default_value_t = DEFAULT_LOWER_BOUND,
         value_parser = clap::value_parser!(i64).range(0..=MAX_DA)
     )]
     lower_bound: i64,
 
-    /// --upper_bound in Da for the --queries CSV
+    /// Global maximum mass in Da for the --queries CSV, as in bpcsr_to_fasta.
     #[arg(
-        short = 'u',
         long = "upper_bound",
+        value_name = "DA",
         default_value_t = DEFAULT_UPPER_BOUND,
         value_parser = clap::value_parser!(i64).range(0..=MAX_DA)
     )]
     upper_bound: i64,
 
-    /// Write the CSV here instead of stdout
+    /// Write the CSV here instead of stdout.
     #[arg(long = "output", value_name = "PATH")]
     output: Option<PathBuf>,
 }

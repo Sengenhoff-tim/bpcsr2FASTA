@@ -36,8 +36,10 @@ impl LogLevel {
     }
 }
 
-// Help texts are doc comments; `help = format!(…)` only where they show a constant.
-// clap takes the struct's own doc comment as the about text, so it is set explicitly.
+// Help texts: what the value is (with its unit and range), then what changing it does.
+// They are doc comments, `help = format!(…)` only where they show a constant; clap adds the
+// default. clap takes the struct's own doc comment as the about text, so it is set
+// explicitly. Long flags only: they say what they set, in scripts too.
 #[derive(Parser, Debug)]
 #[command(
     about = "Finds the peptides of ProtGraph protein graphs (.bpcsr) in given mass ranges, \
@@ -45,27 +47,31 @@ impl LogLevel {
 )]
 pub struct Cli {
     // ---- input and output ----
-    /// Path to protein graph file (.bpcsr from ProtGraph), plain or gzipped
-    #[arg(short = 'g', long = "graphs", value_name = "PATH")]
+    /// Protein graph file from ProtGraph (.bpcsr), plain or gzipped (detected by content).
+    #[arg(long = "graphs", value_name = "PATH")]
     pub graphs: PathBuf,
 
-    /// Path to query CSV file, strict: the header 'lower,upper', then one inclusive range in
-    /// Da per line ('600,700'), both masses finite and not negative
-    #[arg(short = 'q', long = "queries", value_name = "PATH")]
+    /// Query mass ranges, as CSV: the header 'lower,upper', then one inclusive range in Da
+    /// per line (e.g. '600,700'), both masses finite and not negative. Anything else is an
+    /// error.
+    #[arg(long = "queries", value_name = "PATH")]
     pub queries: PathBuf,
 
-    /// Output directory
-    #[arg(short = 'o', long = "outdir", value_name = "PATH")]
+    /// Output directory: peptides.fasta, metadata.bin and accessions.csv (gzipped unless
+    /// --no_zip), graphs.idx and run_params.txt. The run works in <outdir>/.incomplete/ and
+    /// moves its files in only when it succeeds; a second run into the same directory is
+    /// refused while one is running.
+    #[arg(long = "outdir", value_name = "PATH")]
     pub outdir: PathBuf,
 
-    /// Write the output files plain instead of gzipped (concatenated gzip members, readable
-    /// by any gzip tool): 3-4x larger, and on a slow disk the writers wait for it at the end
-    /// of each pass (gzip was 75 s faster on 42 GB of output).
+    /// Write the output files plain instead of gzipped. Plain files are 3-4x larger, and on
+    /// a slow disk writing them takes longer than compressing them (gzip was 75 s faster on
+    /// 42 GB of output).
     #[arg(long = "no_zip")]
     pub no_zip: bool,
 
-    /// gzip level of the output files (without --no_zip). The default shrinks the output
-    /// 3-4x; higher levels compress more but take longer at the end of each pass.
+    /// gzip level of the output files, 0-9 (ignored with --no_zip). Higher levels compress
+    /// a little more and take longer at the end of each pass.
     #[arg(
         long = "zip_level",
         value_name = "0-9",
@@ -74,14 +80,13 @@ pub struct Cli {
     )]
     pub zip_level: u32,
 
-    // ---- which peptides ----
+    // ---- peptide filters ----
     #[arg(
-        short = 'v',
         long = "max_variants",
         value_name = "N",
         default_value_t = DEFAULT_LIMIT,
         value_parser = clap::value_parser!(u16).range(0..=MAX_VARIANTS as i64),
-        help = format!("Maximum variants per peptide (protgraph VC), at most {MAX_VARIANTS}.")
+        help = format!("Maximum sequence variants per peptide (protgraph VC), 0-{MAX_VARIANTS}. Raising it multiplies the peptides found.")
     )]
     pub max_variants: u16,
 
@@ -90,44 +95,40 @@ pub struct Cli {
         value_name = "N",
         default_value_t = DEFAULT_LIMIT,
         value_parser = clap::value_parser!(u16).range(0..=MAX_PTMS as i64),
-        help = format!("Maximum variable modifications per peptide (VARMOD qualifiers of graphs built with protgraph -vm), at most {MAX_PTMS}. Set it to the search engine's maximum of variable modifications.")
+        help = format!("Maximum variable modifications per peptide (VARMOD qualifiers of graphs built with protgraph -vm), 0-{MAX_PTMS}. Raising it multiplies the peptides found.")
     )]
     pub max_ptms: u16,
 
-    /// Maximum missed cleavages per peptide.
+    /// Maximum missed cleavages per peptide: cleavage sites inside it that the enzyme
+    /// skipped. With full digestion it limits the peptide length.
     #[arg(
-        short = 'c',
         long = "max_missed_cleavages",
         value_name = "N",
         default_value_t = DEFAULT_LIMIT
     )]
     pub max_missed_cleavages: u16,
 
-    /// Global minimum peptide mass in Da (inclusive), at least 0. Query ranges are cut to
-    /// the global bounds; ranges wholly outside them are left out with a warning, and a
-    /// run with none left fails.
     #[arg(
-        short = 'l',
         long = "lower_bound",
         value_name = "DA",
         default_value_t = DEFAULT_LOWER_BOUND,
-        value_parser = clap::value_parser!(i64).range(0..=MAX_DA)
+        value_parser = clap::value_parser!(i64).range(0..=MAX_DA),
+        help = format!("Global minimum peptide mass in Da, inclusive, 0-{MAX_DA}. Query ranges are cut to the global bounds; ranges wholly outside them are left out with a warning, and a run with none left fails.")
     )]
     pub lower_bound: i64,
 
-    /// Global maximum peptide mass in Da (inclusive); see --lower_bound.
     #[arg(
-        short = 'u',
         long = "upper_bound",
         value_name = "DA",
         default_value_t = DEFAULT_UPPER_BOUND,
-        value_parser = clap::value_parser!(i64).range(0..=MAX_DA)
+        value_parser = clap::value_parser!(i64).range(0..=MAX_DA),
+        help = format!("Global maximum peptide mass in Da, inclusive, 0-{MAX_DA}; see --lower_bound.")
     )]
     pub upper_bound: i64,
 
     // ---- how the run works ----
-    /// Entries per bucket of the in-memory dedup tables. Larger buckets evict less once the
-    /// tables fill up; a lookup scans the bucket's 16-bit tags.
+    /// Entries per bucket of the in-memory dedup tables, 1-255. Larger buckets evict less to
+    /// disk once the tables are full; each lookup scans more of the bucket's 16-bit tags.
     #[arg(
         long = "bucket_size",
         value_name = "1-255",
@@ -148,12 +149,12 @@ pub struct Cli {
     )]
     pub batch_kib: u32,
 
-    /// Divide the sequences into this many passes over all graphs (by sequence hash, so
-    /// dedup stays exact). Each pass repeats the whole search and keeps its share, so less
-    /// is spilled to disk. Only useful for runs that spill a lot: 2-4 passes cut the
-    /// temporary disk space and can be slightly faster; more only add searches.
+    /// Passes over all graphs, at least 1. The sequences are split between the passes by
+    /// hash (so the dedup stays exact); each pass repeats the whole search and keeps only
+    /// its share, so less is spilled to disk. Only worth it for runs that spill a lot: 2-4
+    /// passes cut the temporary disk space and can be slightly faster; more only add
+    /// searches.
     #[arg(
-        short = 'p',
         long = "passes",
         value_name = "N",
         default_value_t = DEFAULT_PASSES,
@@ -161,26 +162,24 @@ pub struct Cli {
     )]
     pub passes: u32,
 
-    /// With --passes > 1, the graphs parsed in the first pass are kept in memory, so later
-    /// passes don't read and parse the .bpcsr again. Their memory (about the size of the
-    /// decompressed input) is taken from the dedup tables' share of --memory; this flag
-    /// leaves it to the tables, and every pass reads the input.
+    /// With --passes > 1, read and parse the input again in every pass instead of keeping
+    /// the graphs of the first pass in memory. Keeping them costs about the size of the
+    /// decompressed input, taken from the dedup tables.
     #[arg(long = "no_keep_graphs")]
     pub no_keep_graphs: bool,
 
-    /// Detail of exceptions.log: 'info' logs what the run did (input, passes, progress,
-    /// output, warnings); 'debug' adds internals (table sizing, per-writer stats, one line
-    /// per graph).
+    /// Detail of exceptions.log (in the working directory): 'info' logs what the run did
+    /// (input, passes, progress, output, warnings); 'debug' adds internals (memory and table
+    /// sizing, per-writer stats, one line per graph).
     #[arg(long = "log_level", value_enum, default_value_t = LogLevel::Info)]
     pub log_level: LogLevel,
 
     // ---- resources ----
-    /// Number of worker threads. Defaults to the processors this process may use (CPU
-    /// affinity and cgroup quota respected).
     #[arg(
         long = "threads",
         value_name = "N",
-        value_parser = clap::value_parser!(u64).range(1..)
+        value_parser = clap::value_parser!(u64).range(1..),
+        help = format!("Worker threads, at least 1; each comes with {WRITERS_PER_THREAD} writer threads. Defaults to the processors this process may use (CPU affinity and cgroup quota respected). The batch buffers between workers and writers grow with threads², so --memory limits how many fit.")
     )]
     pub threads: Option<u64>,
 
@@ -188,14 +187,14 @@ pub struct Cli {
         long = "memory",
         value_name = "GIB",
         value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..),
-        help = format!("Memory the run may use, in GiB. During traversal the in-memory dedup tables get what the batch buffers between the threads (growing with threads²), the spill and output buffers and a headroom leave, typically ~95% (results that do not fit are spilled to disk); the final dedup of spilled files uses {SHARD_DEDUP_MEMORY_PERCENT}%. The log's MEMORY line shows the split. Too many --threads for it is an error (detected threads are lowered).")
+        help = format!("Memory the run may use, in GiB, at least 1. The in-memory dedup tables get what the batch buffers (growing with threads²), the spill and output buffers and a headroom leave, typically ~95%; peptides that do not fit are spilled to disk and deduplicated at the end with {SHARD_DEDUP_MEMORY_PERCENT}% of it. The log's MEMORY line shows the split. Too many --threads for it is an error; a detected thread count is lowered.")
     )]
     pub memory: usize,
 
     #[arg(
         long = "max_file_handles",
         value_name = "N",
-        help = format!("Spill files open at once during traversal, over all writers ({WRITERS_PER_THREAD} per thread). Defaults to {SHARDS_PER_WRITER} per writer, fewer if {FILE_HANDLE_PERCENT}% of RLIMIT_NOFILE (clamped between {MIN_FILE_HANDLES} and {MAX_FILE_HANDLES}; Windows: {WINDOWS_FILE_HANDLES}) is lower ({} KiB buffer per file). Spill files too large to merge in memory are split at the end, so more files only save that step.", SPILL_BUFFER_BYTES >> 10)
+        help = format!("Spill files open at once during traversal, over all writers ({WRITERS_PER_THREAD} per thread), each with a {} KiB buffer. Defaults to {SHARDS_PER_WRITER} per writer, or fewer if {FILE_HANDLE_PERCENT}% of the open-file limit (RLIMIT_NOFILE, clamped to {MIN_FILE_HANDLES}-{MAX_FILE_HANDLES}; Windows: {WINDOWS_FILE_HANDLES}) is lower. Spill files too large to merge in memory are split at the end, so more files only save that step.", SPILL_BUFFER_BYTES >> 10)
     )]
     pub max_file_handles: Option<u32>,
 }

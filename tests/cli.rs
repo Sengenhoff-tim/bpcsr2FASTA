@@ -39,11 +39,11 @@ fn bpcsr_to_fasta(dir: &Path, args: &[&str]) -> Output {
 /// of a flag given here (clap refuses a flag given twice), other flags are appended.
 fn run_args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
     let mut args = vec![
-        "-g",
+        "--graphs",
         "database.bpcsr",
-        "-q",
+        "--queries",
         "queries.csv",
-        "-o",
+        "--outdir",
         "out",
         "--max_variants",
         "3",
@@ -183,25 +183,37 @@ fn run_errors_exit_with_1_and_the_reason() {
     fs::write(dir.path().join("empty.bpcsr.gz"), gz.finish().unwrap()).unwrap();
 
     let cases: &[(&[&str], &str)] = &[
-        (&["-q", "missing.csv"], "missing.csv"),
-        (&["-q", "inverted.csv"], "lower bound above upper bound"),
-        (&["-q", "broken.csv"], "line 2: \"six\" is not a mass in Da"),
-        (&["-q", "empty.csv"], "empty.csv: the file is empty"),
-        (&["-q", "header.csv"], "the file holds only its header"),
-        (&["-q", "wrong_header.csv"], "found `from,to`"),
-        (&["-q", "nan.csv"], "line 3: \"NaN\" is not a mass in Da"),
-        (&["-q", "negative.csv"], "line 2: -1 Da is negative"),
+        (&["--queries", "missing.csv"], "missing.csv"),
         (
-            &["-q", "below.csv", "--lower_bound", "5"],
+            &["--queries", "inverted.csv"],
+            "lower bound above upper bound",
+        ),
+        (
+            &["--queries", "broken.csv"],
+            "line 2: \"six\" is not a mass in Da",
+        ),
+        (&["--queries", "empty.csv"], "empty.csv: the file is empty"),
+        (
+            &["--queries", "header.csv"],
+            "the file holds only its header",
+        ),
+        (&["--queries", "wrong_header.csv"], "found `from,to`"),
+        (
+            &["--queries", "nan.csv"],
+            "line 3: \"NaN\" is not a mass in Da",
+        ),
+        (&["--queries", "negative.csv"], "line 2: -1 Da is negative"),
+        (
+            &["--queries", "below.csv", "--lower_bound", "5"],
             "no query range of below.csv is within the global bounds 5..10 Da",
         ),
-        (&["-g", "missing.bpcsr"], "missing.bpcsr"),
+        (&["--graphs", "missing.bpcsr"], "missing.bpcsr"),
         (
-            &["-g", "empty.bpcsr"],
+            &["--graphs", "empty.bpcsr"],
             "the input empty.bpcsr is empty: no graphs",
         ),
         (
-            &["-g", "empty.bpcsr.gz"],
+            &["--graphs", "empty.bpcsr.gz"],
             "the input empty.bpcsr.gz is empty: no graphs",
         ),
         (

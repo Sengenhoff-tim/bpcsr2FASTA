@@ -275,11 +275,11 @@ fn masses_up_to_max_da_convert_without_overflow() {
 fn parse(extra: &[&str]) -> Result<Cli, clap::Error> {
     let required = [
         "bpcsr_to_fasta",
-        "-g",
+        "--graphs",
         "in.bpcsr",
-        "-q",
+        "--queries",
         "q.csv",
-        "-o",
+        "--outdir",
         "out",
         "--memory",
         "10",
@@ -314,19 +314,19 @@ fn cli_names_every_flag() {
         "--no_zip",
         "--zip_level",
         "9",
-        "-v",
+        "--max_variants",
         "5",
         "--max_ptms",
         "2",
-        "-c",
+        "--max_missed_cleavages",
         "1",
-        "-l",
+        "--lower_bound",
         "500",
-        "-u",
+        "--upper_bound",
         "5000",
         "--bucket_size",
         "8",
-        "-p",
+        "--passes",
         "3",
         "--log_level",
         "debug",
@@ -352,7 +352,8 @@ fn cli_names_every_flag() {
 
 #[test]
 fn cli_refuses_missing_out_of_range_and_old_arguments() {
-    let no_memory = Cli::try_parse_from(["x", "-g", "a", "-q", "b", "-o", "c"]).unwrap_err();
+    let no_memory =
+        Cli::try_parse_from(["x", "--graphs", "a", "--queries", "b", "--outdir", "c"]).unwrap_err();
     assert_eq!(no_memory.kind(), ErrorKind::MissingRequiredArgument);
     for bad in [
         &["--max_variants", "255"][..],
@@ -403,7 +404,17 @@ fn cli_refuses_missing_out_of_range_and_old_arguments() {
             .to_string()
             .contains("batch_kib")
     );
-    let no_memory = ["x", "-g", "a", "-q", "b", "-o", "c", "--memory", "0"];
+    let no_memory = [
+        "x",
+        "--graphs",
+        "a",
+        "--queries",
+        "b",
+        "--outdir",
+        "c",
+        "--memory",
+        "0",
+    ];
     let err = Cli::try_parse_from(no_memory).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::ValueValidation, "{err}");
     // the names before the rename are gone
@@ -416,20 +427,25 @@ fn cli_refuses_missing_out_of_range_and_old_arguments() {
         let err = parse(&[old, "3"]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::UnknownArgument, "{old}");
     }
+    // long flags only
+    for short in ["-g", "-q", "-o", "-v", "-c", "-l", "-u", "-p"] {
+        let err = parse(&[short, "3"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnknownArgument, "{short}");
+    }
 }
 
 #[test]
 fn run_params_follow_the_command_line() {
     let cli = parse(&[
-        "-v",
+        "--max_variants",
         "4",
         "--max_ptms",
         "2",
-        "-c",
+        "--max_missed_cleavages",
         "1",
         "--threads",
         "3",
-        "-p",
+        "--passes",
         "2",
     ])
     .unwrap();

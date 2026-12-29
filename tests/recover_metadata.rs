@@ -49,7 +49,7 @@ fn setup() -> (TempDir, PathBuf, Vec<u64>) {
 
 fn recover_metadata(outdir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_recover_metadata"))
-        .arg("-o")
+        .arg("--outdir")
         .arg(outdir)
         .args(args)
         .output()
@@ -166,11 +166,11 @@ fn flags_override_the_runs_limits_and_queries() {
         &[
             "--ids",
             &all,
-            "-q",
+            "--queries",
             queries.to_str().unwrap(),
-            "-l",
+            "--lower_bound",
             "0",
-            "-u",
+            "--upper_bound",
             "10",
         ],
     ));
@@ -201,7 +201,7 @@ fn errors_exit_with_1_and_the_reason() {
         (&outdir, vec!["--ids", &unknown], &unknown),
         (
             &outdir,
-            vec!["--ids", &id, "-g", changed.to_str().unwrap()],
+            vec!["--ids", &id, "--graphs", changed.to_str().unwrap()],
             "not the input",
         ),
         (&missing, vec!["--ids", &id], "missing"),
