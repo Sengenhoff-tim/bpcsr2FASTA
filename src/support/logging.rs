@@ -1,6 +1,10 @@
 use anyhow::{Context, Result};
-use std::fs::File;
+use std::{
+    fs::File,
+    sync::{Mutex, PoisonError},
+};
 use tracing::level_filters::LevelFilter;
+use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -33,9 +37,24 @@ pub fn report_error(e: &anyhow::Error) {
     tracing::error!("{e:#}");
 }
 
+/// The log file's background writer: dropping it writes what is still queued. Kept here
+/// rather than in `main`, so a pass thread that ends the process (`process::exit` runs no
+/// destructors) can flush the log too ([`flush_log`]).
+static LOG_WRITER: Mutex<Option<WorkerGuard>> = Mutex::new(None);
+
+/// Writes the queued log lines to [`LOG_FILE`] and ends logging to it; later events reach
+/// stderr only (warnings). Call once, at the end of the process.
+pub fn flush_log() {
+    let writer = LOG_WRITER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    drop(writer);
+}
+
 /// Logs to [`LOG_FILE`] (this crate at `level`, dependencies at warn) and shows warnings
-/// on stderr.
-pub fn init_logging(level: LevelFilter) -> Result<tracing_appender::non_blocking::WorkerGuard> {
+/// on stderr. [`flush_log`] at the end writes what is still queued.
+pub fn init_logging(level: LevelFilter) -> Result<()> {
     let log_file = File::create(LOG_FILE).with_context(|| {
         let dir = std::env::current_dir().map_or_else(|_| ".".into(), |d| d.display().to_string());
         format!("creating the log file {LOG_FILE} in the working directory {dir}")
@@ -67,5 +86,6 @@ pub fn init_logging(level: LevelFilter) -> Result<tracing_appender::non_blocking
         .try_init()
         .context("setting up logging")?;
 
-    Ok(guard)
+    *LOG_WRITER.lock().unwrap_or_else(PoisonError::into_inner) = Some(guard);
+    Ok(())
 }

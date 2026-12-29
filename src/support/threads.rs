@@ -23,7 +23,7 @@ use std::{
 
 use anyhow::{Error, Result, anyhow};
 
-use super::report_error;
+use super::{flush_log, report_error};
 use crate::config::defaults::STOPPED_EARLY_GRACE;
 
 /// An error that only follows from another thread's failure: the channel to `0` closed.
@@ -125,11 +125,12 @@ fn spawn_error(name: &str, e: &std::io::Error) -> Error {
     anyhow!("failed to start thread {name}: {e}{hint}")
 }
 
-/// Reports the failure of thread `name`, runs the hook of [`on_pass_exit`] and exits. A
-/// [`StoppedEarly`] waits first, so the thread whose failure caused it reports its error and
-/// ends the process; only if that does not happen is the consequence reported. One thread
-/// at a time: another failing meanwhile waits for the lock (and the process ends first), so
-/// it neither reports a consequence nor exits while the hook is removing files.
+/// Reports the failure of thread `name`, runs the hook of [`on_pass_exit`], flushes the
+/// log and exits. A [`StoppedEarly`] waits first, so the thread whose failure caused it
+/// reports its error and ends the process; only if that does not happen is the consequence
+/// reported. One thread at a time: another failing meanwhile waits for the lock (and the
+/// process ends first), so it neither reports a consequence nor exits while the hook is
+/// removing files.
 fn exit_on(name: &str, e: &Error) -> ! {
     if e.downcast_ref::<StoppedEarly>().is_some() {
         thread::sleep(STOPPED_EARLY_GRACE);
@@ -139,6 +140,8 @@ fn exit_on(name: &str, e: &Error) -> ! {
     if let Some(hook) = hook.take() {
         hook(e);
     }
+    // the error and the hook's lines are queued for the log file's writer thread
+    flush_log();
     std::process::exit(1)
 }
 

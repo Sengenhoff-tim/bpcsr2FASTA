@@ -4,13 +4,12 @@ use anyhow::Result;
 use clap::Parser;
 use mimalloc::MiMalloc;
 use tracing::{info, warn};
-use tracing_appender::non_blocking::WorkerGuard;
 
 use bpcsr_to_fasta::{
     config::{Cli, Config, RunParams},
     input::open_graphs,
     run,
-    support::{count, init_logging, report_error},
+    support::{count, flush_log, init_logging, report_error},
 };
 
 #[global_allocator]
@@ -21,13 +20,12 @@ static GLOBAL: MiMalloc = MiMalloc;
 /// - `metadata.bin`, the accession ids of each peptide
 /// - `accessions.csv`, mapping accession ids to accessions
 fn main() -> ExitCode {
-    // outlives the run, so that an error is still written to the log file
-    let mut log_guard = None;
-    let result = try_main(&mut log_guard);
+    let result = try_main();
     if let Err(e) = &result {
         report_error(e);
     }
-    drop(log_guard);
+    // after the error, so it is written to the log file too
+    flush_log();
     if result.is_ok() {
         ExitCode::SUCCESS
     } else {
@@ -35,10 +33,10 @@ fn main() -> ExitCode {
     }
 }
 
-fn try_main(log_guard: &mut Option<WorkerGuard>) -> Result<()> {
+fn try_main() -> Result<()> {
     // bad command lines end here with exit code 2, before a log file exists
     let cli = Cli::parse();
-    *log_guard = Some(init_logging(cli.log_level.filter())?);
+    init_logging(cli.log_level.filter())?;
     let config = Config::load(cli)?;
     let params = RunParams::from_cli(&config.cli)?;
     let limits = &params.traversal.limits;

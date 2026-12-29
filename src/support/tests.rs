@@ -2,7 +2,10 @@
 
 use anyhow::bail;
 
-use super::{Failure, StoppedEarly, count, join, join_all, on_pass_exit, spawn, spawn_scoped};
+use super::{
+    Failure, LOG_FILE, StoppedEarly, count, init_logging, join, join_all, on_pass_exit, spawn,
+    spawn_scoped,
+};
 
 #[test]
 fn count_pluralizes_unless_one() {
@@ -178,3 +181,49 @@ fn a_pass_thread_exit_runs_the_hook_of_the_run() {
         }
     }
 }
+
+/// Set in the child process of `a_pass_thread_exit_flushes_the_log`.
+const LOG_CHILD: &str = "SUPPORT_TEST_LOG_CHILD";
+
+/// A pass thread that ends the process writes its error to the log file before the exit:
+/// the log file's writer thread queues lines, and `process::exit` runs no destructors. Runs
+/// in a child, in a directory of its own (the log file is written to the working directory).
+#[test]
+fn a_pass_thread_exit_flushes_the_log() {
+    use std::{fs, process::Command, thread};
+
+    if std::env::var(LOG_CHILD).is_ok() {
+        init_logging(tracing::level_filters::LevelFilter::INFO).unwrap();
+        thread::scope(|s| {
+            spawn_scoped(s, "writer 0".into(), || -> anyhow::Result<()> {
+                bail!("writing spill file w0: disk full")
+            })
+            .unwrap();
+        });
+        panic!("the thread returned instead of exiting");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "support::tests::a_pass_thread_exit_flushes_the_log",
+            "--exact",
+            "--nocapture",
+        ])
+        .current_dir(dir.path())
+        .env(LOG_CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let log = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
+    assert!(
+        log.contains("writer 0 thread failed: writing spill file w0: disk full"),
+        "log: {log}"
+    );
+}
+
