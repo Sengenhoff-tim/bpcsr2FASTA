@@ -396,3 +396,31 @@ fn overlap_check_matches_brute_force() {
         });
     }
 }
+
+/// The sequence words are the length prefix and the codes packed 8 bytes to a word: the
+/// same words as the former encoder, which collected them into a buffer first.
+#[test]
+fn sequence_words_are_the_packed_prefix_and_codes() {
+    fn reference(seq: &[u8]) -> Vec<u64> {
+        let bytes: Vec<u8> = (seq.len() as u32)
+            .to_le_bytes()
+            .iter()
+            .chain(seq)
+            .copied()
+            .collect();
+        bytes
+            .chunks(8)
+            .map(|c| {
+                c.iter()
+                    .enumerate()
+                    .fold(0u64, |w, (j, &b)| w | (b as u64) << (8 * j))
+            })
+            .collect()
+    }
+    for n in 0..=40usize {
+        let seq: Vec<u8> = (0..n).map(|i| (i * 7 % 23 + 1) as u8).collect();
+        let words: Vec<u64> = super::node::encode_seq(&seq).collect();
+        assert_eq!(words, reference(&seq), "length {n}");
+        assert_eq!(words.len(), (4 + n).div_ceil(8), "length {n}");
+    }
+}

@@ -439,6 +439,23 @@ fn graph_index_roundtrips_and_refuses_damaged_files() {
         let err = format!("{:#}", GraphIndex::read(&path).unwrap_err());
         assert!(err.contains(what), "{err}");
     }
+
+    // an entry count beyond the file: fails at its end (nothing is sized by the count)
+    let n = index.graphs.len();
+    let at = written.len() - n * 12 - 8; // n: u64 before the n entries of 12 bytes
+    assert_eq!(
+        written[at..at + 8],
+        (n as u64).to_le_bytes(),
+        "layout changed"
+    );
+    let mut lying = written.clone();
+    lying[at..at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    fs::write(&path, lying).unwrap();
+    let err = format!("{:#}", GraphIndex::read(&path).unwrap_err());
+    assert!(
+        err.contains(&format!("entry {} of {}", n + 1, u64::MAX)) && err.contains("end of file"),
+        "{err}"
+    );
 }
 
 // ---- accession names ----

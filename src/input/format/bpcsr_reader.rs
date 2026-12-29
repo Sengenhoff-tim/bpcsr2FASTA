@@ -163,7 +163,7 @@ pub fn read_single_graph_with<R: BufRead>(
     let counts = read_counts(reader)?;
     let accession = read_first_accession(reader, num_acc, &mut scratch.cstring)?
         .unwrap_or_else(|| "(none)".to_string());
-    let acc_id = accessions.intern(accession.clone())?;
+    let acc_id = accessions.intern(&accession)?;
     read_graph_body(reader, &counts, acc_id, scratch)
         .with_context(|| format!("accession {accession}"))
 }

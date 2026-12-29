@@ -20,7 +20,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 
-use super::binary_read::read_bytes;
+use super::binary_read::{note_truncation, read_bytes};
 
 /// Name of the graph index in the output directory.
 pub const GRAPH_INDEX_FILE: &str = "graphs.idx";
@@ -107,12 +107,18 @@ impl GraphIndex {
         let source = PathBuf::from(String::from_utf8(source).context("source path is not utf-8")?);
         let source_len = r.read_u64::<LittleEndian>()?;
         let n = usize::try_from(r.read_u64::<LittleEndian>()?)?;
-        let mut graphs = Vec::with_capacity(n.min(1 << 24));
-        for _ in 0..n {
-            graphs.push(GraphLocation {
-                acc_id: r.read_u32::<LittleEndian>()?,
-                offset: r.read_u64::<LittleEndian>()?,
-            });
+        // grows with the entries read, not with the count field
+        let mut graphs = Vec::new();
+        for i in 1..=n {
+            let entry = (|| -> Result<GraphLocation> {
+                Ok(GraphLocation {
+                    acc_id: r.read_u32::<LittleEndian>()?,
+                    offset: r.read_u64::<LittleEndian>()?,
+                })
+            })()
+            .map_err(note_truncation)
+            .with_context(|| format!("{}: entry {i} of {n}", path.display()))?;
+            graphs.push(entry);
         }
         ensure!(
             r.fill_buf()?.is_empty(),

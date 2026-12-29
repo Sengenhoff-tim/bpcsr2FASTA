@@ -16,13 +16,14 @@ pub struct AccessionTable {
 }
 
 impl AccessionTable {
-    pub fn intern(&mut self, accession: String) -> Result<u32> {
-        if let Some(&id) = self.ids.get(&accession) {
+    /// The id of `accession`; a new one gets the next id (allocating only then).
+    pub fn intern(&mut self, accession: &str) -> Result<u32> {
+        if let Some(&id) = self.ids.get(accession) {
             return Ok(id);
         }
         let id = u32::try_from(self.names.len()).context("more than 2^32 accessions")?;
-        self.names.push(accession.clone());
-        self.ids.insert(accession, id);
+        self.names.push(accession.to_owned());
+        self.ids.insert(accession.to_owned(), id);
         Ok(id)
     }
 

@@ -45,15 +45,21 @@ pub(super) const fn encode_counts(n_edges: usize, n_pdbs: usize) -> u64 {
     n_edges as u64 | (n_pdbs as u64) << PDBS_SHIFT
 }
 
-/// Words of the sequence section: length prefix, then the residue codes.
+/// Words of the sequence section: the 4-byte length prefix, then the residue codes, packed
+/// little-endian, 8 bytes to a word; read straight from `seq`, without a copy per node.
 pub(super) fn encode_seq(seq: &[u8]) -> impl Iterator<Item = u64> + '_ {
     let len = (seq.len() as u32).to_le_bytes();
-    let bytes: Vec<u8> = len.iter().chain(seq).copied().collect();
-    (0..bytes.len().div_ceil(8)).map(move |w| {
-        bytes[w * 8..(w * 8 + 8).min(bytes.len())]
-            .iter()
-            .enumerate()
-            .fold(0u64, |word, (j, &b)| word | (b as u64) << (8 * j))
+    let n = len.len() + seq.len();
+    let byte = move |k: usize| {
+        if k < len.len() {
+            len[k]
+        } else {
+            seq[k - len.len()]
+        }
+    };
+    (0..n.div_ceil(8)).map(move |w| {
+        (w * 8..(w * 8 + 8).min(n))
+            .fold(0u64, |word, k| word | (byte(k) as u64) << (8 * (k - w * 8)))
     })
 }
 
