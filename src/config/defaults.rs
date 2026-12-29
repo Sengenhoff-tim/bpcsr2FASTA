@@ -132,6 +132,11 @@ pub const OUTPUT_QUEUE_DEPTH: usize = 64;
 /// channel) waits before reporting, so the thread with the cause reports and exits first.
 /// That takes microseconds; the wait only matters if it never comes.
 pub const STOPPED_EARLY_GRACE: Duration = Duration::from_secs(2);
+/// Formatted batches the output thread may hold per worker thread while it waits for an
+/// earlier one (its reorder map in `sink_loop`, which no channel bounds). Measured 21 Dec
+/// on A: at most 114–121 at 32 threads, 190 at 64 (`bench_memory/memory.txt`); counted
+/// in `MemoryPlan`'s output reservation with this margin.
+pub const REORDER_BATCHES_PER_THREAD: usize = 4;
 /// Buffers queued for each output file thread. Chosen, not measured: keeps one file's
 /// writeback stall off the other.
 pub const FILE_QUEUE_DEPTH: usize = 8;

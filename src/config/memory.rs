@@ -11,7 +11,8 @@ use crate::{
     config::defaults::{
         FILE_QUEUE_DEPTH, HEADROOM_BYTES, HEADROOM_PER_THREAD_BYTES, HEADROOM_PERCENT,
         MIN_TABLE_BYTES_PER_WRITER, OUTPUT_BATCH_BYTES, OUTPUT_QUEUE_DEPTH, READ_AHEAD_BLOCK_BYTES,
-        READ_AHEAD_DEPTH, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES, WRITERS_PER_THREAD,
+        READ_AHEAD_DEPTH, REORDER_BATCHES_PER_THREAD, SHARDS_PER_WRITER, SPILL_BUFFER_BYTES,
+        WRITERS_PER_THREAD,
     },
     support::count,
 };
@@ -30,7 +31,8 @@ pub struct MemoryPlan {
     pub spill_buffers: u64,
     /// read-ahead blocks of the input
     pub read_ahead: u64,
-    /// formatted batches queued for the output and its file threads
+    /// formatted batches queued for the output and its file threads, and waiting in the
+    /// output thread's reorder map
     pub output: u64,
     /// what isn't counted: graphs in flight, allocator overhead, small structures
     pub headroom: u64,
@@ -49,9 +51,10 @@ impl MemoryPlan {
         let read_ahead = ((READ_AHEAD_DEPTH + 1) * READ_AHEAD_BLOCK_BYTES) as u64;
         // an upper bound: a formatted batch (FASTA text and ids, maybe gzipped) is at most
         // ~3x the packed records it holds, and each file queue holds only one of its two
-        // parts. Not counted: the output thread's reorder map (`sink_loop`), ~one batch per
-        // sender in flight, left to the headroom.
-        let output = ((OUTPUT_QUEUE_DEPTH + 2 * FILE_QUEUE_DEPTH) * 3 * OUTPUT_BATCH_BYTES) as u64;
+        // parts. The output thread's reorder map grows with the senders (measured)
+        let batches =
+            OUTPUT_QUEUE_DEPTH + 2 * FILE_QUEUE_DEPTH + REORDER_BATCHES_PER_THREAD * threads;
+        let output = (batches * 3 * OUTPUT_BATCH_BYTES) as u64;
         let headroom =
             HEADROOM_BYTES + t * HEADROOM_PER_THREAD_BYTES + memory / 100 * HEADROOM_PERCENT;
         let besides = batch_pool + spill_buffers + read_ahead + output + headroom;
