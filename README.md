@@ -1,4 +1,4 @@
-# bpcsr_to_fasta
+# bpcsr2fasta
 
 Finds the peptides of ProtGraph protein graphs (`.bpcsr`) whose mass lies in given mass
 ranges, deduplicates them and writes them as FASTA, with the accessions of every peptide.
@@ -18,7 +18,7 @@ cargo build --release
 Run with default limits on a graph file and a ranges file, using up to 8 GiB of memory:
 
 ```
-bpcsr_to_fasta --graphs proteins.bpcsr --queries ranges.csv --outdir results/ --memory 8
+bpcsr2fasta --graphs proteins.bpcsr --queries ranges.csv --outdir results/ --memory 8
 ```
 
 The three required arguments plus `--memory` are all a run needs:
@@ -119,7 +119,7 @@ output batch; `gunzip`, `zcat` and multi-member decoders (Python's `gzip`, Rust'
 output, the default):
 
 ```
-bpcsr_to_fasta \
+bpcsr2fasta \
   --graphs proteins.bpcsr \
   --queries target_ranges.csv \
   --outdir ./output \

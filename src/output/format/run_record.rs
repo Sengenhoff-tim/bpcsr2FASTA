@@ -44,7 +44,7 @@ impl RunRecord {
         let mut w = BufWriter::new(file);
         writeln!(
             w,
-            "# bpcsr_to_fasta run parameters for recover_metadata; masses in 1e-9 Da"
+            "# bpcsr2fasta run parameters for recover_metadata; masses in 1e-9 Da"
         )?;
         let limits = &self.limits;
         writeln!(w, "max_variants={}", limits.variants)?;

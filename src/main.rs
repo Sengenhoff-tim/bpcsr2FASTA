@@ -5,7 +5,7 @@ use clap::Parser;
 use mimalloc::MiMalloc;
 use tracing::{info, warn};
 
-use bpcsr_to_fasta::{
+use bpcsr2fasta::{
     config::{Cli, Config, RunParams},
     input::open_graphs,
     run,

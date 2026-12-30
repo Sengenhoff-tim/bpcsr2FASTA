@@ -1,5 +1,5 @@
 [package]
-name = "bpcsr_to_fasta"
+name = "bpcsr2fasta"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"

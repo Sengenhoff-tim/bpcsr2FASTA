@@ -27,7 +27,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 
-use bpcsr_to_fasta::{
+use bpcsr2fasta::{
     config::{
         defaults::{DEFAULT_LIMIT, DEFAULT_LOWER_BOUND, DEFAULT_UPPER_BOUND},
         read_query_csv,
@@ -40,7 +40,7 @@ use bpcsr_to_fasta::{
 };
 
 #[derive(Parser)]
-#[command(about = "Recovers how output peptides of bpcsr_to_fasta were built")]
+#[command(about = "Recovers how output peptides of bpcsr2fasta were built")]
 struct Args {
     /// Output directory of the run (peptides.fasta, metadata.bin, accessions.csv, graphs.idx,
     /// plain or gzipped).
@@ -61,7 +61,7 @@ struct Args {
     graphs: Option<PathBuf>,
 
     /// Query CSV for EMITTED instead of the run's merged queries (run_params.txt), in the
-    /// format of bpcsr_to_fasta --queries.
+    /// format of bpcsr2fasta --queries.
     #[arg(long = "queries", value_name = "PATH")]
     queries: Option<PathBuf>,
 
@@ -83,7 +83,7 @@ struct Args {
     )]
     max_missed_cleavages: Option<u16>,
 
-    /// Global minimum mass in Da for the --queries CSV, as in bpcsr_to_fasta.
+    /// Global minimum mass in Da for the --queries CSV, as in bpcsr2fasta.
     #[arg(
         long = "lower_bound",
         value_name = "DA",
@@ -92,7 +92,7 @@ struct Args {
     )]
     lower_bound: i64,
 
-    /// Global maximum mass in Da for the --queries CSV, as in bpcsr_to_fasta.
+    /// Global maximum mass in Da for the --queries CSV, as in bpcsr2fasta.
     #[arg(
         long = "upper_bound",
         value_name = "DA",

@@ -1,4 +1,4 @@
-//! The `bpcsr_to_fasta` binary as a user runs it: flags, the query CSV, exit codes, error
+//! The `bpcsr2fasta` binary as a user runs it: flags, the query CSV, exit codes, error
 //! messages and `exceptions.log`.
 
 use std::{
@@ -11,9 +11,9 @@ use tempfile::{TempDir, tempdir};
 
 mod common;
 
-use bpcsr_to_fasta::model::{Interval, WEIGHT_FACTOR};
-use bpcsr_to_fasta::output::{LOCK_FILE, STAGING_DIR};
-use bpcsr_to_fasta::support::LOG_FILE;
+use bpcsr2fasta::model::{Interval, WEIGHT_FACTOR};
+use bpcsr2fasta::output::{LOCK_FILE, STAGING_DIR};
+use bpcsr2fasta::support::LOG_FILE;
 use common::fixture::chain_graph;
 use common::run::{Case, expected, random_case, read_output, write_input, write_queries};
 
@@ -26,8 +26,8 @@ fn setup(case: &Case) -> TempDir {
 }
 
 /// Runs the binary in `dir` (where it writes `exceptions.log`) with `args`.
-fn bpcsr_to_fasta(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bpcsr_to_fasta"))
+fn bpcsr2fasta(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_bpcsr2fasta"))
         .current_dir(dir)
         .args(args)
         .output()
@@ -79,7 +79,7 @@ fn stderr(out: &Output) -> String {
 fn a_run_writes_the_expected_peptides_and_its_log() {
     let case = random_case(7);
     let dir = setup(&case);
-    let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
+    let out = bpcsr2fasta(dir.path(), &run_args(&[]));
     assert!(out.status.success(), "stderr: {}", stderr(&out));
 
     let got = read_output(&dir.path().join("out"), true);
@@ -111,7 +111,7 @@ fn zipped_and_multi_pass_runs_give_the_same_peptides() {
         (&["--no_zip", "--passes", "2"], false),
     ];
     for (extra, zip) in runs {
-        let out = bpcsr_to_fasta(dir.path(), &run_args(extra));
+        let out = bpcsr2fasta(dir.path(), &run_args(extra));
         assert!(out.status.success(), "{extra:?}: {}", stderr(&out));
         assert_eq!(read_output(&dir.path().join("out"), zip), want, "{extra:?}");
         assert!(
@@ -136,7 +136,7 @@ fn a_run_into_a_locked_output_directory_exits_with_1() {
     fs::create_dir(outdir.join(STAGING_DIR)).unwrap();
     fs::write(outdir.join(STAGING_DIR).join("spill"), b"in use").unwrap();
 
-    let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
+    let out = bpcsr2fasta(dir.path(), &run_args(&[]));
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     assert!(
         stderr(&out).contains("another run is using the output directory"),
@@ -155,7 +155,7 @@ fn a_run_into_a_locked_output_directory_exits_with_1() {
     );
 
     drop(lock);
-    let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
+    let out = bpcsr2fasta(dir.path(), &run_args(&[]));
     assert!(out.status.success(), "{}", stderr(&out));
 }
 
@@ -223,7 +223,7 @@ fn run_errors_exit_with_1_and_the_reason() {
     ];
     for &(extra, reason) in cases {
         let _ = fs::remove_file(dir.path().join(LOG_FILE));
-        let out = bpcsr_to_fasta(dir.path(), &run_args(extra));
+        let out = bpcsr2fasta(dir.path(), &run_args(extra));
         let err = stderr(&out);
         assert_eq!(out.status.code(), Some(1), "{extra:?}: {err}");
         assert!(
@@ -262,14 +262,14 @@ fn bad_command_lines_exit_with_2() {
         } else {
             run_args(extra)
         };
-        let out = bpcsr_to_fasta(dir.path(), &args);
+        let out = bpcsr2fasta(dir.path(), &args);
         let err = stderr(&out);
         assert_eq!(out.status.code(), Some(2), "{extra:?}: {err}");
         assert!(err.contains(named), "{extra:?}: {err}");
     }
     assert!(!dir.path().join(LOG_FILE).exists());
 
-    let help = bpcsr_to_fasta(dir.path(), &["--help"]);
+    let help = bpcsr2fasta(dir.path(), &["--help"]);
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
     for flag in [
@@ -305,7 +305,7 @@ fn global_bounds_are_inclusive() {
         ("--lower_bound", "5", true),
         ("--lower_bound", "6", false),
     ] {
-        let out = bpcsr_to_fasta(dir.path(), &run_args(&[bound, value]));
+        let out = bpcsr2fasta(dir.path(), &run_args(&[bound, value]));
         assert!(out.status.success(), "{bound} {value}: {}", stderr(&out));
         let got = read_output(&dir.path().join("out"), true);
         assert_eq!(!got.is_empty(), found, "{bound} {value}: {got:?}");
@@ -336,7 +336,7 @@ fn query_ranges_outside_the_global_bounds_are_left_out() {
         ],
     };
     let dir = setup(&case);
-    let out = bpcsr_to_fasta(dir.path(), &run_args(&["--lower_bound", "5"]));
+    let out = bpcsr2fasta(dir.path(), &run_args(&["--lower_bound", "5"]));
     let err = stderr(&out);
     assert!(out.status.success(), "{err}");
     assert!(
@@ -361,7 +361,7 @@ fn a_run_without_matches_warns() {
         }],
     };
     let dir = setup(&case);
-    let out = bpcsr_to_fasta(dir.path(), &run_args(&[]));
+    let out = bpcsr2fasta(dir.path(), &run_args(&[]));
     let err = stderr(&out);
     assert!(out.status.success(), "{err}");
     assert!(read_output(&dir.path().join("out"), true).is_empty());
@@ -385,7 +385,7 @@ fn several_passes_keep_the_graphs_unless_told_not_to() {
         (&["--passes", "3", "--no_keep_graphs"], false),
     ];
     for (extra, kept) in runs {
-        let out = bpcsr_to_fasta(dir.path(), &run_args(extra));
+        let out = bpcsr2fasta(dir.path(), &run_args(extra));
         let err = stderr(&out);
         assert!(out.status.success(), "{extra:?}: {err}");
         assert_eq!(
@@ -415,7 +415,7 @@ fn a_fasta_given_as_graphs_exits_with_1_and_a_hint() {
         ">sp|P12345|TEST_HUMAN Test protein OS=Homo sapiens\nMKVLAAGIVGLLLAGCSSPEPTIDE\n",
     )
     .unwrap();
-    let out = bpcsr_to_fasta(dir.path(), &run_args(&["--graphs", "proteins.fasta"]));
+    let out = bpcsr2fasta(dir.path(), &run_args(&["--graphs", "proteins.fasta"]));
     let err = stderr(&out);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(
@@ -443,7 +443,7 @@ fn a_working_directory_without_write_access_is_named() {
     }
     let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
     let (graphs, queries, outdir) = (path("database.bpcsr"), path("queries.csv"), path("out"));
-    let out = bpcsr_to_fasta(
+    let out = bpcsr2fasta(
         &readonly,
         &run_args(&[
             "--graphs",

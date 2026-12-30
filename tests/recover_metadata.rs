@@ -12,7 +12,7 @@ use tempfile::{TempDir, tempdir};
 
 mod common;
 
-use bpcsr_to_fasta::{input::open_graphs, run};
+use bpcsr2fasta::{input::open_graphs, run};
 use common::run::{header_ids, multi_pass_case, params, write_input};
 
 const HEADER: [&str; 10] = [

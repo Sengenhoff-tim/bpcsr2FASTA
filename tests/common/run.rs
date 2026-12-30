@@ -12,7 +12,7 @@ use std::{
 use flate2::read::MultiGzDecoder;
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
-use bpcsr_to_fasta::{
+use bpcsr2fasta::{
     config::RunParams,
     graph::PathLimits,
     model::{ACC_BYTES, Interval, WEIGHT_FACTOR, decode_accs, merge_intervals},

@@ -13,7 +13,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 pub const LOG_FILE: &str = "exceptions.log";
 
 /// Appended to errors that only a bug can cause, so nobody looks for them in the input.
-pub const BUG: &str = "a bug in bpcsr_to_fasta: please report it with exceptions.log";
+pub const BUG: &str = "a bug in bpcsr2fasta: please report it with exceptions.log";
 
 /// `n` and `word`, plural unless `n` is 1: "1 graph", "2 graphs", "2 passes".
 pub fn count(n: impl TryInto<u64>, word: &str) -> String {

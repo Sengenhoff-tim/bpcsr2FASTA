@@ -11,7 +11,7 @@ use tempfile::tempdir;
 
 mod common;
 
-use bpcsr_to_fasta::{
+use bpcsr2fasta::{
     config::{RunParams, RunReport},
     graph::{MAX_PTMS, MAX_VARIANTS, PathLimits},
     input::{GRAPH_INDEX_FILE, open_graphs},

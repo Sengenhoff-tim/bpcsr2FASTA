@@ -274,7 +274,7 @@ fn masses_up_to_max_da_convert_without_overflow() {
 /// The required arguments plus `extra`.
 fn parse(extra: &[&str]) -> Result<Cli, clap::Error> {
     let required = [
-        "bpcsr_to_fasta",
+        "bpcsr2fasta",
         "--graphs",
         "in.bpcsr",
         "--queries",
