@@ -1,5 +1,67 @@
 # TODO
 
+1) graph reading: Find Vector allocs and replace them with scratches where its useful and possible
+Input validation matters. The builder checks node counts and starting offsets, but arithmetic such as the total arena size and block-size calculations should also be checked for overflow, and the final arena size should be verified against the 32-bit addressing limit.
+
+- [x] **Graph reading: reused scratch, no allocation from counts, checked sizes: committed
+  29 Dec (`9a8e8ac`)** (clippy clean, 144 + 35 tests; mutation checks and timing done: cost
+  0.6% of A's traversal, see 3). Principle: no
+  limit from input sizes (an input can be anything); memory follows the bytes actually
+  read, limits only from the format and our layout.
+  - `binary_read`: `read_*_into` grow a vector by at most `READ_STEP` (64 Ki values) per
+    read, never by a count from the file; a count beyond the file fails at its end having
+    allocated about what it held. Plain and gzipped alike, no file size needed.
+  - `GraphScratch` (one per `BpcsrGraphs`, `read_single_graph_with`): every section of a
+    graph in reused vectors, the builder's offsets too (`ProteinGraph::build_with`); per
+    graph only the arena and the `RawNode` slice remain. `read_first_accession`: the
+    traversal no longer collects all accessions (a lying count of empty strings would
+    have made 24 B of `String` per byte of input).
+  - Checked: position/iso skip (`n_nodes × 5`), recover's pdb skip (`n_nodes × n_pdbs ×
+    16` can exceed 64 bits), the builder's running total; the final arena size against
+    32-bit addressing (before, only node starts); 64-bit `usize` asserted at compile time
+    (`graph/layout/mod.rs`). `graphs.idx`'s path length no longer sizes an allocation.
+  - Debug log: `INPUT: N MiB of scratch for reading a graph` at the end of the input (the
+    headroom's "graphs in flight", not countable in advance).
+  - `read_single_graph` (a scratch per graph) is test-only now; `ProteinGraph` has a short
+    `Debug` (accession id, arena length, terminal: not the arena's words).
+  Tests (all pass): `graphs_read_with_one_scratch_are_the_graphs_read_alone`,
+  `counts_beyond_the_file_fail_at_its_end_without_allocating_them` (each header count
+  u32::MAX: an error, < 4 MiB of scratch), `counts_one_beyond_the_file_fail_in_both_readers`
+  (one more pdb slot ends at "end of file"; one more accession, node or edge shifts what
+  follows and is refused by the offset/target checks first, also an error),
+  `a_gzipped_input_with_a_lying_count_fails_at_its_end`, `a_fasta_file_is_refused_as_graph_input`,
+  CLI `a_fasta_given_as_graphs_exits_with_1_and_a_hint`. Not testable: recover's pdb-skip
+  overflow (needs `n_nodes` near u32::MAX, which hits end of file in the node sections
+  first) and the 32-bit arena check (a 32 GiB graph): by review only.
+  To do:
+  1. [x] mutation checks (29 Dec, in a copy of the tree, `input::` tests): the step removed
+     (`resize(count)`) → 16 GiB allocation aborts under `ulimit -v 8G` (without the limit
+     the scratch-size assert fails); `read_into` not clearing → 6 tests fail;
+     `read_sequences` / `read_pdbs` not clearing → 3 each; the last accession kept instead
+     of the first → 3. All caught;
+  2. (checked: io's "failed to fill whole buffer" becomes the EOF message in
+     `BpcsrGraphs::next_graph` and `GraphReader::graph_at`, the only production callers;
+     tests that call the section readers directly see the raw message)
+  3. [x] timing (29 Dec; `/home/ubuntu/bench_scratch/`: `cut.txt`, `cut_a64.txt`,
+     `bisect.txt`, `a.txt`, reader alone in the scratchpad `read_bench`):
+     - **reader alone** (only `BpcsrGraphs` over the cut's 18,089 graphs, 5 rounds each):
+       2.61 s vs 2.85 s at HEAD, **8.5% faster**, identical arenas (words and checksum);
+     - **cut, whole run** (3 rounds): graphs read after 9.17 vs 8.80 s, wall 15.79 vs
+       15.54 s: slower in every pair. Not code placement (`dfs` is the same 403
+       instructions; with all functions 64-byte aligned the gap stays: 9.07 vs 8.63 s).
+       Bisect: HEAD + the graph-reading files alone has it (9.07 vs 8.80 s);
+     - **A** (2 rounds): graphs read after 86.0 / 86.1 vs 85.5 / 85.5 s (+0.55 s, 0.6%);
+       wall 2:03.1 / 2:01.3 vs 2:02.0 / 2:04.1, within noise; same peptide counts.
+     The cause is unknown: reading itself got faster, so it is how the graphs reach the
+     workers (likely where the per-graph arenas land now that no section vectors are freed
+     between graphs). Option if it matters: keep the read step (the safety), allocate the
+     sections per graph again (drop the reuse), and time that;
+  4. [x] scratch size: 6 MiB on the cut, 12 MiB on A (debug line), against a headroom of
+     4.6 GiB at 110 GiB / 32 threads: negligible.
+  - **The cut is no longer reader-bound**: its graphs arrive after ~9 s, but reading them
+    takes 2.7 s; the traversal sets the pace (the "~75 s, reader-bound" was the old input
+    and reader). Time reader changes with the reader alone; whole runs on A.
+
 Ranked by importance. Basis: two production release runs on 7 Dec (`--avail_memory 110`,
 T = 32, single pass, 47,715 graphs, 911.8M peptides, 1,149M accession entries, block device
 read-ahead 4 MiB), both under samply with `--log_level debug`:
@@ -147,10 +209,42 @@ Small probes overlapped the last ~60 s of the tail, when the reader used 1.5–2
     end of a graph (~+80/−50 lines, one concurrency primitive). Rejected: rayon work
     stealing (new dependency, per-thread batch state, backpressure and blocking
     `take_empty` inside tasks; ~200 lines rewritten).
-- [ ] Then decide: more passes (`-p 2–4` cut the spill and its disk space on the old input),
-  and/or changes to the traversal itself. Recheck the pdb count (see 1) while at it. The
-  duplicates come from protgraph copying each isoform whole and re-applying every canonical
-  variant on each copy.
+- [x] **More passes: closed 29 Dec, no.** At 110 GiB A spills ~50k of each writer's 14.4M
+  distinct peptides (~3.2M records, 0.35%), while every pass traverses all graphs again
+  (~85 s on A). `--passes` stays for small-memory machines; the default stays 1.
+- [x] **The drain: closed 30 Dec, no change.** Both candidates (C, drain in bucket order) are below the 5% bar in the C0 profile, and the lever, deflate, is spent: `--zip_level 1` is slower (disk-bound), a faster backend at level 3 would gain seconds at most (below). Was: **The drain (29 Dec): two candidates, both below the bar in the C0 profile (below); the lever is deflate.** On A the writers
+  drain for ~28 s after the traversal, ~8 s of it waiting for the output queue, so the
+  gain of either is uncertain; both need an A timing (drain time, user/sys CPU) and the
+  peak RSS at the drain start.
+  - **C, formatting buffers.** Per output batch (1 MiB of records) a writer allocates a
+    fresh batch whose three Vecs grow from zero (`finish_pass` hands it over by value), a
+    ~2.5 MiB plain FASTA buffer, a residue buffer, two gzip encoders (deflate state each)
+    and the two compressed buffers; the merge's `group.rs` does the same. Plan: C0 profile
+    (queued 29 Dec, `bench_scratch/queue/c0/perf.data`: allocation, page faults, encoder
+    setup in the writers' drain; go on only if > ~5% of it); C1 emit batches by reference
+    and clear them; C2 keep the FASTA and residue buffers per writer; C3 a gzip member from
+    a reused raw deflate state + CRC, byte-identical to `GzEncoder` (test); C4 tests; C5
+    timing. Without gzip the plain buffer is the output and can't be kept.
+  - **Drain in bucket order.** `drain` follows `touched`, the buckets in the order they
+    were first filled: random reads over each writer's 1.6 GiB of slots. Scanning the
+    buckets in order reads them sequentially and makes `touched` unnecessary (4 B per
+    bucket, the push on a bucket's first insert). Output order changes; check first that
+    it is no contract (it already depends on thread timing across writers).
+  - **C0 profile (29 Dec, cut, 110 GiB, gzip level default; `queue/c0/perf.data`).** Writers
+    are 65% of all samples. In their drain (after 16.8 s): deflate 76.5% (`compress_inner`
+    68.3%, `flush_block` 7.4%, Huffman 0.8%), kernel 14.5% (only a fifth with a user frame,
+    mostly page faults inside `compress_inner`, ~2% of the drain), `drain` itself 3.4%,
+    `push_fasta` + decimal 3.1%, insert 1.9%, allocator < 0.1%. **Both candidates are
+    below the 5% bar:** C (buffers, encoder reuse) can save at most the faults and
+    allocation, ~2–3%; drain in bucket order targets the 3.4% of `drain`. The lever is the
+    compression: level (`--zip_level`) or a faster deflate backend (flate2 features
+    `zlib-rs` / `zlib-ng`, byte output may differ from miniz), to be timed on A.
+  - **`--zip_level` 1 vs 3 on A (30 Dec, `bench_scratch/prof/zip.txt`, 2 rounds alternating,
+    abd binary):** level 1 saves ~400 s user CPU (2695 vs 3090 s) but is slower: wall
+    2:03–2:06 vs 1:55–1:57, output 16.77 vs 13.59 GB, the writers' drain 33–36 vs 26–28 s,
+    **25–27 s of it waiting for the output queue** (vs 4–7 s). The drain at level 3 is
+    already near the disk's pace, so a faster deflate at the same size gains a few seconds
+    at most. Level 3 stays.
 
 ## 1. Reading the input
 
@@ -211,10 +305,14 @@ input** (no isoforms built). Peptide counts are identical for every pdb count in
   1/2/5/30 pdbs all 64–75 s (757.7M peptides; traversal ~16–18 s, the rest is the spill
   merge), trypsin 5k at 2/30 pdbs 0.6–2.8 s (568,856 peptides): the pdb count makes no
   difference there.
-- [ ] Then set `protgraph_elbpcsr_pdb` in the pipeline (other repo). The data supports **2**,
+- [x] **Closed 30 Dec: 2 pdbs stay** (production already uses 2; nothing to change). Was: set `protgraph_elbpcsr_pdb` in the pipeline (other repo). The data supports **2**,
   which the production pipeline already uses (1 pdb is ~0.3 s faster warm and ~20% smaller,
   but untested cold at production size). Recheck 2 vs 5 on the new input first (see 0):
   the traversal now dominates, so pruning quality may matter.
+  **Rechecked 29 Dec on the production input** (queue step 7, `pdbs.txt`; protgraph 0.3.12
+  build with `-elbpcsr_pdb 5`, 1620 s): 5.29 GB vs 3.19 GB at 2 pdbs; graphs read after
+  111–119 s vs 85–86 s, wall 2:19–2:27 vs 1:52–1:54, user CPU +60 s; evictions alike.
+  Finer pdbs prune no better here and the extra bytes cost ~30%: **2 stays.**
 
 - If the disk stays the limit, the input must get smaller: fewer pdbs, or gzip it (read
   directly since 11 Dec).
@@ -288,7 +386,7 @@ count twice). The production `.bpcsr` is built without `-fm`/`-vm`.
   it keep that point (the bounds are inclusive); inverted ranges are still an error. The
   run warns with the number left out, and once more if none is left; `recover_metadata -q`
   warns on stderr.
-- [ ] **Fingerprint the current spill + merge path at full scale** (decided 21 Dec instead of
+- [x] **Done 30 Dec:** A at 8 GiB (29 Dec queue step 5, `bench_scratch/queue/a8.txt`: today's frame spill and sort merge, ~82 GB spilled, 5.6G evictions) gives `peptides=922041765 ids=1157647294 fingerprint=f9fd275e1f60ec6f30c407c094239573 duplicate_sequences=0`, equal to the 21 Dec reference. Was: **Fingerprint the current spill + merge path at full scale** (decided 21 Dec instead of
   digesting all kept benchmark outputs). Fingerprints so far (`digest`: peptides, ids,
   fingerprint, duplicate_sequences): `small.txt` (`--memory 1` matrix, 40 spilled runs),
   `passes.txt`, `keep.txt` (`A_hash4_keep` = A baseline). They settle the pass split, but
@@ -438,7 +536,30 @@ incl. tests in 8–9 files; nothing touches the traversal.
   run-to-run spread: the old layout alone measured 338–346 s); `dfs` 470 → 403
   instructions. Open: with more records per batch, 128 KiB may now be on the plateau
   (re-measure 128 vs 256 KiB on A when the machine is free).
-- [ ] **Memory model and thread guard: built and tested 21 Dec, NOT MEASURED YET**
+- [x] **Table share: use `--memory` fully** (decided 29 Dec): a run that is given memory
+  uses it; a cap tuned to A would be an arbitrary, input-specific number. The +4–6 s the
+  larger tables cost on A (measured below) are more than won back by huge pages.
+- [x] **Huge pages for the dedup tables** (29 Dec, `support/huge_pages.rs`): `tags` and
+  `entries` are allocated, `madvise(MADV_HUGEPAGE)` on their whole 2 MiB pages, then filled
+  (advice only applies to untouched pages; mimalloc doesn't align large blocks, so the range
+  is rounded). This VM, like Ubuntu's default, has THP `enabled=madvise`: before, the tables
+  got no huge pages at all. Full A, production flags, 110 GiB, alternating
+  (`bench_memory/thp.txt`, `thp.sh`), counts identical:
+
+  | | wall | traversal | user CPU | sys CPU | allocated in | huge pages at 60 s |
+  |---|---|---|---|---|---|---|
+  | huge pages (2) | 1:53.2, 1:53.3 | 83.3, 84.0 s | 3021, 3026 s | 70.9, 69.5 s | 0.63, 0.83 s | 99 GiB |
+  | 4 KiB pages (2) | 2:30.3*, 2:13.2 | 111.7*, 94.1 s | 3369, 3391 s | 143.9, 145.7 s | 3.60, 3.67 s | 3 GiB |
+
+  *`plan_r1` was slow throughout (reading too); `plan_r2` matches the 21 Dec plan runs
+  (2:10–2:11). So −17 to −20 s wall (−13%), traversal −10%, user CPU −10% (TLB misses on
+  random table access), sys CPU halved, allocation −3 s. Faster than the old 80% tables
+  (2:04–2:07). Peak RSS unchanged (104.9 vs 105.2 GiB). Systems with THP `never` get the old
+  behaviour (the advice is ignored, logged once at debug).
+- [x] **Reorder map counted** (29 Dec): `REORDER_BATCHES_PER_THREAD = 4` batches of 3 MiB per
+  thread in the output reservation (336 MiB → 624 MiB at 32 threads); measured at most
+  118–124 batches at 32 threads in the huge-page runs.
+- [x] **Memory model and thread guard: closed 30 Dec** (the table accounting, its last part, staged 30 Dec; headroom constants kept). **Built and tested 21 Dec, measured 21 Dec (below)**
   (`config/memory.rs`, `MemoryPlan`; steps 3–4 below). Tables = `--memory` − batch pool −
   spill buffers (writers × 16 shards × 32 KiB) − read-ahead (5 × 4 MiB) − output queues
   (80 batches × 3 MiB) − headroom; `TABLE_MEMORY_PERCENT` and `SPILL_BUFFER_PERCENT` are
@@ -456,7 +577,146 @@ incl. tests in 8–9 files; nothing touches the traversal.
      too little of the tables to say anything about the headroom). Read-ahead counted as
      `DEPTH + 1` blocks (the reader fills one while 4 wait); the output reservation is an
      upper bound (a file queue entry holds one of a batch's two parts);
-  2. **measure the headroom**: peak RSS (time -v) minus the counted uses, on A (110 GiB),
+  **Measured 21 Dec** (`bench_memory/memory.txt`, `memory.sh`, runs/*/rss.txt; plan =
+  working tree, fixed80 = `d816078`; every run status 0, counts identical per input):
+
+  | run | tables | peak RSS (of `--memory`) | peak in | evicted | spill | wall |
+  |---|---|---|---|---|---|---|
+  | A 110 GiB plan (2) | 95.1% | 102.8 GiB (93.4%) | drain | 3.05M | 153 MiB | 2:10.4, 2:10.9 |
+  | A 110 GiB fixed80 (2) | 80% | 86.8 GiB (78.9%) | drain | 14.7M | 687 MiB | 2:04.2, 2:06.9 |
+  | dense 16 GiB plan (2) | 84.2% | 14.7 GiB (92.0%) | merge | 521.5M | 11.2 GB | 0:37.4, 0:35.4 |
+  | dense 16 GiB fixed80 (2) | 80% | 14.1 GiB (88.0%) | merge | 533.3M | 11.2 GB | 0:36.2, 0:37.0 |
+  | A 8 GiB plan (1) | 71.4% | 6.5 GiB (80.9%) | traversal end | 5.59G | 82.3 GB | 8:01 |
+  | A 8 GiB fixed80 (1) | 80% | 7.3 GiB (91.3%) | traversal end | 5.51G | 81.5 GB | 9:15 |
+  | A 110 GiB plan, 64 threads (1) | 92.8% | 102.5 GiB (93.2%) | drain | 3.83M | 188 MiB | 1:56 |
+
+  - **Safe:** every peak RSS stays below the counted sum (tables never touch all their
+    heap), so the headroom (1.5–5.7 GiB) went unused in every run; the closest margin is
+    dense at 16 GiB, 1.3 GiB left, in the merge (tables alive + the merge's ~1 GiB).
+  - **No gain on A, a small cost:** 4.8x fewer evictions, but A spills little anyway
+    (687 → 153 MiB); wall +4–6 s: allocating 18 GiB more (+1 s), sys time +10–40 s
+    (page faults), drain +2 s (larger tables to scan). Dense: −2% evictions, same wall.
+    Same as the 16 Dec share test (80/85/90%): larger tables only help runs that nearly
+    fit. A 8 GiB: plan 74 s faster, but one run each and confounded (fixed80 had 198 KiB
+    two-Vec batches); re-measure before reading anything into it.
+  - **Reorder map larger than guessed:** at most 114–121 formatted batches at 32 threads,
+    190 at 64 (~3–4 per thread, not ~1 per sender): up to ~360 / 570 MiB at 3 MiB each,
+    uncounted. Count it (e.g. 4 × threads batches in the output reservation) or bound it.
+  - **64 threads on 32 CPUs was faster** (traversal 82.6 vs 92.7 s, wall 1:56 vs 2:10,
+    one run): worth a thread-count sweep (32/48/64/96) on A.
+    **Swept 29 Dec with huge pages** (HEAD 70aeb24, A at 110 GiB, 2 rounds, alternating;
+    `/home/ubuntu/bench_threads/sweep.txt`). Mean wall / traversal done:
+
+    | threads, writers/thread | wall | traversal | tables |
+    |---|---|---|---|
+    | 32, 2 (default) | 1:54.8 | 85.3 s | 94.8% |
+    | 48, 2 | 1:53.6 | 83.2 s | 93.6% |
+    | 64, 2 | 1:52.7 | 82.0 s | 92.1% |
+    | 96, 2 | 1:55.6 | 81.7 s | 88.6% |
+    | 32, 4 | 1:57.3 | 85.0 s | 94.3% |
+
+    All runs gave the same counts. With huge pages the gain from oversubscribing mostly
+    vanished: 64 threads save ~2 s (1.8%) for 1.5 GiB more batch pool; 96 traverse no
+    faster but lose it in the drain; 4 writers per thread are slower. **Closed 29 Dec:**
+    defaults stay: one worker per processor (`available_parallelism`, the detected count
+    when `--threads` is not given) and 2 writers per thread.
+  - Step 4 (tables freed before the merge): on A the merge needs ~14 MiB, so the tables
+    stay (5.5 GiB left); at 8 GiB both builds free them. Fine as is.
+
+  2. **Headroom on A measured 29 Dec** (`bench_scratch/headroom.sh`, `headroom.txt`,
+     `headroom/r*/rss.txt`: RSS every second from smaps; 2 runs, identical counts; the
+     WRITER debug line now logs each table's heap). The smaps "hg" split is unusable
+     (huge-page-advised mappings hold 1.2–2.5 GiB besides the tables: the allocator puts
+     other blocks there), so: rest = RSS − slot arrays (64 × 1584 MiB = 101,376 MiB,
+     written in full at allocation).
+
+     | phase | RSS | rest |
+     |---|---|---|
+     | traversal (10–85 s) | 103,023–103,494 MiB | 1,647–2,118 MiB |
+     | **peak: drain start (88–89 s)** | 104,926 / 104,967 MiB (102.5 GiB) | 3,550 / 3,591 MiB |
+     | end | 102,560 MiB | 1,184 MiB |
+
+     At the peak the rest is: table heaps 1,152 MiB (18 MiB per writer of the 83 MiB
+     budget: 4.1 GiB of the tables' share unused on A), the tables' per-bucket arrays,
+     NOT counted (`counts` + `evicted` 2 B per bucket = 218 MiB; `touched` grows by
+     doubling to ~8 MiB per writer = ~512 MiB), the counted buffers (≤ 1,204 MiB) and
+     ~0.5–1.7 GiB else (writers' formatting buffers and gzip states in the drain,
+     allocator, stacks). **Headroom use ≤ ~2.4 GiB of 4.66 GiB; peak RSS 93.2% of
+     `--memory`** (corrected: first written as 95.3%, MiB read as GiB). The 256 MiB + 32 MiB/thread part (1.28 GiB) alone covers the likely
+     value; the 3% (3.3 GiB) is the margin.
+     **Beyond A at 110 GiB, measured 29 Dec** (`bench_scratch/headroom2.sh`,
+     `headroom2.txt`, `headroom2/*/rss.txt`, RSS every 0.5 s, phases from the log; all
+     status 0, counts as known: A 922,041,765 / cut 197,486,955 / dense 757,707,282):
+
+     | run | headroom | peak RSS (of `--memory`) | peak in | RSS − slots at the peak |
+     |---|---|---|---|---|
+     | A 110 GiB (2) | 4659 MiB | 93.2% | drain start | 3.5 GiB (heaps 1.15) |
+     | dense 16 GiB (2) | 1771 MiB | 89.4–89.8% | merge (tables kept) | 1.9–2.0 GiB (merge ~1 GiB) |
+     | A 10 GiB (1) | 1587 MiB | 80.8% | traversal | 1.2 GiB (heaps 0.3) |
+     | cut 10 GiB (1) | 1587 MiB | 82.1% | merge (tables kept) | 1.4 GiB |
+
+     In every run at least 1.6 GiB of `--memory` stays unused at the peak, and what the
+     headroom covers (RSS − slots − heaps − per-bucket arrays − counted buffers) is at most
+     ~1 GiB at 32 threads, usually less: the counted buffers are rarely all resident.
+     **Decided 29 Dec: keep the constants** (comments in `defaults.rs` now cite these
+     measurements instead of "PROVISIONAL") (larger tables gave no gain on A, so there is
+     nothing to win by shrinking the headroom). The cut stands in for A's traversal and
+     drain (same rest at 10 GiB), not for its merge (A spills 82 GB and frees the tables,
+     the cut 3 GB and keeps them). **Many threads at small memory, measured 29 Dec**
+     (queue step 4, `threads64.txt`, 64 threads, 10 GiB, 128 writers × 37,135 buckets):
+     peak RSS cut 7391/7502 MiB (72–73%), A 7303/6926 MiB (68–71%): the 32 MiB per thread
+     keeps more free than at 32 threads. **A at 8 GiB** (step 5, `a8.txt`): peak 6420/6259 MiB
+     (76–78%), wall 8:09 (plain output) / 6:52; **fingerprint equals the 21 Dec reference**
+     (922,041,765 peptides, 0 duplicates).
+     **A, B, D of the scratch list (per-node `Vec` in `encode_seq`, `graphs.idx` growth,
+     `intern(&str)`): staged 29 Dec, build passes alone (145 tests).** Reader alone on the
+     cut (5 rounds each): 2.38 vs 2.60 s at `9a8e8ac`, another 8.5% faster, identical arenas.
+     **Table-array fix: built and tested 29 Dec** (146 tests, clippy clean; mutations:
+     repeats allowed, capacity dropped at the drain, per-bucket bytes not counted: all
+     caught, the last after a literal-number assert was added). **Timed on A** (`bench_scratch/a2.txt`,
+     4 rounds vs staged HEAD+A,B,D; one fix run an outlier at 2:08.8 / traversal 99 s): wall
+     the same, user CPU +30 s (~1%, 3106–3122 vs 3068–3095 s) in every run: the separate
+     `evicted[b]` read on a bucket's first insert (disproved below). `Bucket { count, evicted }`
+     in one array (the flag in the count's cache line), timed in the 29 Dec queue (step 2,
+     `bench_scratch/queue/timing.txt`, 3 rounds): user CPU still +35 s (3116–3121 vs
+     3069–3090 s), wall the same. Then with abd's bucket count (per-bucket bytes not counted,
+     `queue2.sh`, `timing2.txt`, 3 rounds rotating): abd 3088–3097 s, bucket layout with abd's
+     count 3120–3137 s, bucket layout 3109–3126 s; traversal 85.1–85.3 / 85.8–86.6 /
+     85.9–86.1 s. **Not the bucket count (nor its +6% evictions): the code change costs ~1%
+     user CPU, ~0.7 s of traversal, no wall.** Not located: `insert` is smaller (0xbad vs
+     0xc15 bytes) and `writer_loop` is now inlined into its thread closure; to find it, a
+     perf comparison of the writers' `insert` (abd vs bucket) on A. **Profiled 30 Dec**
+     (`bench_scratch/prof/`, perf -F 999, 2 runs each): the extra CPU is the writers' insert
+     path (insert + the libc compare it calls: +29 s per run, +2.8%) and table setup in the
+     main thread (kernel, +5.5 s: `vec![Bucket::default(); n]` writes every page, the old
+     `vec![0u8; n]` was zeroed lazily); dfs/xxh64 net +6 s, noise. The `find` loop's machine
+     code is identical in both; its time is the cache miss on the entry after a tag match,
+     so the extra is memory stalls, likely the per-bucket state at 2 B instead of 1 B (read
+     on every insert, 4 KiB pages). Candidate: the eviction flag in the count's top bit
+     (one `u8` per bucket as before, zeroed lazily; bucket size then at most 127), not tried:
+     the separate-array version kept the 1 B count and cost the same. **Decided 30 Dec:
+     layout reverted to abd's** (`counts`, `evicted`, `touched` growing as needed), **the
+     accounting kept**: `BUCKET_BYTES` = 10 (count, flag, `touched` at twice an entry, as it
+     grows by doubling; repeats only after a heap eviction empties a bucket); test
+     `buckets_to_drain_stay_within_their_capacity` dropped. Build, tests, mutation and A
+     timing vs abd: `bench_scratch/acct/` (`log.txt`, `timing.txt`): built, clippy clean, 145
+     tests, mutation caught; **A, 3 rounds alternating: a tie.** User CPU 3087–3097 (abd) vs
+     3087–3094 s, wall 1:57.1–1:57.3 vs 1:54.9–1:57.3 (abd_1 an outlier at 2:07.4, traversal
+     97.7 s, the first run after two overlapping aborted ones), 1,771,811 vs 1,790,904
+     buckets, evictions 3.50M vs 3.17M (+10%, no cost), **peak RSS 103.9 vs 105.0 GiB**. Heaps at the drain
+     start (new log): 1152 MiB over 64 writers, max 18 MiB.
+     Was: written 29 Dec, NOT BUILT (`dedup_table.rs`): `BUCKET_BYTES` = 6
+     (count, eviction flag, `touched` entry) per bucket inside the tables' share (~0.6%
+     fewer buckets); `touched` allocated for every bucket up front, kept across drains
+     (`mem::take` dropped its capacity each pass), and free of repeats (a bucket that
+     evicted is listed already: `n == 0 && !evicted[b]`), so it never grows. SIZING logs
+     "MiB buckets". Test `buckets_to_drain_stay_within_their_capacity` (11 inserts into a
+     1-slot bucket with no heap: listed once, capacity unchanged), `config_from_budget`
+     extended. Hot path: one more load (`evicted[b]`) on a bucket's first insert only;
+     time on A after building. Then the same on the dense graphs at
+     16 GiB (closest margin on 21 Dec), A at 4–8 GiB and 64+ threads before changing the
+     constants.
+     Before: **measure the headroom**: peak RSS (time -v) minus the counted uses, on A (110 GiB),
      the 200 dense graphs, a small `--memory` (e.g. 4 GiB) and many threads; set the three
      constants with a margin. Until then the 95% may be too much: an OOM kill leaves no
      message (watch RSS against `--memory` on the first production runs);
@@ -470,7 +730,7 @@ incl. tests in 8–9 files; nothing touches the traversal.
   state per sender during the drain, kept graphs (reserved from the tables as before).
 - [x] **Batch pool: measured static size, tables get the rest** (21 Dec: 1. sweep, 2.
   `--batch_kib` default 256, 3.–4. `MemoryPlan`, see the two items above; the spill-file
-  half of 4. is still open: every writer needs one file within the handle limit). The batch pool has
+  half of 4., every writer needs one file within the handle limit, done 29 Dec, `3936fe7`). The batch pool has
   `2·t² + 2·t` buffers; today their size is 5% of `--memory` / buffers, clamped to
   16–256 KiB (`BATCH_MEMORY_PERCENT`, `MIN/MAX_BATCH_BYTES`). The 5% is neither a cap (the
   16 KiB floor overrides it: `--memory 1` with 1000 threads allocated 2,002,000 buffers,
@@ -482,6 +742,9 @@ incl. tests in 8–9 files; nothing touches the traversal.
      in a separate build. Not a speed question: the profile (0) shows no worker waiting
      for an empty batch at 256 KiB; pick the smallest size that doesn't slow the
      CPU-bound phase (80–160 s).
+     **128 vs 256 measured 29 Dec** (queue step 6, `batch.txt`, 2 rounds alternating, bucket
+     layout): 128 KiB user CPU 3152 s vs 3106–3114 s, traversal 86.5 vs 85.2–85.7 s, wall
+     +1–4 s, although it gives 0.25% more buckets and 2.4% fewer evictions. **256 stays.**
   2. Set the size statically (`BATCH_BYTES`); the pool is buffers × size, exact. Drop
      `BATCH_MEMORY_PERCENT` and the clamp.
   3. Tables = `--memory` − pool − spill buffers − headroom, instead of a fixed 80%. The
@@ -493,6 +756,11 @@ incl. tests in 8–9 files; nothing touches the traversal.
      detected count is lowered to it with a warning. Same for spill files: every writer
      (2 per thread) needs one within the handle limit (`n_shards` is `.max(1)`, ignoring
      it). More threads than processors: a warning only.
+     **Spill-file guard done 29 Dec** (`3936fe7`):
+     `run_params::threads_within_file_handles`, test `threads_need_one_spill_file_per_writer`.
+     Also 29 Dec (`0cae444`): the log is flushed before a pass thread's `process::exit` (`flush_log`,
+     the `WorkerGuard` kept in `support/logging.rs`); child test
+     `a_pass_thread_exit_flushes_the_log`.
   - Not here: the pool is quadratic because it holds one buffer per (worker, writer) pair;
     a per-writer pool would remove that, but changes the traversal's batching (hot path).
   - **Why quadratic, and why it stays (21 Dec).** A buffer is one channel message for one
@@ -592,7 +860,7 @@ incl. tests in 8–9 files; nothing touches the traversal.
   while splitting (process exit) was kept. Test: `corrupt_spill_files_are_named_and_marked`
   (6 cases, both readers; mutations caught), `a_kept_staging_directory_stays_until_the_next_run`.
   Not tested: `run()`'s branch itself (no way to corrupt a spill file inside one `run()`).
-  - [ ] Open: errors in pass threads still `process::exit` and keep everything, whatever
+  - [x] Done 29 Dec (see "A pass thread's exit removes the staging directory"): errors in pass threads still `process::exit` and keep everything, whatever
     the cause: a writer failing on a full disk leaves up to 66 GB of spill until the next
     run. One rule would need the exit path to know the staging directory (or the pass
     threads to return their errors instead of exiting).
@@ -618,14 +886,38 @@ incl. tests in 8–9 files; nothing touches the traversal.
   `a_pass_thread_that_stopped_early_lets_the_cause_report` (child process); each caught
   its mutation (no record, no grace). Hot path (the worker's send error branch): see the
   timing in `bench_new_input/errmsg.txt`.
-- [ ] **Clearer error messages, round 2: committed 21 Dec (`d4f3d53`), builds, clippy
-  clean, the existing tests pass; ITS OWN TESTS BELOW ARE NOT WRITTEN YET.
+- [x] **Long flags only, help texts reworked** (29 Dec; built, clippy clean, all tests pass;
+  staged on its own, the staged tree checked alone). Both binaries: `-g -q -o -v -c -l -u -p` gone (recover
+  too); every help says what the value is (unit, range), then what changing it does;
+  `--max_missed_cleavages` no longer claims "at most 3" (that was the default). Tests
+  switched to long flags; `cli_refuses_missing_out_of_range_and_old_arguments` checks the
+  short flags are refused. README: tables without the short column, examples (the old one
+  still had `-z`). External scripts using short flags break: the Nextflow module (check
+  together with `--no_zip`), `bench_*/*.sh` (old binaries there still take them).
+- [x] **A pass thread's exit removes the staging directory** (29 Dec; built, clippy clean,
+  all tests pass; the child test caught the hook call removed). `run()` sets `support::on_pass_exit` (guard dropped at its end); `exit_on`
+  reports, then runs the hook: `StagingCleanup::after_failure(is_corrupt_spill(e))`, the
+  rule `run()` applies to returned errors (keep on a corrupt spill, else remove). The hook's
+  mutex lets one failing thread at a time report and exit, so a second (a writer failing
+  after the directory went, a `StoppedEarly` after its grace) neither reports a consequence
+  nor ends the process mid-removal. Removal retried on `DirectoryNotEmpty` (other threads
+  still create spill files). Only a kill or an abort on panic leaves the directory now.
+  Tests: `a_pass_thread_exit_runs_the_hook_of_the_run` (child process, hook set and
+  dropped), `the_exit_cleanup_removes_or_keeps_the_staging_directory`. The cleanup's `OUTPUT:
+  removed …` line is no longer lost at the exit: the log is flushed after the hook (29 Dec,
+  `0cae444`).
+- [x] **Clearer error messages, round 2: committed 21 Dec (`d4f3d53`); its tests written
+  and passing, committed 29 Dec (`0f825c3`)**: `a_fasta_given_as_graphs_exits_with_1_and_a_hint`,
+  `a_failing_graph_index_write_names_the_file`, `a_failing_run_record_write_names_the_file`,
+  `an_input_path_that_is_not_utf8_is_refused_at_once`,
+  `missing_file_locks_are_told_from_other_lock_errors` (`locks_unsupported` now
+  `pub(super)`), `a_thread_refused_at_the_system_limit_gets_a_hint` (`spawn_error`
+  `pub(super)`), `a_working_directory_without_write_access_is_named` (skips as root).
   1. Wrong input file: graph 1's errors say `reading graph 1 of X (not a ProtGraph .bpcsr
-     file?)` (`traversal/reader.rs`). Open: a plausibility check before allocating. A FASTA
-     reads `>sp|` as ~1.04e9 accessions, then `read_until(0)` buffers the whole file, and
-     garbage node counts allocate GBs, before the EOF error. Bound the accession count /
-     cstring length (needs the real maxima from the input). Test: a FASTA as `-g` exits 1
-     with the hint, quickly and without a large RSS.
+     file?)` (`traversal/reader.rs`). A FASTA read `>sp|` as ~1.04e9 accessions and
+     garbage counts allocated GBs before the EOF error: solved without bounds from the
+     input by the graph reader (`9a8e8ac`, memory follows the bytes read). Test: a FASTA
+     as `--graphs` exits 1 with the hint.
   2. `graphs.idx` and `run_params.txt` writes name their file (`writing X: …`, before bare
      io errors). The input path must be valid UTF-8 (absolute, as `graphs.idx` records it):
      checked in `open_graphs` at start-up instead of failing at the end of the run, which
@@ -633,13 +925,12 @@ incl. tests in 8–9 files; nothing touches the traversal.
      names the file; a non-UTF-8 input path (`OsStr::from_bytes`) fails before the run.
   3. Lock unsupported (`EOPNOTSUPP`, `ENOLCK` = 37 on Linux, e.g. NFS without a lock
      service): warn and run unprotected instead of failing (`staging.rs`,
-     `locks_unsupported`). Test: `locks_unsupported` on both errors and not on others;
-     check on a real NFS mount if one is at hand.
+     `locks_unsupported`). Test: `locks_unsupported` on both errors and not on others.
   4. Thread start failure at the system limit (`WouldBlock`/`EAGAIN`): hint `ulimit -u`,
      lower `--threads` (`support/threads.rs`, `spawn_error`). Test: `spawn_error` with a
      `WouldBlock` error has the hint, another error doesn't.
   5. Log file: names the working directory. Test: CLI run from a read-only directory.
-  6. Errors only a bug can cause end in `(a bug in bpcsr_to_fasta: please report it with
+  6. Errors only a bug can cause end in `(a bug in bpcsr2fasta: please report it with
      exceptions.log)` (`support::BUG`): empty output batch, accession bytes not a multiple
      of 4 (sink, spill record), `metadata.bin` incomplete, peptide without accessions.
      Existing tests match substrings, so they should still pass.
@@ -652,6 +943,54 @@ incl. tests in 8–9 files; nothing touches the traversal.
   never leaves a stale lock (unlike a lock *file* checked for existence). Windows: an
   exclusive open of the lock file. Test: a second run into a locked `outdir` exits 1 and
   touches nothing.
+
+## Deferred and ideas
+
+Not planned; kept for when they come back.
+
+- **Duplicate paths (deferred 29 Dec).** Each writer gets ~104M peptides, 90M of them
+  duplicates (A: 6.67G paths for 922M distinct peptides), so most traversal work is thrown
+  away. Assumed cause: protgraph copies each isoform whole and re-applies every canonical
+  variant on each copy (unmeasured). The input is outside this reader's control; if it
+  comes back, first count whether the duplicates are within a protein's isoforms or across
+  proteins (offline, no code change). The pdb recheck belongs to section 1.
+- **`--sort weight|sequence` (idea 29 Dec, not planned).** Spitballed, no code.
+  - **Constraints.** Duplicates are known only after the drain (and the merge for spilled
+    entries), so sorting needs a step that sees everything. The header id is the position
+    of the peptide's first accession id in `metadata.bin` (`recover_metadata` relies on
+    it), so a batch can only be formatted once all smaller keys are counted: concatenating
+    pre-formatted weight bins does not work. Weight = weight of the letters (dedup is by
+    letters; with `-vm` one record stands for several masses), recomputed from the
+    sequence with a code→mass table (`i64`, 1e-9 Da; ~25 lookups), not stored in the spill
+    (+~30% spill size). The residue codes stay alphabetical (decided 29 Dec): packed bytes
+    already compare in sequence order, and codes ranked by mass would give no weight order
+    (ranks keep the order of residues, not their distances: AW 257.12 Da has rank sum 21,
+    KK 256.18 Da 24).
+  - **Favoured design: spill cells by (sort-key range × hash part).** With `--sort`, every
+    drained entry goes to disk; evicted entries to the cell of their key range and hash
+    part, final (non-evicted) ones to per-writer key-range files. Equal sequences share
+    key and hash, so dedup stays local to a cell. The hash keeps cells balanced: key
+    splitters may be rough (from the query intervals or a sample; prefix cells are ~60x
+    skewed, weight is concentrated at 1000–2500 Da), and an oversized cell is split by
+    more hash bits without losing order. The merge goes range by range: dedup and sort
+    each cell in parallel, then k-way merge the range's cells (exact order) or concatenate
+    them (weak order: the one design where weak is cheaper). Ids reserved per range in key
+    order (a hand-off, like the reorder map at range granularity), formatting parallel.
+    Cost: every record written to disk once (at 110 GiB that is new: ~8–10 GB zstd; est.
+    2:00 → ~3:00), W × H spill files per writer (e.g. 16 × 4 = 64, ~4,100 at 64 writers:
+    must fit the handle limit, the spill-file guard lowers threads), their 32 KiB buffers
+    counted (~128 MiB). Effort ~600–1000 lines with tests; risk in the merge's memory
+    accounting and the ordered hand-off; check against the fingerprint.
+  - **Rejected or worse:** routing the spill by key range alone (loses the hash's equal
+    shard sizes: skewed cells break the merge memory plan and parallelism); hash until
+    the dedup, then ordered bins with an exact histogram (writes evicted records twice,
+    which doubles the dominant I/O at small memory: A at 8 GiB spills 82 GB); sorting
+    (key, location) indices (random reads over the spill on a 61 MB/s disk, or ~15 GB of
+    index for the in-memory entries); a prefix tree of all sequences (billions of nodes;
+    useful only as the router, i.e. the key ranges); a separate post-sort tool (simplest,
+    no core change, but a full extra pass over the 42 GB plain output and double disk
+    space). Open question that decides a lot: does the consumer need exact order or only
+    rough weight bins?
 
 ## Done
 
