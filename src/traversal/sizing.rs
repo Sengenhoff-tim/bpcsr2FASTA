@@ -79,7 +79,7 @@ impl Sizing {
 
     pub fn log(&self) {
         debug!(
-            "SIZING: {} writers x {} buckets x {} entries ({} MiB slots + {} MiB heap each); \
+            "SIZING: {} writers x {} buckets x {} entries ({} MiB buckets + {} MiB heap each); \
              {} batch buffers x {} KiB; {} spill files per writer",
             self.n_writers,
             self.table.n_buckets,

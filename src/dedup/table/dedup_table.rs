@@ -50,7 +50,6 @@ impl DedupTable {
         self.stats
     }
 
-    #[cfg(test)]
     pub fn heap_bytes(&self) -> usize {
         self.heap
     }
@@ -234,21 +233,31 @@ impl TableConfig {
     /// Memory of one slot: 16-bit tag plus entry.
     pub const SLOT_BYTES: usize = size_of::<u16>() + size_of::<Entry>();
 
-    /// Derives the bucket count from a memory budget: [`FIXED_SHARE_PERCENT`] for the slot
-    /// array, the remainder for heap overflow.
+    /// Memory of one bucket besides its slots: its entry count, its eviction flag and its
+    /// place in the list of buckets to drain. That list grows by doubling, so it is counted
+    /// at twice an entry per bucket. It can outgrow even that only by repeats, which take
+    /// a heap eviction that empties a bucket (production has none).
+    pub const BUCKET_BYTES: usize = size_of::<u8>() + size_of::<bool>() + 2 * size_of::<u32>();
+
+    /// Derives the bucket count from a memory budget: [`FIXED_SHARE_PERCENT`] for the
+    /// buckets (slots and per-bucket state), the remainder for heap overflow.
     pub fn from_budget(budget: usize, bucket_size: usize) -> Self {
         let bucket_size = bucket_size.clamp(1, u8::MAX as usize);
         let fixed = budget / 100 * FIXED_SHARE_PERCENT;
         Self {
-            n_buckets: (fixed / (bucket_size * Self::SLOT_BYTES)).max(1),
+            n_buckets: (fixed / Self::bytes_per_bucket(bucket_size)).max(1),
             bucket_size,
             heap_budget: budget - fixed,
         }
     }
 
-    /// Memory of the slot array.
+    fn bytes_per_bucket(bucket_size: usize) -> usize {
+        bucket_size * Self::SLOT_BYTES + Self::BUCKET_BYTES
+    }
+
+    /// Memory of the buckets: the slot arrays and the per-bucket state.
     pub fn fixed_bytes(&self) -> usize {
-        self.n_buckets * self.bucket_size * Self::SLOT_BYTES
+        self.n_buckets * Self::bytes_per_bucket(self.bucket_size)
     }
 }
 

@@ -258,11 +258,15 @@ fn config_from_budget() {
     let budget = 100 << 20;
     let share = budget / 100 * 95;
     let c = TableConfig::from_budget(budget, 8);
-    // the fixed share is used up to less than one bucket
+    // the fixed share is used up to less than one bucket, its state included
     assert!(c.fixed_bytes() <= share);
-    assert!(share - c.fixed_bytes() < 8 * TableConfig::SLOT_BYTES);
+    assert!(share - c.fixed_bytes() < 8 * TableConfig::SLOT_BYTES + TableConfig::BUCKET_BYTES);
     assert_eq!(c.heap_budget, budget - share);
     assert_eq!(TableConfig::SLOT_BYTES, 58, "slot layout changed");
+    assert_eq!(TableConfig::BUCKET_BYTES, 10, "bucket state changed");
+    // 8 slots of 58 bytes and 10 bytes of bucket state per bucket
+    assert_eq!(c.fixed_bytes(), c.n_buckets * (8 * 58 + 10));
+    assert_eq!(c.n_buckets, share / (8 * 58 + 10));
 
     let tiny = TableConfig::from_budget(10, 8);
     assert_eq!(tiny.n_buckets, 1);

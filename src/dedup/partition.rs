@@ -39,6 +39,12 @@ impl Partition {
         }
     }
 
+    /// Bytes of the table's entries stored outside their slots (long sequences, many
+    /// accessions), within its heap budget.
+    pub fn heap_bytes(&self) -> usize {
+        self.table.heap_bytes()
+    }
+
     /// Inserts one record (packed sequence with its hash, accession id).
     pub fn insert(&mut self, hash: u64, seq: &[u8], acc: u32) -> Result<()> {
         let spiller = &mut self.spiller;

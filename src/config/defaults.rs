@@ -55,17 +55,23 @@ pub const GIB: u64 = 1 << 30;
 // Production at 110 GiB peaked at 86.8 GiB with the tables at a fixed 80% (88 GiB): besides
 // the table slots (83.6 GiB) the run used ~3 GiB, while 22 GiB were held back.
 
-/// Headroom for what isn't counted (graphs in flight, allocator overhead, small
-/// structures): this much, plus [`HEADROOM_PER_THREAD_BYTES`] per worker thread, plus
-/// [`HEADROOM_PERCENT`] of `--memory`. PROVISIONAL, not measured yet: to be set from peak
-/// RSS minus the counted uses on the production input, the dense graphs and a small
-/// `--memory`, with a margin.
+/// Headroom for what isn't counted (graphs in flight, allocator overhead, the writers'
+/// formatting buffers, small structures): this much, plus [`HEADROOM_PER_THREAD_BYTES`] per
+/// worker thread, plus [`HEADROOM_PERCENT`] of `--memory`. Measured (29 Dec, 32 threads,
+/// RSS sampled through the run: the production input at 110 and 10 GiB, the 200 dense
+/// graphs at 16 GiB, a cut of the production input at 10 GiB): the uncounted use peaked at
+/// ~1 GiB, usually less, and at least 1.6 GiB of `--memory` stayed unused at every peak
+/// (93.2% at 110 GiB, in the drain; 89.8% for the dense graphs, in the merge). The first two
+/// parts (1.28 GiB at 32 threads) cover the use; the percentage is the margin. Shrinking
+/// it would only grow the tables, which gains nothing on the production input. Not
+/// measured: many threads at a small `--memory`.
 pub const HEADROOM_BYTES: u64 = 256 << 20;
 /// Headroom per worker thread: up to ~3 graphs in flight per thread (queued jobs, the one
-/// being traversed), its stack and path state. PROVISIONAL (see [`HEADROOM_BYTES`]).
+/// being traversed), its stack and path state, its writers' formatting buffers (see
+/// [`HEADROOM_BYTES`]).
 pub const HEADROOM_PER_THREAD_BYTES: u64 = 32 << 20;
-/// Headroom in percent of `--memory`, for allocator overhead that grows with the heap.
-/// PROVISIONAL (see [`HEADROOM_BYTES`]).
+/// Headroom in percent of `--memory`: the margin, and allocator overhead that grows with the
+/// heap (see [`HEADROOM_BYTES`]).
 pub const HEADROOM_PERCENT: u64 = 3;
 /// The least the dedup tables must get per writer; fewer would evict nearly everything to
 /// disk. Below it too many threads were asked for the memory (an explicit `--threads` is an
@@ -83,9 +89,9 @@ pub const KEPT_GRAPHS_PERCENT: u64 = 115;
 /// memory for its kept graphs before reading it. Chosen, not measured; the run-time cap
 /// covers a wrong guess.
 pub const GZIP_RATIO_ESTIMATE: u64 = 4;
-/// Share of a table's budget used for its fixed slot array; the rest is the heap for
-/// entries that outgrow their slot. Few do: 1.3% of the test6 sequences (> 38 residues, or
-/// lists of > 8 accessions), and production had 0 heap-budget evictions.
+/// Share of a table's budget used for its buckets (slots and per-bucket state); the rest is
+/// the heap for entries that outgrow their slot. Few do: 1.3% of the test6 sequences (> 38
+/// residues, or lists of > 8 accessions), and production had 0 heap-budget evictions.
 pub const FIXED_SHARE_PERCENT: usize = 95;
 /// Bytes per spilled record of the merge's sort index (sequence hash and offset). A spill
 /// file needs its decompressed size plus this per record (`merge::group`), both counted

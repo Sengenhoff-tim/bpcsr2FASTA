@@ -31,6 +31,8 @@ pub fn writer_loop(
         let _ = tx_reuse.send(batch);
     }
 
+    // at its largest now: only evictions shrink it
+    let heap = partition.heap_bytes();
     let start = Instant::now();
     // time blocked on a full output queue: high means the output thread is the limit
     let mut waited = Duration::ZERO;
@@ -44,12 +46,14 @@ pub fn writer_loop(
     })?;
     let stats = report.stats;
     debug!(
-        "WRITER {idx}: {} new, {} duplicates, {} evicted ({} for the heap budget), {} to the \
-         output directly; drained in {:.1} s, {:.1} s of it waiting for the output queue",
+        "WRITER {idx}: {} new, {} duplicates, {} evicted ({} for the heap budget), heap {} MiB; \
+         {} to the output directly; drained in {:.1} s, {:.1} s of it waiting for the output \
+         queue",
         stats.inserted,
         stats.hits,
         stats.evicted,
         stats.evicted_heap,
+        heap >> 20,
         report.direct,
         start.elapsed().as_secs_f64(),
         waited.as_secs_f64()
