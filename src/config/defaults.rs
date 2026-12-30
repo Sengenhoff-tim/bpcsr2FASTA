@@ -63,8 +63,9 @@ pub const GIB: u64 = 1 << 30;
 /// ~1 GiB, usually less, and at least 1.6 GiB of `--memory` stayed unused at every peak
 /// (93.2% at 110 GiB, in the drain; 89.8% for the dense graphs, in the merge). The first two
 /// parts (1.28 GiB at 32 threads) cover the use; the percentage is the margin. Shrinking
-/// it would only grow the tables, which gains nothing on the production input. Not
-/// measured: many threads at a small `--memory`.
+/// it would only grow the tables, which gains nothing on the production input. Many threads
+/// at a small `--memory` leave more unused (64 threads at 10 GiB: peaks 68–73%), as the
+/// headroom grows per thread.
 pub const HEADROOM_BYTES: u64 = 256 << 20;
 /// Headroom per worker thread: up to ~3 graphs in flight per thread (queued jobs, the one
 /// being traversed), its stack and path state, its writers' formatting buffers (see
