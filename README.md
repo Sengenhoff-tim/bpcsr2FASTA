@@ -177,11 +177,19 @@ The defaults suit most runs; only `--memory` must be given. Most of it holds the
 dedup tables: they get what the batch buffers between the threads, the spill and output
 buffers and a headroom for graphs in flight and allocator overhead leave, typically ~95%
 (the log's `MEMORY` line shows the split). When the tables are full, entries are spilled
-to `<outdir>/.incomplete/tmp` and deduplicated from there at the end, so a run with too
-little memory still finishes, only slower. The batch buffers grow with threads² (2112 of
-256 KiB, 528 MiB, at 32 threads): if `--threads` leaves the tables less than 16 MiB per
-writer, the run stops with the most threads that fit; detected threads are lowered to it
-with a warning.
+to `<outdir>/.incomplete/tmp` and deduplicated from there at the end, with 70% of
+`--memory` once the tables are freed, so a run with too little memory still finishes, only
+slower. On Linux the tables ask for transparent huge pages (`madvise`), which most systems
+grant on request; with `/sys/kernel/mm/transparent_hugepage/enabled` set to `never` they
+use normal pages.
+
+Two limits bound the threads, each checked before the run starts. An explicit `--threads`
+beyond either is an error naming the most that fit; a detected thread count is lowered to
+it with a warning:
+- **memory**: the batch buffers grow with threads² (2112 of 256 KiB, 528 MiB, at 32
+  threads), and every writer's table must keep at least 16 MiB;
+- **file handles**: every writer needs at least one spill file open, so the threads are at
+  most half of `--max_file_handles` (or of its default from the open-file limit).
 
 | Argument | Default | Description |
 |----------|---------|-------------|
@@ -190,7 +198,7 @@ with a warning.
 | `--passes` | 1 | Passes over all graphs. The sequences are split between them by hash (so the dedup stays exact); each pass repeats the whole search and keeps only its share, so less is spilled to disk. Only worth it for runs that spill a lot: 2–4 passes cut the temporary disk space and can be slightly faster; more only add searches |
 | `--no_keep_graphs` | off | With `--passes` > 1, read and parse the input again in every pass instead of keeping the graphs of the first pass in memory. Keeping them costs about the size of the decompressed input, taken from the dedup tables; the log says how much of `--memory` that is |
 | `--bucket_size` | 16 | Entries per bucket of the in-memory dedup tables, 1–255. Larger buckets evict less to disk once the tables are full; each lookup scans more of the bucket's 16-bit tags |
-| `--max_file_handles` | 16 per writer (2 writers per thread), fewer if 80% of RLIMIT_NOFILE (clamped 64–8192; Windows: 2048) is lower (32 KiB buffer per file) | Spill files open at once during traversal, over all writers. Spill files too large to merge in memory are split at the end, so more files only save that step |
+| `--max_file_handles` | 16 per writer (2 writers per thread), fewer if 80% of RLIMIT_NOFILE (clamped 64–8192; Windows: 2048) is lower (32 KiB buffer per file) | Spill files open at once during traversal, over all writers; at least one per writer, so it also bounds `--threads`. Spill files too large to merge in memory are split at the end, so more files only save that step |
 | `--log_level` | info | Detail of `exceptions.log` (in the working directory): `info` logs what the run did (input, passes, a progress line per minute, output, warnings); `debug` adds internals (table sizing, per-writer and eviction stats, one line per graph) |
 
 Queue depths and buffer sizes are derived from `--threads` and `--memory`; the
@@ -230,18 +238,23 @@ The spill is removed at the end of the run, or by the next run if the process wa
 `exceptions.log` (in the working directory) has one line per event, each starting with a tag:
 `CONFIG`, `INPUT`, `QUERIES`, `PASS i/n`, `PROGRESS` (once a minute), `MERGE`, `OUTPUT` and
 `DONE` at `info`; `SIZING`, `WRITER`, `GRAPH`, `END` and `PASS timing` add internals at
-`debug`. Sizes are in MiB, times in seconds, masses in Da. Warnings also go to stderr.
+`debug`, and the `MEMORY` line (at `info`) shows how `--memory` is split. Sizes are in MiB,
+times in seconds, masses in Da. Warnings also go to stderr. The log is flushed before the
+process exits, also when a thread ends the run.
 
 A failure ends the run with exit code 1 and one line on stderr (and in the log) that names
 what failed, from the outside in, e.g.
 `error: reading graph 3 of in.bpcsr (after accession Q9Y6K9): accession P29033: reading pdbs: unexpected end of file (truncated input?)`.
-A command line that can't be parsed (unknown flag, value out of range) ends with exit code 2
-before the log is created.
+Some errors add a hint at the likely cause, e.g. `(not a ProtGraph .bpcsr file?)` when
+`--graphs` is given a FASTA file, or the system's thread limit (`ulimit -u`) when a thread
+can't be started. A command line that can't be parsed (unknown flag, value out of range)
+ends with exit code 2 before the log is created.
 
 The query file and the input are checked before the run creates its output directory
-or allocates memory: an invalid query file, no range within the global bounds, or an
-empty `.bpcsr` (no bytes, also once decompressed) end with exit code 1 and leave only the
-log. A run whose ranges match no peptide succeeds with an empty output and a warning.
+or allocates memory: an invalid query file, no range within the global bounds, an
+empty `.bpcsr` (no bytes, also once decompressed), an input path that is not valid UTF-8
+(`graphs.idx` records it), or too many threads for the memory or file handles end with
+exit code 1 and leave only the log. A run whose ranges match no peptide succeeds with an empty output and a warning.
 
 ## Code layout
 
@@ -254,16 +267,16 @@ end-to-end tests are in `tests/`.
 | Directory | Orchestrator | Contents |
 |---|---|---|
 | `src/run.rs` | `run` | a whole run: passes, accessions, graph index, merge, output |
-| `config/` | `load.rs` | `cli.rs`, `queries.rs`, `run_params.rs`; `defaults.rs`: argument defaults and internal tunables with their reasons |
+| `config/` | `load.rs` | `cli.rs`, `queries.rs`, `run_params.rs` (threads, file handles); `memory.rs`: how `--memory` is split; `defaults.rs`: argument defaults and internal tunables with their reasons |
 | `model/` | – | domain types: mass intervals, residue codes, accession ids |
-| `support/` | – | logging, thread spawning |
-| `input/` | `source.rs` | the `.bpcsr`: `format/` parsing, `accessions.rs` names, `read_ahead.rs` thread |
+| `support/` | – | logging, thread spawning and failure policy, huge pages for the dedup tables |
+| `input/` | `source.rs` | the `.bpcsr`: `format/` parsing (streaming reader with reused buffers, `graphs.idx`, the indexed reader for recovery), `accessions.rs` names, `read_ahead.rs` thread |
 | `graph/` | `protein_graph.rs` | one graph: `layout/` arena, `traversal.rs` depth-first search |
-| `traversal/` | `pass.rs` | one pass: `sizing.rs`, `job.rs`, `batch.rs`; `reader.rs`, `worker.rs` (routing, pass split), `writer.rs` threads |
+| `traversal/` | `pass.rs` | one pass: `sizing.rs`, `job.rs`, `batch.rs`; `stages.rs` spawns the `reader.rs`, `worker.rs` (routing, pass split) and `writer.rs` threads |
 | `dedup/` | `partition.rs` | one writer's partition: `table/` dedup table, `spill/` shard files |
-| `merge/` | `shards.rs` | dedup of the spilled shards at the end: shard worker threads, `group.rs` |
+| `merge/` | `shards.rs` | dedup of the spilled shards at the end: shard worker threads, `group.rs` (sort and group), `split.rs` (files too large to merge in memory) |
 | `output/` | `sink.rs` | output files: `format/` names, formats and gzip, batches, run record; `file_stream.rs` file writer threads; `staging.rs` the locked output directory and the rename at the end |
-| `recover/` | `recovery.rs` | `recover_metadata`: paths that spell a peptide |
+| `recover/` | `recovery.rs` | `recover_metadata`: `run_output.rs` reads the selected peptides back, `paths.rs` finds the paths that spell them |
 
 ## License
 
