@@ -1,0 +1,79 @@
+//! Spawning the threads of one pass, last stage first so every stage gets its receivers.
+//!
+//! Every function takes the channel ends it hands out by value, so the coordinator keeps
+//! none of them: a stage ends when all senders of its input are gone, which happens in
+//! pipeline order once the reader closes the job channel. A thread that fails ends the
+//! process (see [`crate::support::spawn_scoped`]).
+
+use std::{thread::Scope, time::Instant};
+
+use anyhow::Result;
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+
+use super::sizing::Sizing;
+use super::{
+    TraversalJob, WorkerBatch,
+    worker::{PassFilter, worker_loop},
+    writer::writer_loop,
+};
+use crate::{
+    dedup::{Partition, PartitionReport},
+    graph::TraversalContext,
+    output::OutputSender,
+    support::{Handle, spawn_scoped},
+};
+
+/// The input of a stage and the handles of its threads.
+type Stage<'s, Tx, T> = (Tx, Vec<Handle<'s, T>>);
+
+/// Pool of batch buffers shared by workers (take empty ones) and writers (return them).
+/// Its size bounds the batches in flight: workers block while writers are behind.
+pub(super) fn batch_pool(sizing: &Sizing) -> Result<(Sender<WorkerBatch>, Receiver<WorkerBatch>)> {
+    let (tx, rx) = bounded::<WorkerBatch>(sizing.pool_size);
+    for _ in 0..sizing.pool_size {
+        tx.send(WorkerBatch::with_capacity(sizing.batch_bytes))?;
+    }
+    Ok((tx, rx))
+}
+
+/// One writer thread per partition of the hash space. Returns the writers' inboxes.
+pub(super) fn spawn_writers<'s>(
+    s: &'s Scope<'s, '_>,
+    partitions: &'s mut [Partition],
+    tx_reuse: Sender<WorkerBatch>,
+    tx_out: &'s OutputSender,
+) -> Result<Stage<'s, Vec<Sender<WorkerBatch>>, PartitionReport>> {
+    let mut txs = Vec::with_capacity(partitions.len());
+    let mut handles = Vec::with_capacity(partitions.len());
+    for (idx, partition) in partitions.iter_mut().enumerate() {
+        let (tx, rx) = unbounded::<WorkerBatch>();
+        let tx_reuse = tx_reuse.clone();
+        handles.push(spawn_scoped(s, format!("writer {idx}"), move || {
+            writer_loop(idx, partition, rx, tx_reuse, tx_out)
+        })?);
+        txs.push(tx);
+    }
+    Ok((txs, handles))
+}
+
+/// Workers traverse jobs; each returns when it ran out of them. Returns the job sender.
+pub(super) fn spawn_workers<'s>(
+    s: &'s Scope<'s, '_>,
+    sizing: &Sizing,
+    ctx: &'s TraversalContext,
+    filter: Option<PassFilter>,
+    txs_writer: Vec<Sender<WorkerBatch>>,
+    rx_reuse: Receiver<WorkerBatch>,
+) -> Result<Stage<'s, Sender<TraversalJob>, Instant>> {
+    let (tx_jobs, rx_jobs) = bounded::<TraversalJob>(sizing.queue_depth);
+    let handles = (0..sizing.threads)
+        .map(|idx| {
+            let (rx_jobs, rx_reuse, txs_writer) =
+                (rx_jobs.clone(), rx_reuse.clone(), txs_writer.clone());
+            spawn_scoped(s, format!("worker {idx}"), move || {
+                worker_loop(rx_jobs, rx_reuse, txs_writer, ctx, filter)
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok((tx_jobs, handles))
+}

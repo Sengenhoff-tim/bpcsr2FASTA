@@ -1,0 +1,42 @@
+name: CI
+
+# One job, so a failure is one notification. Only errors fail it: rustfmt, clippy and
+# rustdoc report, but formatting, warnings and broken doc links don't fail the run.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# a newer push to the same branch or PR cancels the run still going
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: fmt (reported, not enforced)
+        run: cargo fmt --all --check
+        continue-on-error: true
+      - name: clippy (warnings reported, not enforced)
+        run: cargo clippy --all-targets
+      # unit and pipeline tests on the synthetic fixtures; the regression test on real
+      # protgraph output stays ignored (it needs .bpcsr files, see BPCSR_TEST_FILES)
+      - run: cargo test
+      # the rustdoc links, also those in private items' docs
+      - name: doc (broken links reported, not enforced)
+        run: cargo doc --no-deps --document-private-items
+        continue-on-error: true
+        env:
+          RUSTDOCFLAGS: -D warnings

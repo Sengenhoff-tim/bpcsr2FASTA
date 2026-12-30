@@ -1,54 +1,90 @@
+use std::process::ExitCode;
+
 use anyhow::Result;
-
-mod deduplicate_output;
-mod parameters;
-mod process_graphs;
-mod shared;
-
+use clap::Parser;
 use mimalloc::MiMalloc;
+use tracing::{info, warn};
 
-#[cfg(test)]
-mod tests;
+use bpcsr2fasta::{
+    config::{Cli, Config, RunParams},
+    input::open_graphs,
+    run,
+    support::{count, flush_log, init_logging, report_error},
+};
 
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
-use crate::{
-    deduplicate_output::dedup_bin_files, parameters::Config, process_graphs::process_graphs,
-};
-
 /// Reads BPCSR files produced by ProtGraph and generates:
 /// - a deduplicated `peptides.fasta`
-/// - `metadata.csv`, describing which proteins generated each peptide
-/// - `log.csv`, containing run information
-fn main() -> Result<()> {
-    let config = Config::new()?;
+/// - `metadata.bin`, the accession ids of each peptide
+/// - `accessions.csv`, mapping accession ids to accessions
+fn main() -> ExitCode {
+    let result = try_main();
+    if let Err(e) = &result {
+        report_error(e);
+    }
+    // after the error, so it is written to the log file too
+    flush_log();
+    if result.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
 
-    let avail_processors = config.cli.avail_processors;
-    let outdir_path = config.cli.outdir_path.clone();
-    let zip = config.cli.zip;
+fn try_main() -> Result<()> {
+    // bad command lines end here with exit code 2, before a log file exists
+    let cli = Cli::parse();
+    init_logging(cli.log_level.filter())?;
+    let config = Config::load(cli)?;
+    let params = RunParams::from_cli(&config.cli)?;
+    let limits = &params.traversal.limits;
+    info!(
+        "CONFIG: {} GiB memory, max {} variants, {} modifications, {} missed cleavages; \
+         output to {}{}",
+        config.cli.memory,
+        limits.variants,
+        limits.ptms,
+        limits.missed_cleavages,
+        params.outdir.display(),
+        match params.zip {
+            Some(level) => format!(" (gzip level {level})"),
+            None => String::new(),
+        }
+    );
 
-    let memory = config.cli.avail_memory;
+    if config.outside_bounds > 0 {
+        warn!(
+            "QUERIES: {} wholly outside the global bounds {}..{} Da, left out",
+            count(config.outside_bounds, "range"),
+            config.cli.lower_bound,
+            config.cli.upper_bound
+        );
+    }
 
-    // read graphs and produce intermediate files
-    process_graphs(config)?;
+    let graphs = open_graphs(&config.cli.graphs)?;
 
-    // read intermediate files and write deduplicated output
-    let tmp_path = outdir_path.join("tmp");
-
-    let has_input_files = tmp_path
-        .read_dir()
-        .map(|mut entries| entries.next().is_some())
-        .unwrap_or(false); // tmp doesn't exist -> treat as "no files"
-
-    if has_input_files {
-        dedup_bin_files(
-            avail_processors as u64,
-            memory as u64,
-            &outdir_path,
-            tmp_path,
-            zip,
-        )?;
+    info!(
+        "QUERIES: {} after merging, in {}",
+        count(config.intervals.len(), "interval"),
+        count(params.passes, "pass")
+    );
+    let report = run(&params, &config.intervals, graphs)?;
+    info!(
+        "DONE: {} with {} ({}, {}, {})",
+        count(report.output.peptides, "peptide"),
+        count(report.output.accessions, "accession id"),
+        count(report.intervals, "interval"),
+        count(report.passes, "pass"),
+        if report.spilled {
+            "partly spilled to disk"
+        } else {
+            "deduplicated in memory"
+        },
+    );
+    if report.output.peptides == 0 {
+        warn!("DONE: no peptide of the input falls into the query ranges; the output is empty");
     }
 
     Ok(())
