@@ -1,0 +1,24 @@
+name: Audit
+
+# Checks Cargo.lock against the RustSec advisory database when the dependencies
+# change, or by hand. No schedule: a failed scheduled run emails whoever last changed
+# the workflow, every week. Advisories against unchanged dependencies reach the repo
+# through Dependabot security updates instead (enable them in the repo settings).
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml, Cargo.lock, .github/workflows/audit.yml]
+  pull_request:
+    paths: [Cargo.toml, Cargo.lock, .github/workflows/audit.yml]
+  workflow_dispatch:
+
+jobs:
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit

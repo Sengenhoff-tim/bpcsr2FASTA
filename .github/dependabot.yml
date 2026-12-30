@@ -1,19 +1,22 @@
-# Weekly update PRs for crates and GitHub Actions; CI (ci.yml) checks each one.
+# Monthly, and at most one PR per ecosystem: every cargo update in one PR, every
+# GitHub Actions update in another. Security updates are separate and come when an
+# advisory is published (enable them in the repo settings).
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 1
     groups:
-      # Only patch updates are grouped. Minor updates get their own PR each,
-      # because for 0.x crates (xxhash-rust, zstd, nix, tracing*) a minor bump
-      # such as 0.14 -> 0.15 can be breaking.
-      cargo-patch:
-        update-types: [patch]
+      cargo:
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns: ["*"]
