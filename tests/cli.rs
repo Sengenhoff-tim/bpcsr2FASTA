@@ -283,6 +283,27 @@ fn bad_command_lines_exit_with_2() {
     }
 }
 
+/// Both binaries print their name and the version, for pipelines to record.
+#[test]
+fn both_binaries_print_their_version() {
+    let dir = tempdir().unwrap();
+    for (bin, name) in [
+        (env!("CARGO_BIN_EXE_bpcsr2fasta"), "bpcsr2fasta"),
+        (env!("CARGO_BIN_EXE_recover_metadata"), "recover_metadata"),
+    ] {
+        let out = Command::new(bin)
+            .arg("--version")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{name}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("{name} {}\n", bpcsr2fasta::VERSION)
+        );
+    }
+}
+
 /// The global bounds (`--lower_bound`, `--upper_bound`, whole Da) cut the queries
 /// inclusively: a peptide of exactly 5 Da is found with either bound at 5, not beyond.
 #[test]

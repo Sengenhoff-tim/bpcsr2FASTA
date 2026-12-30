@@ -40,7 +40,11 @@ use bpcsr2fasta::{
 };
 
 #[derive(Parser)]
-#[command(about = "Recovers how output peptides of bpcsr2fasta were built")]
+#[command(
+    name = "recover_metadata",
+    version = bpcsr2fasta::VERSION,
+    about = "Recovers how output peptides of bpcsr2fasta were built"
+)]
 struct Args {
     /// Output directory of the run (peptides.fasta, metadata.bin, accessions.csv, graphs.idx,
     /// plain or gzipped).

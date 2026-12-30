@@ -42,6 +42,7 @@ impl LogLevel {
 // explicitly. Long flags only: they say what they set, in scripts too.
 #[derive(Parser, Debug)]
 #[command(
+    version = crate::VERSION,
     about = "Finds the peptides of ProtGraph protein graphs (.bpcsr) in given mass ranges, \
              deduplicates them and writes them as FASTA"
 )]
@@ -127,13 +128,15 @@ pub struct Cli {
     pub upper_bound: i64,
 
     // ---- how the run works ----
-    /// Entries per bucket of the in-memory dedup tables, 1-255. Larger buckets evict less to
-    /// disk once the tables are full; each lookup scans more of the bucket's 16-bit tags.
+    /// Entries per bucket of the in-memory dedup tables, 1-255. A tuning knob, hidden from
+    /// --help: larger buckets evict less to disk once the tables are full; each lookup scans
+    /// more of the bucket's 16-bit tags. Larger tables gained nothing on the production input.
     #[arg(
         long = "bucket_size",
         value_name = "1-255",
         default_value_t = DEFAULT_BUCKET_SIZE,
-        value_parser = clap::value_parser!(u8).range(1..)
+        value_parser = clap::value_parser!(u8).range(1..),
+        hide = true
     )]
     pub bucket_size: u8,
 

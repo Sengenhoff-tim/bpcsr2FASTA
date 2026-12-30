@@ -36,5 +36,9 @@ pub mod traversal;
 
 pub use run::run;
 
+/// Version of `bpcsr2fasta` and `recover_metadata` (`--version`): the one in `Cargo.toml`
+/// (`-dev` until releases are tagged).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[cfg(test)]
 mod test_common;

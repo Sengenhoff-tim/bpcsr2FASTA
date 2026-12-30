@@ -24,6 +24,7 @@ bpcsr2fasta --graphs proteins.bpcsr --queries ranges.csv --outdir results/ --mem
 The three required arguments plus `--memory` are all a run needs:
 
 Flags are long only (`--graphs`, not `-g`): they say what they set, in scripts too.
+`--version` prints the version from `Cargo.toml` (`0.1.0-dev` until releases are tagged), for both binaries.
 
 | Argument | Flag | Description |
 |----------|------|-------------|
@@ -197,7 +198,6 @@ it with a warning:
 | `--threads` | detected | Worker threads, each with 2 writer threads; by default the processors this process may use (CPU affinity and cgroup quota respected). The batch buffers grow with threads², so `--memory` limits how many fit |
 | `--passes` | 1 | Passes over all graphs. The sequences are split between them by hash (so the dedup stays exact); each pass repeats the whole search and keeps only its share, so less is spilled to disk. Only worth it for runs that spill a lot: 2–4 passes cut the temporary disk space and can be slightly faster; more only add searches |
 | `--no_keep_graphs` | off | With `--passes` > 1, read and parse the input again in every pass instead of keeping the graphs of the first pass in memory. Keeping them costs about the size of the decompressed input, taken from the dedup tables; the log says how much of `--memory` that is |
-| `--bucket_size` | 16 | Entries per bucket of the in-memory dedup tables, 1–255. Larger buckets evict less to disk once the tables are full; each lookup scans more of the bucket's 16-bit tags |
 | `--max_file_handles` | 16 per writer (2 writers per thread), fewer if 80% of RLIMIT_NOFILE (clamped 64–8192; Windows: 2048) is lower (32 KiB buffer per file) | Spill files open at once during traversal, over all writers; at least one per writer, so it also bounds `--threads`. Spill files too large to merge in memory are split at the end, so more files only save that step |
 | `--log_level` | info | Detail of `exceptions.log` (in the working directory): `info` logs what the run did (input, passes, a progress line per minute, output, warnings); `debug` adds internals (table sizing, per-writer and eviction stats, one line per graph) |
 
@@ -211,6 +211,11 @@ smaller batches cost traversal time (16 KiB was ~17% slower than 256 KiB on the
 production input). The pool holds `2·t² + 2·t` buffers for `t` threads (528 MiB at 32
 threads and 256 KiB), taken from the tables' share of `--memory`. A knob for
 measurements; the default is the measured best.
+
+`--bucket_size` (hidden from `--help`, default 16, 1–255) sets the entries per bucket of
+the in-memory dedup tables. Larger buckets evict less to disk once the tables are full;
+each lookup scans more of the bucket's 16-bit tags. Larger tables gained nothing on the
+production input, so it too is a knob for measurements.
 
 ## Pipeline overview
 
