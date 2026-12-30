@@ -114,13 +114,11 @@ pub const WRITERS_PER_THREAD: usize = 2;
 /// Jobs queued per worker thread between the reader and the workers. Chosen, not measured:
 /// enough that no worker waits while the reader parses the next graph.
 pub const JOBS_PER_THREAD: usize = 2;
-/// Units (root edges, or out-edges below them, see [`TraversalJob::split`]) per traversal
+/// Units (root edges, or out-edges below them, see `TraversalJob::split`) per traversal
 /// job. Jobs only exist for the end of a pass, where every worker would otherwise wait for
 /// one last big graph; each costs a channel send by the single reader thread and a receive.
 /// One job per unit (as the deep split used to be) made 15.7M jobs on the 18 Dec input and
 /// left the reader as the limit for ~105 s of a 5 min run. Chosen, not measured.
-///
-/// [`TraversalJob::split`]: crate::traversal::TraversalJob::split
 pub const UNITS_PER_JOB: usize = 64;
 /// Graphs with at least this many root edges are also cut below the root: one unit per
 /// out-edge of each branching start, so a single heavy start (variant-dense, high

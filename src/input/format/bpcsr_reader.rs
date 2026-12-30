@@ -153,7 +153,7 @@ pub fn read_single_graph<R: BufRead>(
     read_single_graph_with(num_acc, reader, accessions, &mut GraphScratch::default())
 }
 
-/// [`read_single_graph`] with the sections in `scratch`, reused from graph to graph.
+/// `read_single_graph` with the sections in `scratch`, reused from graph to graph.
 pub fn read_single_graph_with<R: BufRead>(
     num_acc: u32,
     reader: &mut R,

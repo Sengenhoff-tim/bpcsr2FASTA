@@ -59,7 +59,7 @@ pub struct Cli {
     pub queries: PathBuf,
 
     /// Output directory: peptides.fasta, metadata.bin and accessions.csv (gzipped unless
-    /// --no_zip), graphs.idx and run_params.txt. The run works in <outdir>/.incomplete/ and
+    /// --no_zip), graphs.idx and run_params.txt. The run works in .incomplete/ inside it and
     /// moves its files in only when it succeeds; a second run into the same directory is
     /// refused while one is running.
     #[arg(long = "outdir", value_name = "PATH")]

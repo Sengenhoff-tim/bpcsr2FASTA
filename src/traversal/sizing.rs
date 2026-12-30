@@ -22,7 +22,7 @@ pub struct TraversalParams {
     /// memory for all dedup tables together
     pub table_budget: usize,
     /// size of a worker → writer batch buffer (`--batch_kib`); the pool holds
-    /// [`Sizing::pool_size`] of them
+    /// `Sizing::pool_size` of them
     pub batch_bytes: usize,
     /// upper bound for the spill buffers of all writers ([`SPILL_BUFFER_BYTES`] per shard
     /// file), which caps the default shard count
