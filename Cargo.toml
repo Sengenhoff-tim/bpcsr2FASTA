@@ -12,7 +12,7 @@ anyhow = "1.0.102"
 crossbeam-channel = "0.5.15"
 csv = "1.4.0"
 serde = { version = "1.0.228", features = ["derive"] }
-nix = { version = "0.31.3", features = ["resource", "mman"] }
+nix = { version = "0.32.0", features = ["resource", "mman"] }
 flate2 = "1.0"
 mimalloc = { version = "*", features = ["v2"] }
 tracing = "0.1.44"
